@@ -1,8 +1,8 @@
 //! Sportpult Desktop-App (Tauri 2). Duennes Geruest: Datenbank oeffnen und
 //! Secret-Handling ueber Commands bereitstellen. Secrets werden nie geloggt.
 
-use sportpult_core::{db, secrets};
-use tauri::AppHandle;
+use sportpult_core::{db, rusqlite, secrets};
+use tauri::{AppHandle, Manager};
 
 fn db_connection(app: &AppHandle) -> Result<rusqlite::Connection, String> {
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;

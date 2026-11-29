@@ -2,6 +2,8 @@
 //!
 //! Alles hier ist quellenunabhaengig und ohne Netz testbar.
 
+pub use rusqlite;
+
 pub mod db;
 pub mod hash;
 pub mod migrations;
