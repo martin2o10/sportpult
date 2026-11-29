@@ -1,0 +1,95 @@
+# Sportpult
+
+Sportpult ist eine lokal-first Desktop-App fuer deine Sport- und Gesundheitsdaten.
+Sie sammelt Daten aus mehreren Quellen (Garmin, Strava, Concept2 Online Logbook, spaeter weitere)
+und vereint sie in einem einheitlichen Schema in einer lokalen SQLite-Datenbank.
+
+Es gibt keine eigene Cloud und kein Backend. Nur der Datenabruf von den Quellen braucht
+Internet, alles andere laeuft offline. Die App liest nur von den Quellen und schreibt niemals
+zurueck. Bestehende Syncs zwischen deinen Konten (z. B. Garmin nach Strava) bleiben unberuehrt.
+
+Lizenz: AGPL-3.0 (Open Core). Das Repository ist von Anfang an oeffentlich. Ein kuratierter
+Trainings-Inhaltskatalog gehoert nicht ins Repo.
+
+## Tech-Stack
+
+- Tauri 2 (Desktop-App fuer Windows, macOS, Linux)
+- Rust im Backend, schlankes Frontend aus getrenntem HTML, CSS und JavaScript ohne Build-Schritt
+- SQLite als einziger lokaler Datenspeicher, Datei liegt im Benutzerprofil
+- Oeffentliches Repo: github.com/martin2o10/sportpult
+
+## Projektstruktur
+
+```text
+sportpult/
+├── crates/core/          Kernlogik: SQLite-Schema, Migrationen, Secret-Handling, Hash
+│   ├── migrations/       versionierte SQL-Migrationen
+│   └── tests/            deterministische Tests (Schema, Secrets)
+├── src-tauri/            Tauri-App (Commands, Config, Capabilities, Icons)
+├── frontend/             HTML, CSS, JavaScript, sauber getrennt
+├── tests/                Schema-Check mit node:sqlite (ohne externe Pakete)
+└── .github/workflows/    CI-Pipeline
+```
+
+## Voraussetzungen und Start
+
+- Rust (stable) und Node.js 24
+- Tauri-CLI ueber npm: `npm install`
+- Entwicklung starten: `npm run dev`
+- App paketieren: `npm run build`
+
+Die SQLite-Datenbank liegt im Benutzerprofil des Betriebssystems unter dem App-data-Verzeichnis
+von Sportpult (`sportpult.db`).
+
+## Datenmodell
+
+Alle Tabellen werden in Migration 0001 angelegt:
+
+- `activity`: eine Zeile pro realer Aktivitaet (Startzeit, Dauer, Sportart, Quelle-Master, Distanz, Kalorien, Trainingseffekt u. a.)
+- `activity_source_link`: alle Quell-IDs einer Aktivitaet, UNIQUE auf (source, external_id)
+- `activity_history`: alte Versionen vor jedem Ueberschreiben (Versionshistorie als JSON-Snapshot)
+- `raw_payload`: Rohdaten der Quelle inklusive SHA-256-Hash des Payloads
+- `sync_state`: Sync-Status je Quelle, ohne Secrets
+- `erg_detail`: Concept2-Erg-Details (Schlaege, Schlagfrequenz, Drag Factor, 500-m-Split u. a.)
+- `strength_set`: Kraft-Saetze (Uebung, Wiederholungen, Gewicht)
+- `exercise` und `exercise_alias`: Uebungs-Mapping und Muskelgruppen, normalisierte Namen je Quelle
+- `daily_health`: Tagesgesundheitswerte (Gewicht in Gramm, Schlaf, Stress, HRV u. a.), Schluessel (date, source)
+- `activity_samples`: optionale Messwert-Zeitreihen pro Aktivitaet
+- `goals`: Ziele mit Typ Richtungsziel (direction) oder Ereignisziel (event)
+- `guidelines`: Leitlinien-Regeln als Bedingung plus Aktion (JSON)
+- `planned_workouts`: geplante Einheiten
+- `insight`: Insight mit Typ, Momentaufnahme, Meldung, Status (pending, accepted, dismissed)
+- `chat_message`: Dialoghistorie (Rolle, Inhalt, Kanal, Zeit, Insight-Verweise)
+- `secret_store`: lokaler Fallback-Speicher fuer Secrets, nie synchronisiert
+
+Konventionen: Zeitfelder sind ISO 8601 UTC als Text, Datumfelder `YYYY-MM-DD`, JSON-Spalten
+speichern JSON als Text.
+
+## Secret-Handling
+
+- API-Keys und Tokens liegen nur lokal: primaer im OS-Keychain (Windows Credential Manager,
+  macOS Keychain, Linux Secret Service), Fallback in der Tabelle `secret_store` der lokalen Datenbank.
+- Niemals im Repo, niemals in Commits, niemals in Logs, niemals in Config-Dateien.
+- Der Rust-Typ `Secret` gibt den Wert in Debug und Display nicht aus.
+
+## Tests
+
+- `cargo test -p sportpult-core`: Schema, Constraints, Secret-Handling, SHA-256
+- `node tests/schema_check.mjs`: wendet die Migrationen auf eine In-Memory-Datenbank an und prueft Tabellen und Constraints
+- CI laeuft bei jedem Push und Pull Request (siehe `.github/workflows/ci.yml`)
+
+Keine Secrets und keine persoenlichen Gesundheitsdaten in Test-Fixtures oder im Repo.
+
+## Roadmap
+
+- M0 Fundament: Repo, Lizenz, CI, Tauri-Geruest, SQLite-Schema, Secret-Handling (dieser Stand)
+- M1 Sync-Vertrag: Sync-Engine mit Lookback, Hash, Upsert, Historie, gestufter Pruefung, testbar mit Fixtures
+- M2 Garmin-Connector (Personal API)
+- M3 Strava, Concept2 Logbook und Vereinigung der Quellen
+- M4 Kraft auf Satz-Ebene und erste Insight-Engine
+- M5 Wochen-Digest per E-Mail und Telegram-Bot
+- M6 optionaler KI-Chat (BYO-Key, alles Regelbasierte funktioniert auch ohne KI)
+
+## Lizenz
+
+AGPL-3.0, siehe [LICENSE](LICENSE).

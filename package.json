@@ -1,0 +1,14 @@
+{
+  "name": "sportpult",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Lokal-first Desktop-App fuer Sport- und Gesundheitsdaten (Tauri + SQLite). AGPL-3.0.",
+  "type": "module",
+  "scripts": {
+    "dev": "tauri dev",
+    "build": "tauri build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.0.0"
+  }
+}
