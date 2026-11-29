@@ -304,6 +304,8 @@ impl Connector for GarminConnector {
             external_id: external_id.to_string(),
             hash: hash.clone(),
             raw_payload: raw,
+            erg: None,
+            strength_sets: vec![],
             activity: NewActivity {
                 start_time: iso(t),
                 duration_s: v["duration"].as_f64().unwrap_or(0.0),

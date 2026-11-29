@@ -35,6 +35,30 @@ pub struct NewActivity {
     pub elevation_gain_m: Option<f64>,
 }
 
+/// Erg-Details (Concept2) zu einer Aktivitaet.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ErgDetail {
+    pub stroke_count: Option<i64>,
+    pub stroke_rate_avg: Option<f64>,
+    pub drag_factor: Option<f64>,
+    pub split_500m_s: Option<f64>,
+    pub avg_power_w: Option<f64>,
+    pub energy_j: Option<f64>,
+    pub calories_kcal: Option<f64>,
+}
+
+/// Ein Kraft-Satz (M4), roher Uebungsname wird ueber exercise_alias normalisiert.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StrengthSetData {
+    pub exercise_raw: Option<String>,
+    pub set_number: i64,
+    pub reps: Option<i64>,
+    pub weight_kg: Option<f64>,
+    pub rpe: Option<f64>,
+    pub duration_s: Option<f64>,
+    pub performed_at: String,
+}
+
 /// Detail einer Aktivitaet (Stufe 2): Roh-Payload plus Normierung.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Detail {
@@ -42,6 +66,10 @@ pub struct Detail {
     pub raw_payload: String,
     pub hash: String,
     pub activity: NewActivity,
+    #[serde(default)]
+    pub erg: Option<ErgDetail>,
+    #[serde(default)]
+    pub strength_sets: Vec<StrengthSetData>,
 }
 
 #[derive(Debug, thiserror::Error)]

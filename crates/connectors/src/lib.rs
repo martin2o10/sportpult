@@ -4,7 +4,9 @@
 //! und verlassen den Prozess nicht. HTTP laeuft ueber das HttpClient-Trait,
 //! damit Tests ohne echte API mit Fixtures laufen.
 
+pub mod concept2;
 pub mod garmin;
 pub mod http;
+pub mod strava;
 
 pub use http::{HttpClient, HttpError, HttpResponse, UreqClient};

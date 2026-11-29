@@ -1,0 +1,259 @@
+//! Strava-Connector (M3): OAuth 2.0, Basis-URL api-v3.strava.com (ab 04.01.2027).
+//! Rate-Limits: 100 Requests pro 15 Minuten und 1000 pro Tag. Nur lesend.
+
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+use chrono::{DateTime, NaiveDate, Utc};
+use serde_json::Value;
+use sportpult_core::hash::sha256_hex;
+use sportpult_core::secrets::Secret;
+use sportpult_sync::{ActivityRef, Connector, Detail, NewActivity, SyncError, Window};
+
+use crate::http::{HttpClient, HttpError};
+
+const API: &str = "https://api-v3.strava.com";
+const OAUTH_TOKEN: &str = "https://www.strava.com/oauth/token";
+const ACTIVITIES: &str = "/athlete/activities";
+const ACTIVITY: &str = "/activities";
+const MIN_BACKOFF: Duration = Duration::from_secs(1);
+
+/// Rate-Limiter: 100/15min und 1000/Tag.
+pub struct RateLimiter {
+    quarter: RefCell<VecDeque<Instant>>,
+    daily: RefCell<(u32, Option<NaiveDate>)>,
+}
+
+impl RateLimiter {
+    pub fn new() -> Self {
+        Self {
+            quarter: RefCell::new(VecDeque::new()),
+            daily: RefCell::new((0, None)),
+        }
+    }
+
+    fn allow(&self) {
+        let now = Instant::now();
+        let mut q = self.quarter.borrow_mut();
+        while q.front().map(|t| now.duration_since(*t) >= Duration::from_secs(900)).unwrap_or(false) {
+            q.pop_front();
+        }
+        if q.len() >= 100 {
+            let wait = q.front().map(|t| Duration::from_secs(900) - now.duration_since(*t)).unwrap_or(MIN_BACKOFF);
+            sleep(wait.max(MIN_BACKOFF));
+            while q.front().map(|t| Instant::now().duration_since(*t) >= Duration::from_secs(900)).unwrap_or(false) {
+                q.pop_front();
+            }
+        }
+        q.push_back(Instant::now());
+        let mut d = self.daily.borrow_mut();
+        let today = Utc::now().date_naive();
+        if d.1 != Some(today) {
+            *d = (0, Some(today));
+        }
+        if d.0 >= 1000 {
+            // bis morgen warten
+            let now = Utc::now();
+            let tomorrow = (now + chrono::Duration::days(1)).date_naive().and_hms_opt(0, 0, 0).unwrap();
+            let wait = (tomorrow.and_utc() - now).to_std().unwrap_or(MIN_BACKOFF);
+            sleep(wait);
+            *d = (0, Some(today));
+        }
+        d.0 += 1;
+    }
+}
+
+pub struct StravaConnector {
+    http: Box<dyn HttpClient>,
+    client_id: String,
+    client_secret: Secret,
+    access_token: RefCell<Option<String>>,
+    refresh_token: RefCell<Option<String>>,
+    rate: RateLimiter,
+    max_retries: u32,
+}
+
+impl StravaConnector {
+    pub fn new(
+        http: Box<dyn HttpClient>,
+        client_id: impl Into<String>,
+        client_secret: Secret,
+        access_token: Option<String>,
+        refresh_token: Option<String>,
+    ) -> Self {
+        Self {
+            http,
+            client_id: client_id.into(),
+            client_secret,
+            access_token: RefCell::new(access_token),
+            refresh_token: RefCell::new(refresh_token),
+            rate: RateLimiter::new(),
+            max_retries: 3,
+        }
+    }
+
+    /// Token sicherstellen: refresh, wenn nur noch ein Refresh-Token vorliegt.
+    fn ensure_token(&self) -> Result<String, SyncError> {
+        if let Some(t) = self.access_token.borrow().clone() {
+            return Ok(t);
+        }
+        let refresh = self
+            .refresh_token
+            .borrow()
+            .clone()
+            .ok_or_else(|| {
+                SyncError::connector("strava", "kein Token: OAuth-Flow zuerst manuell ausfuehren")
+            })?;
+        let resp = self
+            .http
+            .post_form(
+                OAUTH_TOKEN,
+                &[],
+                &[
+                    ("client_id", self.client_id.as_str()),
+                    ("client_secret", self.client_secret.expose()),
+                    ("grant_type", "refresh_token"),
+                    ("refresh_token", refresh.as_str()),
+                ],
+            )
+            .map_err(|e| SyncError::connector("strava", e.to_string()))?;
+        if resp.status != 200 {
+            return Err(SyncError::connector(
+                "strava",
+                format!("Token-Refresh fehlgeschlagen: HTTP {}", resp.status),
+            ));
+        }
+        let v: Value = serde_json::from_str(&resp.body)
+            .map_err(|e| SyncError::connector("strava", e.to_string()))?;
+        let access = v["access_token"]
+            .as_str()
+            .ok_or_else(|| SyncError::connector("strava", "access_token fehlt"))?
+            .to_string();
+        if let Some(r) = v["refresh_token"].as_str() {
+            *self.refresh_token.borrow_mut() = Some(r.to_string());
+        }
+        *self.access_token.borrow_mut() = Some(access.clone());
+        Ok(access)
+    }
+
+    fn api_get(&self, path_and_query: &str) -> Result<Value, SyncError> {
+        let token = self.ensure_token()?;
+        let url = format!("{}{}", API, path_and_query);
+        let mut attempt = 0;
+        loop {
+            attempt += 1;
+            self.rate.allow();
+            match self
+                .http
+                .get(&url, &[("Authorization", &format!("Bearer {}", token))])
+            {
+                Ok(resp) if resp.status == 429 => {
+                    if attempt > self.max_retries {
+                        return Err(SyncError::connector("strava", "429-Limit erreicht"));
+                    }
+                    sleep(MIN_BACKOFF);
+                }
+                Ok(resp) if resp.status == 200 => {
+                    return serde_json::from_str(&resp.body)
+                        .map_err(|e| SyncError::connector("strava", e.to_string()));
+                }
+                Ok(resp) => {
+                    return Err(SyncError::connector(
+                        "strava",
+                        format!("GET {} -> HTTP {}: {}", path_and_query, resp.status, resp.body),
+                    ))
+                }
+                Err(HttpError::Status { status: 429, .. }) => {
+                    if attempt > self.max_retries {
+                        return Err(SyncError::connector("strava", "429-Limit erreicht"));
+                    }
+                    sleep(MIN_BACKOFF);
+                }
+                Err(e) => return Err(SyncError::connector("strava", e.to_string())),
+            }
+        }
+    }
+}
+
+impl Connector for StravaConnector {
+    fn source(&self) -> &'static str {
+        "strava"
+    }
+
+    fn list(&self, window: Window) -> Result<Vec<ActivityRef>, SyncError> {
+        let after = DateTime::parse_from_rfc3339(&window.from)
+            .map(|d| d.timestamp())
+            .unwrap_or(0);
+        let before = DateTime::parse_from_rfc3339(&window.to)
+            .map(|d| d.timestamp())
+            .unwrap_or(i64::MAX);
+        let mut out = Vec::new();
+        let mut page = 1u32;
+        let per_page = 200u32;
+        loop {
+            let v = self.api_get(&format!(
+                "{}?after={}&before={}&page={}&per_page={}",
+                ACTIVITIES, after, before, page, per_page
+            ))?;
+            let entries = v
+                .as_array()
+                .ok_or_else(|| SyncError::connector("strava", "Liste ist kein Array"))?;
+            if entries.is_empty() {
+                break;
+            }
+            for e in entries {
+                let id = e["id"]
+                    .as_i64()
+                    .map(|i| i.to_string())
+                    .ok_or_else(|| SyncError::connector("strava", "id fehlt"))?;
+                out.push(ActivityRef {
+                    hash: sha256_hex(e.to_string().as_bytes()),
+                    external_id: id,
+                    start_time: e["start_date"].as_str().unwrap_or("").to_string(),
+                    sport_type: e["sport_type"]
+                        .as_str()
+                        .or(e["type"].as_str())
+                        .unwrap_or("unknown")
+                        .to_lowercase(),
+                    duration_s: e["moving_time"].as_f64().or(e["elapsed_time"].as_f64()).unwrap_or(0.0),
+                });
+            }
+            if (entries.len() as u32) < per_page {
+                break;
+            }
+            page += 1;
+        }
+        Ok(out)
+    }
+
+    fn fetch_detail(&self, external_id: &str) -> Result<Detail, SyncError> {
+        let v = self.api_get(&format!("{}/{}", ACTIVITY, external_id))?;
+        let raw = v.to_string();
+        let hash = sha256_hex(raw.as_bytes());
+        Ok(Detail {
+            external_id: external_id.to_string(),
+            hash: hash.clone(),
+            raw_payload: raw,
+            erg: None,
+            strength_sets: vec![],
+            activity: NewActivity {
+                start_time: v["start_date"].as_str().unwrap_or("").to_string(),
+                duration_s: v["moving_time"].as_f64().or(v["elapsed_time"].as_f64()).unwrap_or(0.0),
+                sport_type: v["sport_type"]
+                    .as_str()
+                    .or(v["type"].as_str())
+                    .unwrap_or("unknown")
+                    .to_lowercase(),
+                distance_m: v["distance"].as_f64(),
+                calories_kcal: v["calories"].as_f64(),
+                training_effect: v["suffer_score"].as_f64(),
+                name: v["name"].as_str().map(|s| s.to_string()),
+                avg_heart_rate: v["average_heartrate"].as_f64().map(|f| f as i64),
+                max_heart_rate: v["max_heartrate"].as_f64().map(|f| f as i64),
+                elevation_gain_m: v["total_elevation_gain"].as_f64(),
+            },
+        })
+    }
+}

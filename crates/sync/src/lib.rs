@@ -6,6 +6,10 @@
 
 pub mod connector;
 pub mod engine;
+pub mod merge;
 
-pub use connector::{ActivityRef, Connector, Detail, NewActivity, SyncError, Window};
+pub use connector::{
+    ActivityRef, Connector, Detail, ErgDetail, NewActivity, StrengthSetData, SyncError, Window,
+};
 pub use engine::{SyncEngine, SyncOptions, SyncReport};
+pub use merge::{MergeEngine, MergeReport};

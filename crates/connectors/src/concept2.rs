@@ -1,0 +1,231 @@
+//! Concept2-Connector (M3): Online Logbook, OAuth 2.0. Access-Token 7 Tage
+//! gueltig, Refresh-Token bis zu 1 Jahr. Nur lesend.
+
+use std::cell::RefCell;
+use std::thread::sleep;
+use std::time::Duration;
+
+use chrono::{DateTime, Utc};
+use serde_json::Value;
+use sportpult_core::hash::sha256_hex;
+use sportpult_core::secrets::Secret;
+use sportpult_sync::{ActivityRef, Connector, Detail, ErgDetail, NewActivity, SyncError, Window};
+
+use crate::http::{HttpClient, HttpError};
+
+const API: &str = "https://log.concept2.com/api";
+const OAUTH_TOKEN: &str = "https://log.concept2.com/oauth/token";
+const RESULTS: &str = "/users/me/results";
+const RESULT: &str = "/results";
+const MIN_BACKOFF: Duration = Duration::from_secs(1);
+
+pub struct Concept2Connector {
+    http: Box<dyn HttpClient>,
+    client_id: String,
+    client_secret: Secret,
+    access_token: RefCell<Option<String>>,
+    refresh_token: RefCell<Option<String>>,
+    /// Ablauf des Access-Tokens (7 Tage). None = unbekannt, dann refresh.
+    expires_at: RefCell<Option<DateTime<Utc>>>,
+    max_retries: u32,
+}
+
+impl Concept2Connector {
+    pub fn new(
+        http: Box<dyn HttpClient>,
+        client_id: impl Into<String>,
+        client_secret: Secret,
+        access_token: Option<String>,
+        refresh_token: Option<String>,
+        expires_at: Option<DateTime<Utc>>,
+    ) -> Self {
+        Self {
+            http,
+            client_id: client_id.into(),
+            client_secret,
+            access_token: RefCell::new(access_token),
+            refresh_token: RefCell::new(refresh_token),
+            expires_at: RefCell::new(expires_at),
+            max_retries: 3,
+        }
+    }
+
+    /// 7-Tage-Token: bei Ablauf gegen das 1-Jahres-Refresh-Token erneuern.
+    fn ensure_token(&self) -> Result<String, SyncError> {
+        let expired = self
+            .expires_at
+            .borrow()
+            .map(|e| Utc::now() >= e)
+            .unwrap_or(true);
+        if !expired {
+            if let Some(t) = self.access_token.borrow().clone() {
+                return Ok(t);
+            }
+        }
+        let refresh = self
+            .refresh_token
+            .borrow()
+            .clone()
+            .ok_or_else(|| {
+                SyncError::connector("concept2", "kein Token: OAuth-Flow zuerst manuell ausfuehren")
+            })?;
+        let resp = self
+            .http
+            .post_form(
+                OAUTH_TOKEN,
+                &[],
+                &[
+                    ("client_id", self.client_id.as_str()),
+                    ("client_secret", self.client_secret.expose()),
+                    ("grant_type", "refresh_token"),
+                    ("refresh_token", refresh.as_str()),
+                ],
+            )
+            .map_err(|e| SyncError::connector("concept2", e.to_string()))?;
+        if resp.status != 200 {
+            return Err(SyncError::connector(
+                "concept2",
+                format!("Token-Refresh fehlgeschlagen: HTTP {}", resp.status),
+            ));
+        }
+        let v: Value = serde_json::from_str(&resp.body)
+            .map_err(|e| SyncError::connector("concept2", e.to_string()))?;
+        let access = v["access_token"]
+            .as_str()
+            .ok_or_else(|| SyncError::connector("concept2", "access_token fehlt"))?
+            .to_string();
+        if let Some(r) = v["refresh_token"].as_str() {
+            *self.refresh_token.borrow_mut() = Some(r.to_string());
+        }
+        let expires_in = v["expires_in"].as_i64().unwrap_or(7 * 24 * 3600);
+        *self.expires_at.borrow_mut() = Some(Utc::now() + chrono::Duration::seconds(expires_in));
+        *self.access_token.borrow_mut() = Some(access.clone());
+        Ok(access)
+    }
+
+    fn api_get(&self, path_and_query: &str) -> Result<Value, SyncError> {
+        let token = self.ensure_token()?;
+        let url = format!("{}{}", API, path_and_query);
+        let mut attempt = 0;
+        loop {
+            attempt += 1;
+            match self
+                .http
+                .get(&url, &[("Authorization", &format!("Bearer {}", token))])
+            {
+                Ok(resp) if resp.status == 429 => {
+                    if attempt > self.max_retries {
+                        return Err(SyncError::connector("concept2", "429-Limit erreicht"));
+                    }
+                    sleep(MIN_BACKOFF);
+                }
+                Ok(resp) if resp.status == 200 => {
+                    return serde_json::from_str(&resp.body)
+                        .map_err(|e| SyncError::connector("concept2", e.to_string()));
+                }
+                Ok(resp) => {
+                    return Err(SyncError::connector(
+                        "concept2",
+                        format!("GET {} -> HTTP {}: {}", path_and_query, resp.status, resp.body),
+                    ))
+                }
+                Err(HttpError::Status { status: 429, .. }) => {
+                    if attempt > self.max_retries {
+                        return Err(SyncError::connector("concept2", "429-Limit erreicht"));
+                    }
+                    sleep(MIN_BACKOFF);
+                }
+                Err(e) => return Err(SyncError::connector("concept2", e.to_string())),
+            }
+        }
+    }
+}
+
+impl Connector for Concept2Connector {
+    fn source(&self) -> &'static str {
+        "concept2"
+    }
+
+    fn list(&self, window: Window) -> Result<Vec<ActivityRef>, SyncError> {
+        let from = window.from[..10].to_string();
+        let to = window.to[..10].to_string();
+        let v = self.api_get(&format!("{}?from={}&to={}", RESULTS, from, to))?;
+        let entries = v["data"]
+            .as_array()
+            .or_else(|| v.as_array())
+            .ok_or_else(|| SyncError::connector("concept2", "Ergebnisliste fehlt"))?;
+        let mut out = Vec::new();
+        for e in entries {
+            let id = e["id"]
+                .as_i64()
+                .map(|i| i.to_string())
+                .or_else(|| e["id"].as_str().map(|s| s.to_string()))
+                .ok_or_else(|| SyncError::connector("concept2", "id fehlt"))?;
+            out.push(ActivityRef {
+                hash: sha256_hex(e.to_string().as_bytes()),
+                external_id: id,
+                start_time: e["date"].as_str().unwrap_or("").to_string(),
+                sport_type: "rowing".to_string(),
+                duration_s: parse_time(e["time"].as_str().unwrap_or(""))
+                    .or(e["time"].as_f64())
+                    .unwrap_or(0.0),
+            });
+        }
+        Ok(out)
+    }
+
+    fn fetch_detail(&self, external_id: &str) -> Result<Detail, SyncError> {
+        let v = self.api_get(&format!("{}/{}", RESULT, external_id))?;
+        let raw = v.to_string();
+        let hash = sha256_hex(raw.as_bytes());
+        let time_s = parse_time(v["time"].as_str().unwrap_or(""))
+            .or(v["time"].as_f64())
+            .unwrap_or(0.0);
+        Ok(Detail {
+            external_id: external_id.to_string(),
+            hash: hash.clone(),
+            raw_payload: raw,
+            activity: NewActivity {
+                start_time: v["date"].as_str().unwrap_or("").to_string(),
+                duration_s: time_s,
+                sport_type: "rowing".to_string(),
+                distance_m: v["distance"].as_f64(),
+                calories_kcal: v["calories"].as_f64(),
+                training_effect: None,
+                name: v["name"].as_str().map(|s| s.to_string()),
+                avg_heart_rate: v["average_heart_rate"].as_f64().map(|f| f as i64),
+                max_heart_rate: v["max_heart_rate"].as_f64().map(|f| f as i64),
+                elevation_gain_m: None,
+            },
+            erg: Some(ErgDetail {
+                stroke_count: v["stroke_count"].as_i64().or(v["strokeCount"].as_i64()),
+                stroke_rate_avg: v["stroke_rate"].as_f64().or(v["average_stroke_rate"].as_f64()),
+                drag_factor: v["drag_factor"].as_f64(),
+                split_500m_s: v["split_500m"].as_f64().or_else(|| parse_time(v["pace"].as_str().unwrap_or(""))),
+                avg_power_w: v["average_power"].as_f64().or(v["power"].as_f64()),
+                energy_j: v["energy"].as_f64(),
+                calories_kcal: v["calories"].as_f64(),
+            }),
+            strength_sets: vec![],
+        })
+    }
+}
+
+/// Concept2-Zeit "H:MM:SS.s" oder "MM:SS.s" in Sekunden.
+fn parse_time(s: &str) -> Option<f64> {
+    let parts: Vec<&str> = s.split(':').collect();
+    match parts.len() {
+        3 => {
+            let h: f64 = parts[0].parse().ok()?;
+            let m: f64 = parts[1].parse().ok()?;
+            let sec: f64 = parts[2].parse().ok()?;
+            Some(h * 3600.0 + m * 60.0 + sec)
+        }
+        2 => {
+            let m: f64 = parts[0].parse().ok()?;
+            let sec: f64 = parts[1].parse().ok()?;
+            Some(m * 60.0 + sec)
+        }
+        _ => None,
+    }
+}

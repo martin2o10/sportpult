@@ -66,6 +66,8 @@ fn fixture(start: &str, sport: &str, dur: f64, dist: f64, payload: &str) -> (Act
         external_id: aref.external_id.clone(),
         raw_payload: payload.to_string(),
         hash,
+        erg: None,
+        strength_sets: vec![],
         activity: NewActivity {
             start_time: start.to_string(),
             duration_s: dur,

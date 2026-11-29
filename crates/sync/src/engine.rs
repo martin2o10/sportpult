@@ -248,6 +248,54 @@ impl<'a> SyncEngine<'a> {
                 detail.raw_payload.len() as i64
             ],
         )?;
+
+        if let Some(erg) = &detail.erg {
+            tx.execute(
+                "INSERT INTO erg_detail (activity_id, source, external_id, stroke_count,
+                     stroke_rate_avg, drag_factor, split_500m_s, avg_power_w, energy_j, calories_kcal)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+                 ON CONFLICT(activity_id) DO UPDATE SET
+                   stroke_count = excluded.stroke_count, stroke_rate_avg = excluded.stroke_rate_avg,
+                   drag_factor = excluded.drag_factor, split_500m_s = excluded.split_500m_s,
+                   avg_power_w = excluded.avg_power_w, energy_j = excluded.energy_j,
+                   calories_kcal = excluded.calories_kcal,
+                   fetched_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')",
+                params![
+                    activity_id,
+                    source,
+                    detail.external_id,
+                    erg.stroke_count,
+                    erg.stroke_rate_avg,
+                    erg.drag_factor,
+                    erg.split_500m_s,
+                    erg.avg_power_w,
+                    erg.energy_j,
+                    erg.calories_kcal
+                ],
+            )?;
+        }
+
+        for s in &detail.strength_sets {
+            let exercise_id = match &s.exercise_raw {
+                Some(raw) => Some(resolve_exercise(&tx, source, raw)?),
+                None => None,
+            };
+            tx.execute(
+                "INSERT INTO strength_set (activity_id, exercise_id, set_number, reps, weight_kg, rpe, duration_s, performed_at, source)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![
+                    activity_id,
+                    exercise_id,
+                    s.set_number,
+                    s.reps,
+                    s.weight_kg,
+                    s.rpe,
+                    s.duration_s,
+                    s.performed_at,
+                    source
+                ],
+            )?;
+        }
         tx.commit()?;
         Ok(())
     }
@@ -288,6 +336,41 @@ impl<'a> SyncEngine<'a> {
         Ok(())
     }
 
+}
+
+/// Uebung ueber exercise_alias normalisieren: canonical_name = getrimmter,
+/// kleingeschriebener Rohname. Legt exercise und Alias bei Bedarf an.
+fn resolve_exercise(
+    tx: &sportpult_core::rusqlite::Transaction,
+    source: &str,
+    raw_name: &str,
+) -> Result<i64, SyncError> {
+    use sportpult_core::rusqlite::OptionalExtension;
+    if let Some(id) = tx
+        .query_row(
+            "SELECT exercise_id FROM exercise_alias WHERE source = ?1 AND raw_name = ?2",
+            params![source, raw_name],
+            |r| r.get::<_, i64>(0),
+        )
+        .optional()?
+    {
+        return Ok(id);
+    }
+    let canonical = raw_name.trim().to_lowercase();
+    tx.execute(
+        "INSERT OR IGNORE INTO exercise (canonical_name) VALUES (?1)",
+        params![canonical],
+    )?;
+    let id: i64 = tx.query_row(
+        "SELECT id FROM exercise WHERE canonical_name = ?1",
+        params![canonical],
+        |r| r.get(0),
+    )?;
+    tx.execute(
+        "INSERT OR IGNORE INTO exercise_alias (exercise_id, source, raw_name) VALUES (?1, ?2, ?3)",
+        params![id, source, raw_name],
+    )?;
+    Ok(id)
 }
 
 /// Komplette activity-Zeile als JSON (fuer activity_history).
