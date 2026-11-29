@@ -1,0 +1,323 @@
+//! Sync-Engine: Lookback-Fenster, SHA-256-Aenderungserkennung, Upsert ueber
+//! (source, external_id) mit Versionshistorie, gestufte Pruefung.
+//!
+//! Deterministisch: `now` wird als Parameter uebergeben, Tests brauchen keine Uhr.
+
+use chrono::{DateTime, Duration, Utc};
+use serde_json::json;
+use sportpult_core::rusqlite::{Connection, OptionalExtension, params};
+
+use crate::connector::{Connector, Detail, SyncError, Window};
+
+/// Optionen fuer einen Sync-Lauf.
+#[derive(Debug, Clone)]
+pub struct SyncOptions {
+    /// Lookback in Tagen (Default 30).
+    pub lookback_days: i64,
+    /// Tage nach Aufzeichnung, in denen Details immer geprueft werden (Default 14).
+    pub detail_always_days: i64,
+    /// Referenzzeitpunkt (deterministisch in Tests).
+    pub now: DateTime<Utc>,
+}
+
+impl Default for SyncOptions {
+    fn default() -> Self {
+        Self {
+            lookback_days: 30,
+            detail_always_days: 14,
+            now: Utc::now(),
+        }
+    }
+}
+
+/// Ergebnis eines Sync-Laufs.
+#[derive(Debug, Clone, Default)]
+pub struct SyncReport {
+    pub source: String,
+    pub window_from: String,
+    pub window_to: String,
+    pub listed: usize,
+    pub new: usize,
+    pub changed: usize,
+    pub unchanged: usize,
+    pub details_fetched: usize,
+    pub upserted: usize,
+}
+
+fn iso(t: DateTime<Utc>) -> String {
+    t.format("%Y-%m-%dT%H:%M:%SZ").to_string()
+}
+
+fn parse_iso(s: &str) -> Option<DateTime<Utc>> {
+    DateTime::parse_from_rfc3339(s).ok().map(|d| d.with_timezone(&Utc))
+}
+
+pub struct SyncEngine<'a> {
+    conn: &'a Connection,
+}
+
+impl<'a> SyncEngine<'a> {
+    pub fn new(conn: &'a Connection) -> Self {
+        Self { conn }
+    }
+
+    /// Automatischer Pull mit Lookback-Fenster (Default 30 Tage).
+    pub fn sync_source(
+        &self,
+        connector: &dyn Connector,
+        opts: &SyncOptions,
+    ) -> Result<SyncReport, SyncError> {
+        let to = opts.now;
+        let from = to - Duration::days(opts.lookback_days);
+        self.sync_window(connector, from, to, opts)
+    }
+
+    /// Wochentlicher Erweiterungslauf ueber 90 Tage.
+    pub fn sync_source_extended(
+        &self,
+        connector: &dyn Connector,
+        opts: &SyncOptions,
+    ) -> Result<SyncReport, SyncError> {
+        let to = opts.now;
+        let from = to - Duration::days(90);
+        self.sync_window(connector, from, to, opts)
+    }
+
+    /// Manueller Neuabgleich eines Zeitraums (z. B. fuer aeltere Nachtraege).
+    pub fn resync_range(
+        &self,
+        connector: &dyn Connector,
+        from: DateTime<Utc>,
+        to: DateTime<Utc>,
+        opts: &SyncOptions,
+    ) -> Result<SyncReport, SyncError> {
+        self.sync_window(connector, from, to, opts)
+    }
+
+    fn sync_window(
+        &self,
+        connector: &dyn Connector,
+        from: DateTime<Utc>,
+        to: DateTime<Utc>,
+        opts: &SyncOptions,
+    ) -> Result<SyncReport, SyncError> {
+        let source = connector.source();
+        let window = Window {
+            from: iso(from),
+            to: iso(to),
+        };
+        let refs = match connector.list(window.clone()) {
+            Ok(refs) => refs,
+            Err(e) => {
+                let _ = self.update_sync_state(source, &window, &SyncReport::default(), Some(&e));
+                return Err(e);
+            }
+        };
+
+        let mut report = SyncReport {
+            source: source.to_string(),
+            window_from: window.from.clone(),
+            window_to: window.to.clone(),
+            ..Default::default()
+        };
+
+        for r in &refs {
+            report.listed += 1;
+            let stored_hash: Option<String> = self
+                .conn
+                .query_row(
+                    "SELECT hash FROM raw_payload WHERE source = ?1 AND external_id = ?2",
+                    params![source, r.external_id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+
+            // Aktive Bearbeitungsphase: Details immer pruefen.
+            let in_detail_window = parse_iso(&r.start_time)
+                .map(|t| t >= opts.now - Duration::days(opts.detail_always_days))
+                .unwrap_or(true);
+
+            let hash_changed = stored_hash.as_deref() != Some(r.hash.as_str());
+            if !hash_changed && !in_detail_window {
+                report.unchanged += 1;
+                continue;
+            }
+
+            let detail = match connector.fetch_detail(&r.external_id) {
+                Ok(d) => d,
+                Err(e) => {
+                    let _ = self.update_sync_state(
+                        source,
+                        &window,
+                        &report,
+                        Some(&e),
+                    );
+                    return Err(e);
+                }
+            };
+            report.details_fetched += 1;
+            let is_new = stored_hash.is_none();
+            self.upsert(source, &detail)?;
+            report.upserted += 1;
+            if is_new {
+                report.new += 1;
+            } else {
+                report.changed += 1;
+            }
+        }
+
+        self.update_sync_state(source, &window, &report, None)?;
+        Ok(report)
+    }
+
+    /// Upsert ueber (source, external_id). Alte Version landet vorher in activity_history.
+    fn upsert(&self, source: &str, detail: &Detail) -> Result<(), SyncError> {
+        let tx = self.conn.unchecked_transaction()?;
+        let a = &detail.activity;
+        let existing: Option<i64> = tx
+            .query_row(
+                "SELECT activity_id FROM activity_source_link WHERE source = ?1 AND external_id = ?2",
+                params![source, detail.external_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+
+        let activity_id = match existing {
+            Some(id) => {
+                let snapshot = activity_json(&tx, id)?;
+                let version: i64 = tx.query_row(
+                    "SELECT COALESCE(MAX(version), 0) + 1 FROM activity_history WHERE activity_id = ?1",
+                    params![id],
+                    |row| row.get(0),
+                )?;
+                tx.execute(
+                    "INSERT INTO activity_history (activity_id, version, snapshot, source, reason)
+                     VALUES (?1, ?2, ?3, ?4, 'upsert')",
+                    params![id, version, snapshot.to_string(), source],
+                )?;
+                tx.execute(
+                    "UPDATE activity SET
+                       start_time = ?1, duration_s = ?2, sport_type = ?3,
+                       distance_m = ?4, calories_kcal = ?5, training_effect = ?6,
+                       name = ?7, avg_heart_rate = ?8, max_heart_rate = ?9,
+                       elevation_gain_m = ?10,
+                       updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+                     WHERE id = ?11",
+                    params![
+                        a.start_time, a.duration_s, a.sport_type, a.distance_m,
+                        a.calories_kcal, a.training_effect, a.name, a.avg_heart_rate,
+                        a.max_heart_rate, a.elevation_gain_m, id
+                    ],
+                )?;
+                id
+            }
+            None => {
+                tx.execute(
+                    "INSERT INTO activity
+                       (start_time, duration_s, sport_type, source_master, distance_m,
+                        calories_kcal, training_effect, name, avg_heart_rate, max_heart_rate,
+                        elevation_gain_m)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                    params![
+                        a.start_time, a.duration_s, a.sport_type, source, a.distance_m,
+                        a.calories_kcal, a.training_effect, a.name, a.avg_heart_rate,
+                        a.max_heart_rate, a.elevation_gain_m
+                    ],
+                )?;
+                tx.last_insert_rowid()
+            }
+        };
+
+        tx.execute(
+            "INSERT INTO activity_source_link (activity_id, source, external_id)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT(source, external_id) DO UPDATE SET
+               activity_id = excluded.activity_id,
+               last_synced_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')",
+            params![activity_id, source, detail.external_id],
+        )?;
+        tx.execute(
+            "INSERT INTO raw_payload (source, external_id, hash, payload, format, byte_size)
+             VALUES (?1, ?2, ?3, ?4, 'json', ?5)
+             ON CONFLICT(source, external_id) DO UPDATE SET
+               hash = excluded.hash, payload = excluded.payload, format = 'json',
+               byte_size = excluded.byte_size,
+               fetched_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')",
+            params![
+                source,
+                detail.external_id,
+                detail.hash,
+                detail.raw_payload,
+                detail.raw_payload.len() as i64
+            ],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn update_sync_state(
+        &self,
+        source: &str,
+        window: &Window,
+        report: &SyncReport,
+        error: Option<&SyncError>,
+    ) -> Result<(), SyncError> {
+        let now = iso(Utc::now());
+        let stats = json!({
+            "listed": report.listed,
+            "new": report.new,
+            "changed": report.changed,
+            "unchanged": report.unchanged,
+            "details_fetched": report.details_fetched,
+            "upserted": report.upserted,
+        });
+        match error {
+            Some(e) => self.conn.execute(
+                "INSERT INTO sync_state (source, last_sync_at, last_error, last_error_at)
+                 VALUES (?1, ?2, ?3, ?2)
+                 ON CONFLICT(source) DO UPDATE SET
+                   last_sync_at = ?2, last_error = ?3, last_error_at = ?2",
+                params![source, now, e.to_string()],
+            )?,
+            None => self.conn.execute(
+                "INSERT INTO sync_state (source, last_sync_at, last_success_at, window_start, window_end, stats)
+                 VALUES (?1, ?2, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(source) DO UPDATE SET
+                   last_sync_at = ?2, last_success_at = ?2,
+                   window_start = ?3, window_end = ?4, last_error = NULL, stats = ?5",
+                params![source, now, window.from, window.to, stats.to_string()],
+            )?,
+        };
+        Ok(())
+    }
+
+}
+
+/// Komplette activity-Zeile als JSON (fuer activity_history).
+fn activity_json(conn: &Connection, id: i64) -> Result<serde_json::Value, SyncError> {
+    let mut stmt = conn.prepare(
+        "SELECT id, start_time, duration_s, sport_type, source_master, distance_m,
+                calories_kcal, training_effect, name, avg_heart_rate, max_heart_rate,
+                elevation_gain_m, created_at, updated_at
+         FROM activity WHERE id = ?1",
+    )?;
+    let row = stmt.query_row(params![id], |r| {
+        Ok(json!({
+            "id": r.get::<_, i64>(0)?,
+            "start_time": r.get::<_, String>(1)?,
+            "duration_s": r.get::<_, f64>(2)?,
+            "sport_type": r.get::<_, String>(3)?,
+            "source_master": r.get::<_, String>(4)?,
+            "distance_m": r.get::<_, Option<f64>>(5)?,
+            "calories_kcal": r.get::<_, Option<f64>>(6)?,
+            "training_effect": r.get::<_, Option<f64>>(7)?,
+            "name": r.get::<_, Option<String>>(8)?,
+            "avg_heart_rate": r.get::<_, Option<i64>>(9)?,
+            "max_heart_rate": r.get::<_, Option<i64>>(10)?,
+            "elevation_gain_m": r.get::<_, Option<f64>>(11)?,
+            "created_at": r.get::<_, String>(12)?,
+            "updated_at": r.get::<_, String>(13)?,
+        }))
+    })?;
+    Ok(row)
+}

@@ -1,0 +1,301 @@
+//! Fixture-Tests fuer die Sync-Engine: Lookback, Hash, Upsert, Historie,
+//! gestufte Pruefung, manueller Neuabgleich. Keine echten Quelldaten.
+
+use chrono::{Duration, TimeZone, Utc};
+use sportpult_core::{db, hash::sha256_hex};
+use sportpult_sync::{
+    ActivityRef, Connector, Detail, NewActivity, SyncEngine, SyncError, SyncOptions, Window,
+};
+
+/// Mock-Connector aus Fixtures im Speicher.
+struct MockConnector {
+    source: &'static str,
+    items: Vec<(ActivityRef, Detail)>,
+}
+
+impl MockConnector {
+    fn new(source: &'static str, items: Vec<(ActivityRef, Detail)>) -> Self {
+        Self { source, items }
+    }
+}
+
+impl Connector for MockConnector {
+    fn source(&self) -> &'static str {
+        self.source
+    }
+
+    fn list(&self, window: Window) -> Result<Vec<ActivityRef>, SyncError> {
+        let from = chrono::DateTime::parse_from_rfc3339(&window.from)
+            .unwrap()
+            .with_timezone(&Utc);
+        let to = chrono::DateTime::parse_from_rfc3339(&window.to)
+            .unwrap()
+            .with_timezone(&Utc);
+        Ok(self
+            .items
+            .iter()
+            .filter(|(r, _)| {
+                let t = chrono::DateTime::parse_from_rfc3339(&r.start_time)
+                    .unwrap()
+                    .with_timezone(&Utc);
+                t >= from && t < to
+            })
+            .map(|(r, _)| r.clone())
+            .collect())
+    }
+
+    fn fetch_detail(&self, external_id: &str) -> Result<Detail, SyncError> {
+        self.items
+            .iter()
+            .find(|(r, _)| r.external_id == external_id)
+            .map(|(_, d)| d.clone())
+            .ok_or_else(|| SyncError::connector(self.source, "unbekannte external_id"))
+    }
+}
+
+fn fixture(start: &str, sport: &str, dur: f64, dist: f64, payload: &str) -> (ActivityRef, Detail) {
+    let hash = sha256_hex(payload.as_bytes());
+    let aref = ActivityRef {
+        external_id: format!("id-{}", start),
+        hash: hash.clone(),
+        start_time: start.to_string(),
+        sport_type: sport.to_string(),
+        duration_s: dur,
+    };
+    let detail = Detail {
+        external_id: aref.external_id.clone(),
+        raw_payload: payload.to_string(),
+        hash,
+        activity: NewActivity {
+            start_time: start.to_string(),
+            duration_s: dur,
+            sport_type: sport.to_string(),
+            distance_m: Some(dist),
+            calories_kcal: Some(500.0),
+            training_effect: Some(3.2),
+            name: Some("Fixture Lauf".to_string()),
+            avg_heart_rate: Some(140),
+            max_heart_rate: Some(165),
+            elevation_gain_m: Some(120.0),
+        },
+    };
+    (aref, detail)
+}
+
+fn opts_at(now: DateTime) -> SyncOptions {
+    SyncOptions {
+        now,
+        ..Default::default()
+    }
+}
+
+type DateTime = chrono::DateTime<Utc>;
+
+fn dt(s: &str) -> DateTime {
+    Utc.with_ymd_and_hms(
+        s[0..4].parse().unwrap(),
+        s[5..7].parse().unwrap(),
+        s[8..10].parse().unwrap(),
+        s[11..13].parse().unwrap(),
+        s[14..16].parse().unwrap(),
+        s[17..19].parse().unwrap(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn erster_sync_importiert_alle_im_fenster() {
+    let conn = db::open_in_memory().unwrap();
+    let now = dt("2026-03-01T12:00:00Z");
+    let items = vec![
+        fixture("2026-02-25T07:00:00Z", "running", 3600.0, 10000.0, "{\"a\":1}"),
+        fixture("2026-01-10T07:00:00Z", "running", 1800.0, 5000.0, "{\"a\":2}"), // ausserhalb 30d
+    ];
+    let c = MockConnector::new("mock", items);
+    let report = SyncEngine::new(&conn)
+        .sync_source(&c, &opts_at(now))
+        .unwrap();
+    assert_eq!(report.listed, 1, "nur das Fenster zaehlt");
+    assert_eq!(report.new, 1);
+    assert_eq!(report.upserted, 1);
+    let count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM activity", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(count, 1);
+    let master: String = conn
+        .query_row("SELECT source_master FROM activity", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(master, "mock");
+}
+
+#[test]
+fn zweiter_sync_ohne_aenderung_ist_unchanged() {
+    let conn = db::open_in_memory().unwrap();
+    let now = dt("2026-03-01T12:00:00Z");
+    let items = vec![fixture("2026-02-25T07:00:00Z", "running", 3600.0, 10000.0, "{\"a\":1}")];
+    let c = MockConnector::new("mock", items);
+    let engine = SyncEngine::new(&conn);
+    let opts = opts_at(now);
+    engine.sync_source(&c, &opts).unwrap();
+    // 20 Tage nach Aufzeichnung: ausserhalb des 14-Tage-Detailfensters
+    let later = now + Duration::days(20);
+    let report = engine
+        .sync_source(&c, &opts_at(later))
+        .unwrap();
+    assert_eq!(report.unchanged, 1);
+    assert_eq!(report.details_fetched, 0, "kein Detailabruf bei gleichem Hash");
+    assert_eq!(report.upserted, 0);
+}
+
+#[test]
+fn hash_aenderung_erzwingt_detailabruf_und_schreibt_historie() {
+    let conn = db::open_in_memory().unwrap();
+    let now = dt("2026-03-01T12:00:00Z");
+    let opts = opts_at(now);
+    let engine = SyncEngine::new(&conn);
+
+    let c1 = MockConnector::new("mock", vec![fixture(
+        "2026-02-25T07:00:00Z",
+        "running",
+        3600.0,
+        10000.0,
+        "{\"a\":1}",
+    )]);
+    engine.sync_source(&c1, &opts).unwrap();
+
+    // gleiche external_id, neuer Payload, 20 Tage spaeter (ausserhalb Detailfenster)
+    let (mut aref, mut detail) = fixture("2026-02-25T07:00:00Z", "running", 3700.0, 10200.0, "{\"a\":2}");
+    aref.hash = sha256_hex(b"{\"a\":2}");
+    detail.hash = aref.hash.clone();
+    let c2 = MockConnector::new("mock", vec![(aref, detail)]);
+    let later = now + Duration::days(20);
+    let report = engine.sync_source(&c2, &opts_at(later)).unwrap();
+    assert_eq!(report.changed, 1);
+    assert_eq!(report.details_fetched, 1);
+
+    let dur: f64 = conn
+        .query_row("SELECT duration_s FROM activity", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(dur, 3700.0, "Upsert hat die Dauer aktualisiert");
+    let hist: i64 = conn
+        .query_row("SELECT COUNT(*) FROM activity_history", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(hist, 1, "alte Version liegt in der Historie");
+    let snapshot: String = conn
+        .query_row(
+            "SELECT snapshot FROM activity_history ORDER BY id DESC LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(snapshot.contains("3600"), "Snapshot enthaelt die alte Dauer");
+}
+
+#[test]
+fn aktives_fenster_prueft_details_immer() {
+    let conn = db::open_in_memory().unwrap();
+    let now = dt("2026-03-01T12:00:00Z");
+    let opts = opts_at(now);
+    let engine = SyncEngine::new(&conn);
+    // Aufzeichnung vor 5 Tagen, Hash bleibt gleich
+    let items = vec![fixture("2026-02-24T07:00:00Z", "running", 3600.0, 10000.0, "{\"a\":1}")];
+    let c = MockConnector::new("mock", items);
+    engine.sync_source(&c, &opts).unwrap();
+    let report = engine.sync_source(&c, &opts).unwrap();
+    assert_eq!(
+        report.details_fetched, 1,
+        "innerhalb von 14 Tagen nach Aufzeichnung wird das Detail immer geprueft"
+    );
+    assert_eq!(report.changed, 1, "upsert zaehlt als changed, Hash war gleich");
+    let hist: i64 = conn
+        .query_row("SELECT COUNT(*) FROM activity_history", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(hist, 1);
+}
+
+#[test]
+fn resync_range_holt_aeltere_nachtraege() {
+    let conn = db::open_in_memory().unwrap();
+    let now = dt("2026-03-01T12:00:00Z");
+    let opts = opts_at(now);
+    let engine = SyncEngine::new(&conn);
+    // Erster Lauf: nur letzte 30 Tage, alter Nachtrag fehlt noch
+    let c1 = MockConnector::new("mock", vec![fixture(
+        "2026-02-20T07:00:00Z",
+        "running",
+        3600.0,
+        10000.0,
+        "{\"a\":1}",
+    )]);
+    engine.sync_source(&c1, &opts).unwrap();
+    // spaeter Nachtrag vom 10.01. (ausserhalb 30d)
+    let c2 = MockConnector::new("mock", vec![
+        fixture("2026-02-20T07:00:00Z", "running", 3600.0, 10000.0, "{\"a\":1}"),
+        fixture("2026-01-10T07:00:00Z", "cycling", 5400.0, 40000.0, "{\"a\":9}"),
+    ]);
+    let from = dt("2026-01-01T00:00:00Z");
+    let to = dt("2026-02-01T00:00:00Z");
+    let report = engine.resync_range(&c2, from, to, &opts).unwrap();
+    assert_eq!(report.listed, 1);
+    assert_eq!(report.new, 1, "Nachtrag wird per manuellem Neuabgleich importiert");
+    let count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM activity", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(count, 2);
+}
+
+#[test]
+fn sync_state_wird_aktualisiert_und_fehler_landen_drin() {
+    let conn = db::open_in_memory().unwrap();
+    let now = dt("2026-03-01T12:00:00Z");
+    let opts = opts_at(now);
+    let engine = SyncEngine::new(&conn);
+    let c = MockConnector::new("mock", vec![fixture(
+        "2026-02-25T07:00:00Z",
+        "running",
+        3600.0,
+        10000.0,
+        "{\"a\":1}",
+    )]);
+    engine.sync_source(&c, &opts).unwrap();
+    let (ws, we, stats): (String, String, String) = conn
+        .query_row(
+            "SELECT window_start, window_end, stats FROM sync_state WHERE source = 'mock'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(ws, "2026-01-30T12:00:00Z");
+    assert_eq!(we, "2026-03-01T12:00:00Z");
+    assert!(stats.contains("\"new\":1"));
+    assert!(!stats.contains("secret"), "Stats enthalten keine Secrets");
+}
+
+#[test]
+fn connector_fehler_werden_in_sync_state_gespeichert() {
+    let conn = db::open_in_memory().unwrap();
+    let now = dt("2026-03-01T12:00:00Z");
+    struct Broken;
+    impl Connector for Broken {
+        fn source(&self) -> &'static str {
+            "broken"
+        }
+        fn list(&self, _w: Window) -> Result<Vec<ActivityRef>, SyncError> {
+            Err(SyncError::connector("broken", "429 Too Many Requests"))
+        }
+        fn fetch_detail(&self, _id: &str) -> Result<Detail, SyncError> {
+            unimplemented!()
+        }
+    }
+    let engine = SyncEngine::new(&conn);
+    let res = engine.sync_source(&Broken, &opts_at(now));
+    assert!(res.is_err());
+    let err: String = conn
+        .query_row(
+            "SELECT last_error FROM sync_state WHERE source = 'broken'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(err.contains("429"));
+}
