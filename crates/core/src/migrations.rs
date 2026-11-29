@@ -1,0 +1,16 @@
+//! Versionierte Schema-Migrationen. Die SQL-Dateien liegen unter `migrations/`.
+
+use rusqlite::Connection;
+use rusqlite_migration::{M, Migrations};
+
+/// Alle Migrationen in Reihenfolge.
+pub fn all() -> Migrations<'static> {
+    Migrations::from_iter(vec![M::up(
+        include_str!("../migrations/0001_init.sql"),
+    )])
+}
+
+/// Spielt alle ausstehenden Migrationen ein.
+pub fn apply(conn: &mut Connection) -> Result<(), rusqlite_migration::Error> {
+    all().to_latest(conn)
+}

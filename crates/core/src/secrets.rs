@@ -1,0 +1,160 @@
+//! Secret-Handling (Grundlage ab M0).
+//!
+//! Regeln:
+//! - Secrets (API-Keys, Tokens) liegen nur lokal: primaer im OS-Keychain,
+//!   Fallback in der lokalen SQLite-Tabelle `secret_store`.
+//! - Niemals im Repo, niemals in Commits, niemals in Logs.
+//! - `Secret` ist in Debug/Display redacted, der Wert wird nie ausgegeben.
+
+use rusqlite::Connection;
+
+/// Service-Name im OS-Keychain.
+pub const KEYCHAIN_SERVICE: &str = "app.sportpult";
+
+#[derive(Debug, thiserror::Error)]
+pub enum SecretError {
+    #[error("SQLite-Fehler: {0}")]
+    Sqlite(#[from] rusqlite::Error),
+    #[error("Keychain-Fehler: {0}")]
+    Keyring(#[from] keyring::Error),
+}
+
+/// Ein Secret, das sich nicht aus Versehen loggen laesst.
+pub struct Secret(String);
+
+impl Secret {
+    pub fn new(value: impl Into<String>) -> Self {
+        Self(value.into())
+    }
+
+    /// Nur fuer die Uebergabe an Keychain oder SQLite. Niemals loggen.
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Secret(<redacted>)")
+    }
+}
+
+impl std::fmt::Display for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("<redacted>")
+    }
+}
+
+/// Abstraktion ueber den Ablageort eines Secrets.
+pub trait SecretStore {
+    fn set(&self, key: &str, value: &Secret) -> Result<(), SecretError>;
+    fn get(&self, key: &str) -> Result<Option<Secret>, SecretError>;
+    fn delete(&self, key: &str) -> Result<(), SecretError>;
+}
+
+/// Fallback: Ablage in der lokalen SQLite-Datenbank (Tabelle `secret_store`).
+pub struct SqliteSecretStore<'a> {
+    conn: &'a Connection,
+}
+
+impl<'a> SqliteSecretStore<'a> {
+    pub fn new(conn: &'a Connection) -> Self {
+        Self { conn }
+    }
+}
+
+impl SecretStore for SqliteSecretStore<'_> {
+    fn set(&self, key: &str, value: &Secret) -> Result<(), SecretError> {
+        self.conn.execute(
+            "INSERT INTO secret_store (key, value, backend) VALUES (?1, ?2, 'sqlite')
+             ON CONFLICT(key) DO UPDATE SET
+               value = excluded.value,
+               backend = 'sqlite',
+               updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')",
+            rusqlite::params![key, value.expose()],
+        )?;
+        Ok(())
+    }
+
+    fn get(&self, key: &str) -> Result<Option<Secret>, SecretError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT value FROM secret_store WHERE key = ?1")?;
+        let mut rows = stmt.query(rusqlite::params![key])?;
+        match rows.next()? {
+            Some(row) => Ok(Some(Secret::new(row.get::<_, String>(0)?))),
+            None => Ok(None),
+        }
+    }
+
+    fn delete(&self, key: &str) -> Result<(), SecretError> {
+        self.conn.execute(
+            "DELETE FROM secret_store WHERE key = ?1",
+            rusqlite::params![key],
+        )?;
+        Ok(())
+    }
+}
+
+/// Primaer: OS-Keychain (Windows Credential Manager, macOS Keychain, Linux Secret Service).
+pub struct KeyringSecretStore;
+
+impl KeyringSecretStore {
+    fn entry(key: &str) -> Result<keyring::Entry, SecretError> {
+        Ok(keyring::Entry::new(KEYCHAIN_SERVICE, key)?)
+    }
+
+    /// Prueft per Set/Get-Roundtrip, ob der OS-Keychain in dieser Umgebung
+    /// wirklich funktioniert. Sonst Fallback auf SQLite.
+    /// Kein delete_credential() im Probe: in manchen Umgebungen schlaegt danach
+    /// das erneute Anlegen eines Eintrags im selben Prozess fehl.
+    pub fn available() -> bool {
+        let entry = match keyring::Entry::new(KEYCHAIN_SERVICE, "__sportpult_probe__") {
+            Ok(e) => e,
+            Err(_) => return false,
+        };
+        if entry.set_password("probe").is_err() {
+            return false;
+        }
+        matches!(entry.get_password(), Ok(v) if v == "probe")
+    }
+}
+
+impl SecretStore for KeyringSecretStore {
+    fn set(&self, key: &str, value: &Secret) -> Result<(), SecretError> {
+        Self::entry(key)?.set_password(value.expose())?;
+        Ok(())
+    }
+
+    fn get(&self, key: &str) -> Result<Option<Secret>, SecretError> {
+        match Self::entry(key)?.get_password() {
+            Ok(v) => Ok(Some(Secret::new(v))),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    fn delete(&self, key: &str) -> Result<(), SecretError> {
+        match Self::entry(key)?.delete_credential() {
+            Ok(()) => Ok(()),
+            Err(keyring::Error::NoEntry) => Ok(()),
+            Err(e) => Err(e.into()),
+        }
+    }
+}
+
+/// Standard-Store: lokal in der SQLite-Datenbank. Immer verfuegbar, nie im Sync,
+/// nie im Repo. Deterministisch testbar.
+pub fn default_store(conn: &Connection) -> Box<dyn SecretStore + '_> {
+    Box::new(SqliteSecretStore::new(conn))
+}
+
+/// Waehlt den besten verfuegbaren Store: OS-Keychain, sonst SQLite-Fallback.
+/// Schluessel steht dann im OS-Keychain statt in der Datenbank.
+pub fn keychain_or_sqlite(conn: &Connection) -> Box<dyn SecretStore + '_> {
+    if KeyringSecretStore::available() {
+        Box::new(KeyringSecretStore)
+    } else {
+        Box::new(SqliteSecretStore::new(conn))
+    }
+}
