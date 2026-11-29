@@ -82,13 +82,15 @@ Keine Secrets und keine persoenlichen Gesundheitsdaten in Test-Fixtures oder im 
 
 ## Roadmap
 
-- M0 Fundament: Repo, Lizenz, CI, Tauri-Geruest, SQLite-Schema, Secret-Handling (dieser Stand)
-- M1 Sync-Vertrag: Sync-Engine mit Lookback, Hash, Upsert, Historie, gestufter Pruefung, testbar mit Fixtures
-- M2 Garmin-Connector (Personal API)
-- M3 Strava, Concept2 Logbook und Vereinigung der Quellen
-- M4 Kraft auf Satz-Ebene und erste Insight-Engine
-- M5 Wochen-Digest per E-Mail und Telegram-Bot
-- M6 optionaler KI-Chat (BYO-Key, alles Regelbasierte funktioniert auch ohne KI)
+- M0 Fundament: Repo, Lizenz, CI, Tauri-Geruest, SQLite-Schema, Secret-Handling
+- M1 Sync-Vertrag: Sync-Engine mit Lookback (30d, woechentlich 90d), SHA-256-Hash, Upsert, Historie, gestufter Pruefung, Fixture-Tests
+- M2 Garmin-Connector: Personal API, frischer 24h-JWT pro Lauf, Dailies/Stress/Gewicht, 429-Backoff ab 1s
+- M3 Strava + Concept2 + Vereinigung: Fingerprint, Master-Regel ueber source_priority, automatischer Master-Wechsel, Review-Ansicht
+- M4 Kraft auf Satz-Ebene + Insight-Engine: Stagnations-Detektor mit Trendfenster, lokaler Vorschlags-Katalog, Feedback angenommen/verworfen
+- M5 Wochen-Digest (lokal gerendert, Datei-Outbox, SMTP spaeter) + Telegram-Bot per Long-Polling mit Inline-Buttons
+- M6 Chat: regelbasiert voll funktionsfaehig, optional Mistral API mit eigenem Key (BYO)
+
+Alle Meilensteine M0 bis M6 sind umgesetzt und per Fixtures getestet (38 Tests).
 
 ## Lizenz
 

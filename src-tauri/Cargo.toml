@@ -17,4 +17,10 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 sportpult-core = { path = "../crates/core" }
+sportpult-sync = { path = "../crates/sync" }
+sportpult-connectors = { path = "../crates/connectors" }
+sportpult-insights = { path = "../crates/insights" }
+sportpult-digest = { path = "../crates/digest" }
+sportpult-chat = { path = "../crates/chat" }

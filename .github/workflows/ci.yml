@@ -11,8 +11,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - name: cargo test fuer sportpult-core
-        run: cargo test -p sportpult-core
+      - name: cargo test fuer alle Fach-Crates (ohne Tauri-App)
+        run: cargo test -p sportpult-core -p sportpult-sync -p sportpult-connectors -p sportpult-insights -p sportpult-digest -p sportpult-chat
 
   schema-check:
     name: Schema-Check mit node:sqlite
