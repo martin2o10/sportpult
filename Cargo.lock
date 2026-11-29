@@ -3095,6 +3095,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "sportpult-chat"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "serde",
+ "serde_json",
+ "sportpult-core",
+ "sportpult-insights",
+ "thiserror 2.0.21",
+ "ureq",
+]
+
+[[package]]
 name = "sportpult-connectors"
 version = "0.1.0"
 dependencies = [
