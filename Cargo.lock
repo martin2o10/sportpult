@@ -3120,6 +3120,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "sportpult-insights"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "serde",
+ "serde_json",
+ "sportpult-core",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "sportpult-sync"
 version = "0.1.0"
 dependencies = [
