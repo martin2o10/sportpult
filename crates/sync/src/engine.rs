@@ -146,18 +146,14 @@ impl<'a> SyncEngine<'a> {
             let detail = match connector.fetch_detail(&r.external_id) {
                 Ok(d) => d,
                 Err(e) => {
-                    let _ = self.update_sync_state(
-                        source,
-                        &window,
-                        &report,
-                        Some(&e),
-                    );
+                    let _ = self.update_sync_state(source, &window, &report, Some(&e));
                     return Err(e);
                 }
             };
             report.details_fetched += 1;
             let is_new = stored_hash.is_none();
-            self.upsert(source, &detail)?;
+            // Stufe-1-Hash (ueber die Liste) ist massgeblich fuer die Aenderungserkennung.
+            self.upsert(source, &detail, &r.hash)?;
             report.upserted += 1;
             if is_new {
                 report.new += 1;
@@ -171,7 +167,8 @@ impl<'a> SyncEngine<'a> {
     }
 
     /// Upsert ueber (source, external_id). Alte Version landet vorher in activity_history.
-    fn upsert(&self, source: &str, detail: &Detail) -> Result<(), SyncError> {
+    /// `list_hash` ist der Stufe-1-Hash und wird als raw_payload.hash gespeichert.
+    fn upsert(&self, source: &str, detail: &Detail, list_hash: &str) -> Result<(), SyncError> {
         let tx = self.conn.unchecked_transaction()?;
         let a = &detail.activity;
         let existing: Option<i64> = tx
@@ -246,7 +243,7 @@ impl<'a> SyncEngine<'a> {
             params![
                 source,
                 detail.external_id,
-                detail.hash,
+                list_hash,
                 detail.raw_payload,
                 detail.raw_payload.len() as i64
             ],
