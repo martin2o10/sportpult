@@ -52,13 +52,60 @@ function png(size, [r, g, b]) {
   ]);
 }
 
+function ico(pngBuf) {
+  // ICO mit einem eingebetteten PNG (ab Windows Vista gueltig)
+  const header = Buffer.alloc(6);
+  header.writeUInt16LE(0, 0);
+  header.writeUInt16LE(1, 2);
+  header.writeUInt16LE(1, 4);
+  const entry = Buffer.alloc(16);
+  entry.writeUInt8(0, 0); // 256px
+  entry.writeUInt8(0, 1);
+  entry.writeUInt8(0, 2);
+  entry.writeUInt8(0, 3);
+  entry.writeUInt16LE(1, 4);
+  entry.writeUInt16LE(32, 6);
+  entry.writeUInt32LE(pngBuf.length, 8);
+  entry.writeUInt32LE(22, 12);
+  return Buffer.concat([header, entry, pngBuf]);
+}
+
+function icns(entries) {
+  // entries: [[type(4), pngBuffer], ...]
+  const parts = [Buffer.from('icns', 'ascii'), Buffer.alloc(4)];
+  let total = 8;
+  for (const [type, data] of entries) {
+    const head = Buffer.alloc(8);
+    head.write(type, 0, 'ascii');
+    head.writeUInt32BE(data.length + 8, 4);
+    parts.push(head, data);
+    total += 8 + data.length;
+  }
+  parts[1].writeUInt32BE(total, 0);
+  return Buffer.concat(parts);
+}
+
 const color = [0x1f, 0x6f, 0xeb]; // Sportpult-Blau
+const pngs = {};
 for (const [name, size] of [
   ['32x32.png', 32],
   ['128x128.png', 128],
   ['128x128@2x.png', 256],
   ['512x512.png', 512],
 ]) {
-  writeFileSync(join(outDir, name), png(size, color));
+  pngs[name] = png(size, color);
+  writeFileSync(join(outDir, name), pngs[name]);
   console.log('icon geschrieben:', name);
 }
+writeFileSync(join(outDir, 'icon.ico'), ico(pngs['128x128@2x.png']));
+console.log('icon geschrieben: icon.ico');
+writeFileSync(
+  join(outDir, 'icon.icns'),
+  icns([
+    ['ic07', pngs['128x128.png']],
+    ['ic08', pngs['128x128@2x.png']],
+    ['ic09', pngs['512x512.png']],
+    ['ic10', pngs['512x512.png']],
+  ])
+);
+console.log('icon geschrieben: icon.icns');
