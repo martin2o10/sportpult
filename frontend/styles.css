@@ -1,0 +1,57 @@
+:root {
+  --vordergrund: #1b2430;
+  --hintergrund: #f6f8fa;
+  --akzent: #1f6feb;
+  --karte: #ffffff;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  background: var(--hintergrund);
+  color: var(--vordergrund);
+  line-height: 1.5;
+}
+
+.kopf {
+  padding: 1rem 1.5rem;
+  background: var(--karte);
+  border-bottom: 1px solid #d8dee4;
+}
+
+.kopf h1 {
+  margin: 0;
+  font-size: 1.5rem;
+}
+
+.claim {
+  margin: 0.25rem 0 0;
+  color: #57606a;
+}
+
+main {
+  padding: 1.5rem;
+  max-width: 60rem;
+}
+
+section {
+  background: var(--karte);
+  border: 1px solid #d8dee4;
+  border-radius: 8px;
+  padding: 1rem 1.25rem;
+}
+
+#db-status {
+  font-family: ui-monospace, monospace;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 480px) {
+  main {
+    padding: 1rem;
+  }
+}
