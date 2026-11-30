@@ -199,6 +199,28 @@ impl<'a> SyncEngine<'a> {
 
         let activity_id = match existing {
             Some(id) => {
+                // Master-Regel (P3): eine nachrangige Quelle darf die Felder der
+                // Aktivitaet nicht ueberschreiben. Sie aktualisiert nur Link und Rohdaten.
+                let (cur_master, cur_sport): (String, String) = tx.query_row(
+                    "SELECT source_master, sport_type FROM activity WHERE id = ?1",
+                    params![id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )?;
+                let new_rank = crate::merge::source_rank(&tx, &cur_sport, source)?;
+                let master_rank = crate::merge::source_rank(&tx, &cur_sport, &cur_master)?;
+                if new_rank > master_rank {
+                    tx.execute(
+                        "INSERT INTO activity_source_link (activity_id, source, external_id)
+                         VALUES (?1, ?2, ?3)
+                         ON CONFLICT(source, external_id) DO UPDATE SET
+                           activity_id = excluded.activity_id,
+                           last_synced_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')",
+                        params![id, source, detail.external_id],
+                    )?;
+                    write_raw_payload(&tx, source, detail, list_hash)?;
+                    tx.commit()?;
+                    return Ok(());
+                }
                 let snapshot = activity_json(&tx, id)?;
                 let version: i64 = tx.query_row(
                     "SELECT COALESCE(MAX(version), 0) + 1 FROM activity_history WHERE activity_id = ?1",
@@ -252,60 +274,7 @@ impl<'a> SyncEngine<'a> {
             params![activity_id, source, detail.external_id],
         )?;
 
-        // Rohdaten: alte Fassung vor dem Ueberschreiben in raw_payload_history sichern.
-        let old_raw: Option<(String, String, String, String, Option<i64>, String)> = tx
-            .query_row(
-                "SELECT COALESCE(list_hash, hash), COALESCE(detail_hash, hash), payload, format, byte_size, fetched_at
-                 FROM raw_payload WHERE source = ?1 AND external_id = ?2",
-                params![source, detail.external_id],
-                |row| {
-                    Ok((
-                        row.get(0)?,
-                        row.get(1)?,
-                        row.get(2)?,
-                        row.get(3)?,
-                        row.get(4)?,
-                        row.get(5)?,
-                    ))
-                },
-            )
-            .optional()?;
-        if let Some((old_list_hash, old_detail_hash, old_payload, old_format, old_size, old_fetched)) = &old_raw {
-            if old_detail_hash != &detail.hash {
-                tx.execute(
-                    "INSERT INTO raw_payload_history
-                       (source, external_id, list_hash, detail_hash, payload, format, byte_size, fetched_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                    params![
-                        source,
-                        detail.external_id,
-                        old_list_hash,
-                        old_detail_hash,
-                        old_payload,
-                        old_format,
-                        old_size,
-                        old_fetched
-                    ],
-                )?;
-            }
-        }
-        tx.execute(
-            "INSERT INTO raw_payload (source, external_id, hash, list_hash, detail_hash, payload, format, byte_size)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'json', ?7)
-             ON CONFLICT(source, external_id) DO UPDATE SET
-               hash = excluded.hash, list_hash = excluded.list_hash, detail_hash = excluded.detail_hash,
-               payload = excluded.payload, format = 'json', byte_size = excluded.byte_size,
-               fetched_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')",
-            params![
-                source,
-                detail.external_id,
-                detail.hash,
-                list_hash,
-                detail.hash,
-                detail.raw_payload,
-                detail.raw_payload.len() as i64
-            ],
-        )?;
+        write_raw_payload(&tx, source, detail, list_hash)?;
 
         if let Some(erg) = &detail.erg {
             tx.execute(
@@ -400,6 +369,72 @@ impl<'a> SyncEngine<'a> {
         };
         Ok(())
     }
+}
+
+/// Schreibt die aktuelle Rohfassung nach raw_payload; eine abweichende alte
+/// Fassung wird vorher in raw_payload_history gesichert.
+fn write_raw_payload(
+    tx: &sportpult_core::rusqlite::Transaction,
+    source: &str,
+    detail: &Detail,
+    list_hash: &str,
+) -> Result<(), SyncError> {
+    let old_raw: Option<(String, String, String, String, Option<i64>, String)> = tx
+        .query_row(
+            "SELECT COALESCE(list_hash, hash), COALESCE(detail_hash, hash), payload, format, byte_size, fetched_at
+             FROM raw_payload WHERE source = ?1 AND external_id = ?2",
+            params![source, detail.external_id],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                ))
+            },
+        )
+        .optional()?;
+    if let Some((old_list_hash, old_detail_hash, old_payload, old_format, old_size, old_fetched)) =
+        &old_raw
+    {
+        if old_detail_hash != &detail.hash {
+            tx.execute(
+                "INSERT INTO raw_payload_history
+                   (source, external_id, list_hash, detail_hash, payload, format, byte_size, fetched_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![
+                    source,
+                    detail.external_id,
+                    old_list_hash,
+                    old_detail_hash,
+                    old_payload,
+                    old_format,
+                    old_size,
+                    old_fetched
+                ],
+            )?;
+        }
+    }
+    tx.execute(
+        "INSERT INTO raw_payload (source, external_id, hash, list_hash, detail_hash, payload, format, byte_size)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'json', ?7)
+         ON CONFLICT(source, external_id) DO UPDATE SET
+           hash = excluded.hash, list_hash = excluded.list_hash, detail_hash = excluded.detail_hash,
+           payload = excluded.payload, format = 'json', byte_size = excluded.byte_size,
+           fetched_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')",
+        params![
+            source,
+            detail.external_id,
+            detail.hash,
+            list_hash,
+            detail.hash,
+            detail.raw_payload,
+            detail.raw_payload.len() as i64
+        ],
+    )?;
+    Ok(())
 }
 
 /// Uebung ueber exercise_alias normalisieren: canonical_name = getrimmter,

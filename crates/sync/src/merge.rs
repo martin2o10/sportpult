@@ -205,30 +205,34 @@ impl<'a> MergeEngine<'a> {
 
     /// Rang einer Quelle: exakter sport_type-Eintrag, sonst '*', sonst 100.
     fn source_rank(&self, sport: &str, source: &str) -> Result<i64, SyncError> {
-        if let Some(rank) = self
-            .conn
-            .query_row(
-                "SELECT rank FROM source_priority WHERE sport_type = ?1 AND source = ?2",
-                params![sport, source],
-                |r| r.get::<_, i64>(0),
-            )
-            .optional()?
-        {
-            return Ok(rank);
-        }
-        if let Some(rank) = self
-            .conn
-            .query_row(
-                "SELECT rank FROM source_priority WHERE sport_type = '*' AND source = ?1",
-                params![source],
-                |r| r.get::<_, i64>(0),
-            )
-            .optional()?
-        {
-            return Ok(rank);
-        }
-        Ok(100)
+        source_rank(self.conn, sport, source)
     }
+}
+
+/// Rang einer Quelle in source_priority: exakter sport_type-Eintrag, sonst '*', sonst 100.
+/// Wird von Engine (Upsert) und Merge gemeinsam genutzt.
+pub fn source_rank(conn: &Connection, sport: &str, source: &str) -> Result<i64, SyncError> {
+    if let Some(rank) = conn
+        .query_row(
+            "SELECT rank FROM source_priority WHERE sport_type = ?1 AND source = ?2",
+            params![sport, source],
+            |r| r.get::<_, i64>(0),
+        )
+        .optional()?
+    {
+        return Ok(rank);
+    }
+    if let Some(rank) = conn
+        .query_row(
+            "SELECT rank FROM source_priority WHERE sport_type = '*' AND source = ?1",
+            params![source],
+            |r| r.get::<_, i64>(0),
+        )
+        .optional()?
+    {
+        return Ok(rank);
+    }
+    Ok(100)
 }
 
 fn activity_json(conn: &Connection, id: i64) -> Result<serde_json::Value, SyncError> {
