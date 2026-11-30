@@ -139,6 +139,10 @@ impl<'a> Bot<'a> {
     }
 
     fn handle_callback(&self, callback_id: &str, chat_id: i64, data: &str) -> Result<(), TelegramError> {
+        // Nur der eigene Chat darf Callbacks ausloesen (Review P11d)
+        if chat_id != self.chat_id {
+            return Ok(());
+        }
         let engine = InsightEngine::new(self.conn);
         let (action, id_str) = data.split_once(':').unwrap_or(("", ""));
         let Ok(id) = id_str.parse::<i64>() else {
@@ -162,6 +166,18 @@ impl<'a> Bot<'a> {
         self.api.answer_callback(callback_id, &text)?;
         self.api.send_message(chat_id, &text, None)?;
         Ok(())
+    }
+}
+
+/// Sichere Fehlermeldung ohne URL und ohne Token (Review P7b).
+pub fn telegram_fehler_sicher(method: &str, status: u16) -> TelegramError {
+    if status == 0 {
+        TelegramError::Transport(format!(
+            "telegram {} -> Transportfehler (URL mit Token wird nicht geloggt)",
+            method
+        ))
+    } else {
+        TelegramError::Transport(format!("telegram {} -> HTTP {}", method, status))
     }
 }
 
@@ -195,21 +211,22 @@ impl TelegramHttpClient {
             Ok(r) => {
                 let v: serde_json::Value = r
                     .into_json()
-                    .map_err(|e| TelegramError::Transport(e.to_string()))?;
+                    .map_err(|_e| telegram_fehler_sicher(method, 0))?;
                 if v["ok"].as_bool().unwrap_or(false) {
                     Ok(v["result"].clone())
                 } else {
+                    // nur Telegrams eigene Fehlerbeschreibung, gekuerzt
+                    let desc = v["description"].as_str().unwrap_or("unbekannt");
+                    let kurz: String = desc.chars().take(200).collect();
                     Err(TelegramError::Status {
                         status: 0,
-                        body: v.to_string(),
+                        body: kurz,
                     })
                 }
             }
-            Err(ureq::Error::Status(code, r)) => Err(TelegramError::Status {
-                status: code,
-                body: r.into_string().unwrap_or_default(),
-            }),
-            Err(e) => Err(TelegramError::Transport(e.to_string())),
+            // WICHTIG: ureq-Fehler enthalten die URL mitsamt Bot-Token. Nie weiterreichen.
+            Err(ureq::Error::Status(code, _r)) => Err(telegram_fehler_sicher(method, code)),
+            Err(_e) => Err(telegram_fehler_sicher(method, 0)),
         }
     }
 }

@@ -32,16 +32,17 @@ function png(size, [r, g, b]) {
   ihdr.writeUInt32BE(size, 0);
   ihdr.writeUInt32BE(size, 4);
   ihdr[8] = 8; // Bit-Tiefe
-  ihdr[9] = 2; // Farbtyp RGB
-  const raw = Buffer.alloc(size * (1 + size * 3));
+  ihdr[9] = 6; // Farbtyp RGBA (tauri-build auf Linux verlangt RGBA)
+  const raw = Buffer.alloc(size * (1 + size * 4));
   for (let y = 0; y < size; y++) {
-    const row = y * (1 + size * 3);
+    const row = y * (1 + size * 4);
     raw[row] = 0; // Filter: none
     for (let x = 0; x < size; x++) {
-      const p = row + 1 + x * 3;
+      const p = row + 1 + x * 4;
       raw[p] = r;
       raw[p + 1] = g;
       raw[p + 2] = b;
+      raw[p + 3] = 0xff; // Alpha
     }
   }
   return Buffer.concat([

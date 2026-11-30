@@ -9,7 +9,7 @@ use chrono::{DateTime, Utc};
 use serde_json::Value;
 use sportpult_core::hash::sha256_hex;
 use sportpult_core::secrets::Secret;
-use sportpult_sync::{ActivityRef, Connector, Detail, ErgDetail, NewActivity, SyncError, Window};
+use sportpult_sync::{ActivityRef, Connector, Detail, ErgDetail, NewActivity, RotatedTokens, SyncError, Window};
 
 use crate::http::{HttpClient, HttpError};
 
@@ -27,7 +27,18 @@ pub struct Concept2Connector {
     refresh_token: RefCell<Option<String>>,
     /// Ablauf des Access-Tokens (7 Tage). None = unbekannt, dann refresh.
     expires_at: RefCell<Option<DateTime<Utc>>>,
+    /// Zuletzt rotierte Tokens (werden nach dem Lauf persistiert).
+    rotated: RefCell<Option<RotatedTokens>>,
     max_retries: u32,
+}
+
+/// Debug zeigt niemals Secrets (Review P7).
+impl std::fmt::Debug for Concept2Connector {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Concept2Connector")
+            .field("source", &"concept2")
+            .finish_non_exhaustive()
+    }
 }
 
 impl Concept2Connector {
@@ -46,6 +57,7 @@ impl Concept2Connector {
             access_token: RefCell::new(access_token),
             refresh_token: RefCell::new(refresh_token),
             expires_at: RefCell::new(expires_at),
+            rotated: RefCell::new(None),
             max_retries: 3,
         }
     }
@@ -81,7 +93,7 @@ impl Concept2Connector {
                     ("refresh_token", refresh.as_str()),
                 ],
             )
-            .map_err(|e| SyncError::connector("concept2", e.to_string()))?;
+            .map_err(|e| crate::sanitize::err_http("concept2", "/oauth/token", &e, true))?;
         if resp.status != 200 {
             return Err(SyncError::connector(
                 "concept2",
@@ -89,7 +101,7 @@ impl Concept2Connector {
             ));
         }
         let v: Value = serde_json::from_str(&resp.body)
-            .map_err(|e| SyncError::connector("concept2", e.to_string()))?;
+            .map_err(|e| SyncError::connector("concept2", format!("Token-JSON kaputt: {}", e)))?;
         let access = v["access_token"]
             .as_str()
             .ok_or_else(|| SyncError::connector("concept2", "access_token fehlt"))?
@@ -98,44 +110,67 @@ impl Concept2Connector {
             *self.refresh_token.borrow_mut() = Some(r.to_string());
         }
         let expires_in = v["expires_in"].as_i64().unwrap_or(7 * 24 * 3600);
-        *self.expires_at.borrow_mut() = Some(Utc::now() + chrono::Duration::seconds(expires_in));
+        let expires = Utc::now() + chrono::Duration::seconds(expires_in);
+        let new_refresh = v["refresh_token"]
+            .as_str()
+            .unwrap_or(&refresh)
+            .to_string();
+        *self.refresh_token.borrow_mut() = Some(new_refresh.clone());
+        *self.expires_at.borrow_mut() = Some(expires);
+        *self.rotated.borrow_mut() = Some(RotatedTokens {
+            access_token: access.clone(),
+            refresh_token: new_refresh,
+            expires_at: Some(expires),
+        });
         *self.access_token.borrow_mut() = Some(access.clone());
         Ok(access)
     }
 
     fn api_get(&self, path_and_query: &str) -> Result<Value, SyncError> {
-        let token = self.ensure_token()?;
+        let mut token = self.ensure_token()?;
         let url = format!("{}{}", API, path_and_query);
         let mut attempt = 0;
+        let mut did_refresh_on_401 = false;
         loop {
             attempt += 1;
             match self
                 .http
                 .get(&url, &[("Authorization", &format!("Bearer {}", token))])
             {
+                // 401: einmal refresh und wiederholen (P8)
+                Ok(resp) if resp.status == 401 && !did_refresh_on_401 => {
+                    did_refresh_on_401 = true;
+                    *self.access_token.borrow_mut() = None;
+                    *self.expires_at.borrow_mut() = None;
+                    token = self.ensure_token()?;
+                    continue;
+                }
                 Ok(resp) if resp.status == 429 => {
                     if attempt > self.max_retries {
                         return Err(SyncError::connector("concept2", "429-Limit erreicht"));
                     }
-                    sleep(MIN_BACKOFF);
+                    sleep(crate::http::backoff_dauer(attempt, Some(&resp)));
                 }
                 Ok(resp) if resp.status == 200 => {
                     return serde_json::from_str(&resp.body)
                         .map_err(|e| SyncError::connector("concept2", e.to_string()));
                 }
                 Ok(resp) => {
-                    return Err(SyncError::connector(
+                    return Err(crate::sanitize::err_status(
                         "concept2",
-                        format!("GET {} -> HTTP {}: {}", path_and_query, resp.status, resp.body),
+                        path_and_query,
+                        resp.status,
+                        &resp.body,
+                        false,
                     ))
                 }
                 Err(HttpError::Status { status: 429, .. }) => {
                     if attempt > self.max_retries {
                         return Err(SyncError::connector("concept2", "429-Limit erreicht"));
                     }
-                    sleep(MIN_BACKOFF);
+                    sleep(crate::http::backoff_dauer(attempt, None));
                 }
-                Err(e) => return Err(SyncError::connector("concept2", e.to_string())),
+                Err(e) => return Err(crate::sanitize::err_http("concept2", path_and_query, &e, false)),
             }
         }
     }
@@ -144,6 +179,10 @@ impl Concept2Connector {
 impl Connector for Concept2Connector {
     fn source(&self) -> &'static str {
         "concept2"
+    }
+
+    fn rotated_tokens(&self) -> Option<RotatedTokens> {
+        self.rotated.borrow().clone()
     }
 
     fn list(&self, window: Window) -> Result<Vec<ActivityRef>, SyncError> {
@@ -161,12 +200,20 @@ impl Connector for Concept2Connector {
                 .map(|i| i.to_string())
                 .or_else(|| e["id"].as_str().map(|s| s.to_string()))
                 .ok_or_else(|| SyncError::connector("concept2", "id fehlt"))?;
+            let date_raw = e["date"].as_str().unwrap_or("").to_string();
+            // Unlesbares Datum ist ein Datenfehler, kein Grund fuer Utc::now().
+            let parsed = sportpult_sync::sport::parse_time(&date_raw).ok_or_else(|| {
+                SyncError::InvalidData {
+                    src: "concept2".to_string(),
+                    msg: format!("unlesbares date: '{}'", date_raw),
+                }
+            })?;
             out.push(ActivityRef {
                 hash: sha256_hex(e.to_string().as_bytes()),
                 external_id: id,
-                start_time: e["date"].as_str().unwrap_or("").to_string(),
-                sport_type: "rowing".to_string(),
-                duration_s: parse_time(e["time"].as_str().unwrap_or(""))
+                start_time: parsed.format("%Y-%m-%dT%H:%M:%SZ").to_string(),
+                sport_type: sportpult_sync::canonical_sport("rowing").to_string(),
+                duration_s: parse_duration(e["time"].as_str().unwrap_or(""))
                     .or(e["time"].as_f64())
                     .unwrap_or(0.0),
             });
@@ -178,17 +225,28 @@ impl Connector for Concept2Connector {
         let v = self.api_get(&format!("{}/{}", RESULT, external_id))?;
         let raw = v.to_string();
         let hash = sha256_hex(raw.as_bytes());
-        let time_s = parse_time(v["time"].as_str().unwrap_or(""))
+        let time_s = parse_duration(v["time"].as_str().unwrap_or(""))
             .or(v["time"].as_f64())
             .unwrap_or(0.0);
+        let date_raw = v["date"].as_str().unwrap_or("").to_string();
+        // TODO(PRUEFEN): Concept2 liefert date als "YYYY-MM-DD HH:MM:SS" in
+        // Ortszeit; ein verlaessliches Zeitzonenfeld ist in der Doku nicht
+        // auffindbar. Bis dahin wird die Ortszeit als UTC interpretiert.
+        // Quelle geprueft: log.concept2.com Hilfe/Developer-Portal (kein Doku-Eintrag zur Zeitzone).
+        let start = sportpult_sync::sport::parse_time(&date_raw).ok_or_else(|| {
+            SyncError::InvalidData {
+                src: "concept2".to_string(),
+                msg: format!("unlesbares date: '{}'", date_raw),
+            }
+        })?;
         Ok(Detail {
             external_id: external_id.to_string(),
             hash: hash.clone(),
             raw_payload: raw,
             activity: NewActivity {
-                start_time: v["date"].as_str().unwrap_or("").to_string(),
+                start_time: start.format("%Y-%m-%dT%H:%M:%SZ").to_string(),
                 duration_s: time_s,
-                sport_type: "rowing".to_string(),
+                sport_type: sportpult_sync::canonical_sport("rowing").to_string(),
                 distance_m: v["distance"].as_f64(),
                 calories_kcal: v["calories"].as_f64(),
                 training_effect: None,
@@ -201,7 +259,7 @@ impl Connector for Concept2Connector {
                 stroke_count: v["stroke_count"].as_i64().or(v["strokeCount"].as_i64()),
                 stroke_rate_avg: v["stroke_rate"].as_f64().or(v["average_stroke_rate"].as_f64()),
                 drag_factor: v["drag_factor"].as_f64(),
-                split_500m_s: v["split_500m"].as_f64().or_else(|| parse_time(v["pace"].as_str().unwrap_or(""))),
+                split_500m_s: v["split_500m"].as_f64().or_else(|| parse_duration(v["pace"].as_str().unwrap_or(""))),
                 avg_power_w: v["average_power"].as_f64().or(v["power"].as_f64()),
                 energy_j: v["energy"].as_f64(),
                 calories_kcal: v["calories"].as_f64(),
@@ -211,8 +269,8 @@ impl Connector for Concept2Connector {
     }
 }
 
-/// Concept2-Zeit "H:MM:SS.s" oder "MM:SS.s" in Sekunden.
-fn parse_time(s: &str) -> Option<f64> {
+/// Concept2-Dauer "H:MM:SS.s" oder "MM:SS.s" in Sekunden.
+fn parse_duration(s: &str) -> Option<f64> {
     let parts: Vec<&str> = s.split(':').collect();
     match parts.len() {
         3 => {

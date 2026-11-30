@@ -28,17 +28,17 @@ impl MockHttp {
                 .collect(),
         ));
     }
-    fn take(&self, url: &str) -> HttpResponse {
-        let mut routes = self.routes.lock().unwrap();
+    fn take(&self, url: &str) -> HttpResponse {        let mut routes = self.routes.lock().unwrap();
         for (prefix, queue) in routes.iter_mut() {
             if url.starts_with(prefix.as_str()) {
                 let (status, body) = queue.pop_front().unwrap_or((404, String::new()));
-                return HttpResponse { status, body };
+                return HttpResponse { status, body, headers: vec![] };
             }
         }
         HttpResponse {
             status: 404,
             body: "keine Route".to_string(),
+            headers: vec![],
         }
     }
 }
@@ -91,11 +91,12 @@ fn strava_refresh_then_list_and_detail() {
         Secret::new("cs"),
         None,
         Some("rt-0".to_string()),
+    None,
     );
     let refs = c.list(window()).unwrap();
     assert_eq!(refs.len(), 1);
     assert_eq!(refs[0].external_id, "555");
-    assert_eq!(refs[0].sport_type, "trailrun");
+    assert_eq!(refs[0].sport_type, "running", "TrailRun wird kanonisch running");
     let d = c.fetch_detail("555").unwrap();
     assert_eq!(d.activity.distance_m, Some(10500.0));
     assert_eq!(d.activity.calories_kcal, Some(700.0));

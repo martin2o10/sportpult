@@ -6,6 +6,17 @@ use std::time::Duration;
 pub struct HttpResponse {
     pub status: u16,
     pub body: String,
+    /// Antwort-Header (kleingeschriebene Namen), z. B. retry-after, x-ratelimit-usage.
+    pub headers: Vec<(String, String)>,
+}
+
+impl HttpResponse {
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.as_str())
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -47,14 +58,45 @@ impl UreqClient {
     }
 }
 
+/// Exponentieller Backoff mit mindestens 1 Sekunde (Sync-Vertrag), Retry-After
+/// wird respektiert, Deckel 60 s (Review P10a).
+pub fn backoff_dauer(attempt: u32, resp: Option<&HttpResponse>) -> Duration {
+    let basis = Duration::from_secs(1);
+    let exp = basis * 2u32.saturating_pow(attempt.saturating_sub(1)).min(60);
+    let mut wait = exp.max(basis);
+    if let Some(ra) = resp.and_then(|r| r.header("retry-after")) {
+        if let Ok(secs) = ra.trim().parse::<u64>() {
+            wait = wait.max(Duration::from_secs(secs));
+        }
+    }
+    wait
+}
+
+/// Kuerzt einen Antwort-Body fuer Fehlermeldungen (Review P7c): nie ungekuerzt
+/// in sync_state oder ans Frontend.
+pub fn sanitize_body(body: &str) -> String {
+    let trimmed: String = body.chars().take(200).collect();
+    trimmed.replace('\n', " ")
+}
+
 fn map_call(result: Result<ureq::Response, ureq::Error>) -> Result<HttpResponse, HttpError> {
     match result {
         Ok(resp) => {
             let status = resp.status();
+            let mut headers: Vec<(String, String)> = Vec::new();
+            for name in resp.headers_names() {
+                if let Some(v) = resp.header(&name) {
+                    headers.push((name.to_lowercase(), v.to_string()));
+                }
+            }
             let body = resp
                 .into_string()
                 .map_err(|e| HttpError::Transport(e.to_string()))?;
-            Ok(HttpResponse { status, body })
+            Ok(HttpResponse {
+                status,
+                body,
+                headers,
+            })
         }
         Err(ureq::Error::Status(code, resp)) => {
             let body = resp.into_string().unwrap_or_default();
