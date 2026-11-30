@@ -47,6 +47,13 @@ impl UreqClient {
     }
 }
 
+/// Kuerzt einen Antwort-Body fuer Fehlermeldungen (Review P7c): nie ungekuerzt
+/// in sync_state oder ans Frontend.
+pub fn sanitize_body(body: &str) -> String {
+    let trimmed: String = body.chars().take(200).collect();
+    trimmed.replace('\n', " ")
+}
+
 fn map_call(result: Result<ureq::Response, ureq::Error>) -> Result<HttpResponse, HttpError> {
     match result {
         Ok(resp) => {

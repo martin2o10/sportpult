@@ -45,6 +45,15 @@ pub struct GarminConnector {
     backoff: Duration,
 }
 
+/// Debug zeigt niemals Secrets (Review P7).
+impl std::fmt::Debug for GarminConnector {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GarminConnector")
+            .field("source", &"garmin")
+            .finish_non_exhaustive()
+    }
+}
+
 pub struct HealthReport {
     pub days: usize,
     pub weight_entries: usize,
@@ -72,7 +81,7 @@ impl GarminConnector {
         let page = self
             .http
             .get(&signin_url, &[])
-            .map_err(|e| SyncError::connector("garmin", e.to_string()))?;
+            .map_err(|e| crate::sanitize::err_http("garmin", "/sso/signin", &e, true))?;
         let csrf = extract_attr(&page.body, "name=\"CSRF_TOKEN\"", "value")
             .ok_or_else(|| SyncError::connector("garmin", "CSRF_TOKEN nicht gefunden"))?;
         let resp = self
@@ -87,11 +96,14 @@ impl GarminConnector {
                     ("embed", "true"),
                 ],
             )
-            .map_err(|e| SyncError::connector("garmin", e.to_string()))?;
+            .map_err(|e| crate::sanitize::err_http("garmin", "/sso/signin", &e, true))?;
         if resp.status != 200 {
-            return Err(SyncError::connector(
+            return Err(crate::sanitize::err_status(
                 "garmin",
-                format!("SSO-Login fehlgeschlagen: HTTP {}", resp.status),
+                "/sso/signin",
+                resp.status,
+                &resp.body,
+                true,
             ));
         }
         let ticket = extract_ticket(&resp.body)
@@ -100,11 +112,14 @@ impl GarminConnector {
         let token_resp = self
             .http
             .post_form(DIAUTH_TOKEN, &[], &[("ticket", ticket.as_str())])
-            .map_err(|e| SyncError::connector("garmin", e.to_string()))?;
+            .map_err(|e| crate::sanitize::err_http("garmin", "/di-oauth2-service/oauth/token", &e, true))?;
         if token_resp.status != 200 {
-            return Err(SyncError::connector(
+            return Err(crate::sanitize::err_status(
                 "garmin",
-                format!("DI-Token-Austausch fehlgeschlagen: HTTP {}", token_resp.status),
+                "/di-oauth2-service/oauth/token",
+                token_resp.status,
+                &token_resp.body,
+                true,
             ));
         }
         let v: Value = serde_json::from_str(&token_resp.body)
@@ -123,9 +138,12 @@ impl GarminConnector {
         let url = format!("{}{}", API, path_and_query);
         let resp = self.request_with_backoff(&url, &jwt)?;
         if resp.status != 200 {
-            return Err(SyncError::connector(
+            return Err(crate::sanitize::err_status(
                 "garmin",
-                format!("GET {} -> HTTP {}", path_and_query, resp.status),
+                path_and_query,
+                resp.status,
+                &resp.body,
+                false,
             ));
         }
         serde_json::from_str(&resp.body)
@@ -155,13 +173,14 @@ impl GarminConnector {
                     }
                     sleep(self.backoff.max(MIN_BACKOFF));
                 }
-                Err(HttpError::Status { status, body }) => {
-                    return Err(SyncError::connector(
-                        "garmin",
-                        format!("HTTP {} bei {}: {}", status, url, body),
-                    ))
+                Err(e @ HttpError::Status { .. }) => {
+                    let endpoint = url.strip_prefix(API).unwrap_or(url);
+                    return Err(crate::sanitize::err_http("garmin", endpoint, &e, false));
                 }
-                Err(e) => return Err(SyncError::connector("garmin", e.to_string())),
+                Err(e) => {
+                    let endpoint = url.strip_prefix(API).unwrap_or(url);
+                    return Err(crate::sanitize::err_http("garmin", endpoint, &e, false));
+                }
             }
         }
     }

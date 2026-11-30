@@ -76,6 +76,15 @@ pub struct StravaConnector {
     max_retries: u32,
 }
 
+/// Debug zeigt niemals Secrets (Review P7).
+impl std::fmt::Debug for StravaConnector {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StravaConnector")
+            .field("source", &"strava")
+            .finish_non_exhaustive()
+    }
+}
+
 impl StravaConnector {
     pub fn new(
         http: Box<dyn HttpClient>,
@@ -119,7 +128,7 @@ impl StravaConnector {
                     ("refresh_token", refresh.as_str()),
                 ],
             )
-            .map_err(|e| SyncError::connector("strava", e.to_string()))?;
+            .map_err(|e| crate::sanitize::err_http("strava", "/oauth/token", &e, true))?;
         if resp.status != 200 {
             return Err(SyncError::connector(
                 "strava",
@@ -127,7 +136,7 @@ impl StravaConnector {
             ));
         }
         let v: Value = serde_json::from_str(&resp.body)
-            .map_err(|e| SyncError::connector("strava", e.to_string()))?;
+            .map_err(|e| SyncError::connector("strava", format!("Token-JSON kaputt: {}", e)))?;
         let access = v["access_token"]
             .as_str()
             .ok_or_else(|| SyncError::connector("strava", "access_token fehlt"))?
@@ -161,9 +170,12 @@ impl StravaConnector {
                         .map_err(|e| SyncError::connector("strava", e.to_string()));
                 }
                 Ok(resp) => {
-                    return Err(SyncError::connector(
+                    return Err(crate::sanitize::err_status(
                         "strava",
-                        format!("GET {} -> HTTP {}: {}", path_and_query, resp.status, resp.body),
+                        path_and_query,
+                        resp.status,
+                        &resp.body,
+                        false,
                     ))
                 }
                 Err(HttpError::Status { status: 429, .. }) => {
@@ -172,7 +184,7 @@ impl StravaConnector {
                     }
                     sleep(MIN_BACKOFF);
                 }
-                Err(e) => return Err(SyncError::connector("strava", e.to_string())),
+                Err(e) => return Err(crate::sanitize::err_http("strava", path_and_query, &e, false)),
             }
         }
     }

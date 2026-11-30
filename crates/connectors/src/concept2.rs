@@ -30,6 +30,15 @@ pub struct Concept2Connector {
     max_retries: u32,
 }
 
+/// Debug zeigt niemals Secrets (Review P7).
+impl std::fmt::Debug for Concept2Connector {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Concept2Connector")
+            .field("source", &"concept2")
+            .finish_non_exhaustive()
+    }
+}
+
 impl Concept2Connector {
     pub fn new(
         http: Box<dyn HttpClient>,
@@ -81,7 +90,7 @@ impl Concept2Connector {
                     ("refresh_token", refresh.as_str()),
                 ],
             )
-            .map_err(|e| SyncError::connector("concept2", e.to_string()))?;
+            .map_err(|e| crate::sanitize::err_http("concept2", "/oauth/token", &e, true))?;
         if resp.status != 200 {
             return Err(SyncError::connector(
                 "concept2",
@@ -89,7 +98,7 @@ impl Concept2Connector {
             ));
         }
         let v: Value = serde_json::from_str(&resp.body)
-            .map_err(|e| SyncError::connector("concept2", e.to_string()))?;
+            .map_err(|e| SyncError::connector("concept2", format!("Token-JSON kaputt: {}", e)))?;
         let access = v["access_token"]
             .as_str()
             .ok_or_else(|| SyncError::connector("concept2", "access_token fehlt"))?
@@ -124,9 +133,12 @@ impl Concept2Connector {
                         .map_err(|e| SyncError::connector("concept2", e.to_string()));
                 }
                 Ok(resp) => {
-                    return Err(SyncError::connector(
+                    return Err(crate::sanitize::err_status(
                         "concept2",
-                        format!("GET {} -> HTTP {}: {}", path_and_query, resp.status, resp.body),
+                        path_and_query,
+                        resp.status,
+                        &resp.body,
+                        false,
                     ))
                 }
                 Err(HttpError::Status { status: 429, .. }) => {
@@ -135,7 +147,7 @@ impl Concept2Connector {
                     }
                     sleep(MIN_BACKOFF);
                 }
-                Err(e) => return Err(SyncError::connector("concept2", e.to_string())),
+                Err(e) => return Err(crate::sanitize::err_http("concept2", path_and_query, &e, false)),
             }
         }
     }
