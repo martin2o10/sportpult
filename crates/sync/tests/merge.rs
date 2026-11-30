@@ -108,6 +108,111 @@ fn fingerprints_ausserhalb_der_toleranz_werden_nicht_gruppiert() {
 }
 
 #[test]
+fn merge_ist_idempotent_3x_gleiche_aktivitaeten() {
+    let conn = db::open_in_memory().unwrap();
+    insert_activity(&conn, 1, "2026-02-25T07:00:00Z", "running", 3600.0, "garmin");
+    insert_link(&conn, 1, "garmin", "g-1");
+    insert_activity(&conn, 2, "2026-02-25T07:01:00Z", "running", 3600.0, "strava");
+    insert_link(&conn, 2, "strava", "s-1");
+    let r1 = MergeEngine::new(&conn).run().unwrap();
+    assert_eq!(r1.merged, 1);
+    let r2 = MergeEngine::new(&conn).run().unwrap();
+    let r3 = MergeEngine::new(&conn).run().unwrap();
+    assert_eq!(r2.merged, 0, "kein erneutes Mergen");
+    assert_eq!(r3.merged, 0);
+    assert_eq!(count(&conn, "SELECT COUNT(*) FROM activity"), 1);
+    assert_eq!(count(&conn, "SELECT COUNT(*) FROM activity_history"), 1);
+}
+
+#[test]
+fn dreiergruppe_alle_gleichrangigen_gehen_in_review() {
+    let conn = db::open_in_memory().unwrap();
+    conn.execute(
+        "INSERT INTO source_priority (sport_type, source, rank) VALUES ('other', 'c1', 20), ('other', 'c2', 20)",
+        [],
+    )
+    .unwrap();
+    for (id, src, ext) in [(1, "manual", "m-1"), (2, "c1", "x-1"), (3, "c2", "y-1")] {
+        insert_activity(&conn, id, "2026-02-25T07:00:00Z", "other", 3600.0, src);
+        insert_link(&conn, id, src, ext);
+    }
+    let report = MergeEngine::new(&conn).run().unwrap();
+    assert_eq!(report.reviews, 2, "alle gleichrangigen Kandidaten (nicht nur der zweite)");
+    assert_eq!(report.merged, 0);
+    // 3 Laeufe -> wegen UNIQUE nur 2 Review-Eintraege
+    MergeEngine::new(&conn).run().unwrap();
+    MergeEngine::new(&conn).run().unwrap();
+    assert_eq!(
+        count(&conn, "SELECT COUNT(*) FROM merge_review WHERE status = 'pending'"),
+        2,
+        "keine Duplikate bei wiederholten Laeufen"
+    );
+}
+
+#[test]
+fn dazwischenliegende_andere_sportart_verhindert_kein_paar() {
+    let conn = db::open_in_memory().unwrap();
+    insert_activity(&conn, 1, "2026-02-25T07:00:00Z", "running", 3600.0, "garmin");
+    insert_link(&conn, 1, "garmin", "g-1");
+    insert_activity(&conn, 2, "2026-02-25T07:01:00Z", "cycling", 3600.0, "garmin"); // andere Sportart dazwischen
+    insert_link(&conn, 2, "garmin", "g-2");
+    insert_activity(&conn, 3, "2026-02-25T07:02:00Z", "running", 3600.0, "strava");
+    insert_link(&conn, 3, "strava", "s-1");
+    let report = MergeEngine::new(&conn).run().unwrap();
+    assert_eq!(report.groups, 1, "garmin+strava paaren sich trotz dazwischenliegender Cycling-Zeile");
+    assert_eq!(report.merged, 1);
+    assert_eq!(count(&conn, "SELECT COUNT(*) FROM activity"), 2);
+}
+
+#[test]
+fn erg_detail_und_planned_workout_werden_beim_mergen_umgehangen() {
+    let conn = db::open_in_memory().unwrap();
+    insert_activity(&conn, 1, "2026-02-25T07:00:00Z", "rowing", 1200.0, "garmin");
+    insert_link(&conn, 1, "garmin", "g-1");
+    insert_activity(&conn, 2, "2026-02-25T07:01:00Z", "rowing", 1200.0, "concept2");
+    insert_link(&conn, 2, "concept2", "c-1");
+    // Erg-Details an beiden Zeilen
+    conn.execute(
+        "INSERT INTO erg_detail (activity_id, source, external_id, stroke_count, avg_power_w) VALUES (1, 'garmin', 'g-1', 100, 200)",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO erg_detail (activity_id, source, external_id, stroke_count, drag_factor) VALUES (2, 'concept2', 'c-1', 110, 130)",
+        [],
+    )
+    .unwrap();
+    // geplante Einheit hängt an der Dublette
+    conn.execute(
+        "INSERT INTO planned_workouts (planned_at, sport_type, activity_id) VALUES ('2026-02-25T07:01:00Z', 'rowing', 2)",
+        [],
+    )
+    .unwrap();
+
+    let report = MergeEngine::new(&conn).run().unwrap();
+    assert_eq!(report.merged, 1);
+    assert_eq!(count(&conn, "SELECT COUNT(*) FROM activity"), 1);
+    // Concept2 gewinnt bei rowing (Rang 1) -> Master ist die Concept2-Zeile (id 2)
+    let master: String = conn
+        .query_row("SELECT source_master FROM activity", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(master, "concept2");
+    let (strokes, drag): (i64, Option<f64>) = conn
+        .query_row(
+            "SELECT stroke_count, drag_factor FROM erg_detail",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(strokes, 110, "Master-erg_detail bleibt, Felder werden zusammengefuehrt");
+    assert_eq!(drag, Some(130.0), "fehlendes Feld wird aus der Dublette ergaenzt");
+    let pw: i64 = conn
+        .query_row("SELECT activity_id FROM planned_workouts", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(pw, 2, "planned_workout zeigt auf den Master, nicht NULL");
+}
+
+#[test]
 fn andere_sportart_oder_dauer_kein_match() {
     let conn = db::open_in_memory().unwrap();
     insert_activity(&conn, 1, "2026-02-25T07:00:00Z", "running", 3600.0, "garmin");
