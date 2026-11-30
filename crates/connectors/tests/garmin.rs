@@ -15,16 +15,19 @@ use sportpult_sync::{Connector, Window};
 
 struct MockHttp {
     /// (url-Praefix, Warteschlange von Antworten)
-    routes: Mutex<Vec<(String, VecDeque<(u16, String)>)>>,
-    calls: Mutex<Vec<String>>,
+    routes: std::sync::Arc<Mutex<Vec<(String, VecDeque<(u16, String)>)>>>,
+    calls: std::sync::Arc<Mutex<Vec<String>>>,
 }
 
 impl MockHttp {
     fn new() -> Self {
         Self {
-            routes: Mutex::new(Vec::new()),
-            calls: Mutex::new(Vec::new()),
+            routes: std::sync::Arc::new(Mutex::new(Vec::new())),
+            calls: std::sync::Arc::new(Mutex::new(Vec::new())),
         }
+    }
+    fn calls_handle(&self) -> std::sync::Arc<Mutex<Vec<String>>> {
+        self.calls.clone()
     }
     fn route(&self, prefix: &str, responses: Vec<(u16, &str)>) {
         self.routes.lock().unwrap().push((
@@ -90,7 +93,7 @@ fn login_routes(mock: &MockHttp) {
         "var response_url = 'https://connect.garmin.com/modern?ticket=ST-123-xyz';".to_string(),
     ));
     mock.route(
-        "https://diauth.garmin.com/diauth/token",
+        "https://diauth.garmin.com",
         vec![(200, "{\"access_token\":\"jwt-24h-test\",\"refresh_token\":\"r\",\"expires_in\":86400}")],
     );
     mock.route(
@@ -268,6 +271,87 @@ fn sync_health_schreibt_daily_health_inklusive_gewicht_in_gramm() {
     assert_eq!(sleep_s, 28800);
     assert_eq!(stress_max, 75);
     assert_eq!(resting, 52);
+}
+
+#[test]
+fn list_bricht_ab_sobald_eine_seite_vor_dem_fenster_liegt() {
+    let mock = MockHttp::new();
+    let calls = mock.calls_handle();
+    login_routes(&mock);
+    // Seite 1 (absteigend): ein Eintrag im Fenster, einer vor `from`
+    mock.route(
+        "https://personal.connectapi.garmin.com/activitylist-service/activities/search/activities?start=0",
+        vec![(
+            200,
+            r#"[
+              {"activityId": 1001, "startTimeGMT": "2026-02-25 07:00:00", "elapsedDuration": 3600.0, "activityType": {"typeKey": "running"}},
+              {"activityId": 999, "startTimeGMT": "2026-01-15 07:00:00", "elapsedDuration": 1800.0, "activityType": {"typeKey": "running"}}
+            ]"#,
+        )],
+    );
+    mock.route(
+        "https://personal.connectapi.garmin.com/activitylist-service/activities/search/activities?start=100",
+        vec![(200, r#"[{"activityId": 998, "startTimeGMT": "2026-01-10 07:00:00", "elapsedDuration": 1800.0, "activityType": {"typeKey": "running"}}]"#)],
+    );
+    let c = GarminConnector::new(Box::new(mock), "f@example.com", Secret::new("pw"));
+    let window = Window {
+        from: "2026-02-01T00:00:00Z".to_string(),
+        to: "2026-03-01T00:00:00Z".to_string(),
+    };
+    let refs = c.list(window).unwrap();
+    assert_eq!(refs.len(), 1, "nur der Eintrag im Fenster");
+    let list_calls = calls
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|u| u.contains("activitylist-service"))
+        .count();
+    assert_eq!(list_calls, 1, "Seite 2 wird nicht mehr abgerufen: {} Aufrufe", list_calls);
+}
+
+#[test]
+fn sync_health_zaehlt_429_statt_es_zu_schlucken_und_speichert_rohdaten() {
+    let mock = MockHttp::new();
+    login_routes(&mock);
+    // daily 2026-02-25: 429, stress: 200, weight: 200
+    mock.route(
+        "https://personal.connectapi.garmin.com/usersummary-service/usersummary/daily/4242/2026-02-25",
+        vec![(429, "rate limited")],
+    );
+    mock.route(
+        "https://personal.connectapi.garmin.com/stress-service/stress/daily/4242/2026-02-25",
+        vec![(200, r#"{"averageStressLevel": 28, "maxStressLevel": 75}"#)],
+    );
+    mock.route(
+        "https://personal.connectapi.garmin.com/weight-service/weight/dateranges",
+        vec![(200, r#"{"dateWeightList": [{"calendarDate": "2026-02-25", "weight": 74200}]}"#)],
+    );
+    let c = GarminConnector::new(Box::new(mock), "f@example.com", Secret::new("pw"));
+    let conn = db::open_in_memory().unwrap();
+    let from = Utc.with_ymd_and_hms(2026, 2, 25, 0, 0, 0).unwrap();
+    let to = Utc.with_ymd_and_hms(2026, 2, 25, 12, 0, 0).unwrap();
+    let report = c.sync_health(&conn, from, to).unwrap();
+    assert_eq!(report.days, 0, "429-Tag zaehlt nicht als day");
+    assert_eq!(report.errors.len(), 1, "429 wird als Fehler gezaehlt, nicht geschluckt");
+    assert!(report.errors[0].contains("429") || report.errors[0].contains("daily 2026-02-25"));
+    assert_eq!(report.weight_entries, 1);
+    // Rohdaten der Stress- und Weight-Antworten sind gespeichert
+    let raw: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM raw_payload WHERE source = 'garmin' AND external_id LIKE 'stress:%'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(raw, 1, "Stress-Rohdaten in raw_payload");
+    let raw_w: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM raw_payload WHERE source = 'garmin' AND external_id LIKE 'weight:%'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(raw_w, 1);
 }
 
 #[test]

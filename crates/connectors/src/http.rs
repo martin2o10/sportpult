@@ -6,6 +6,17 @@ use std::time::Duration;
 pub struct HttpResponse {
     pub status: u16,
     pub body: String,
+    /// Antwort-Header (kleingeschriebene Namen), z. B. retry-after, x-ratelimit-usage.
+    pub headers: Vec<(String, String)>,
+}
+
+impl HttpResponse {
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.as_str())
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -58,10 +69,19 @@ fn map_call(result: Result<ureq::Response, ureq::Error>) -> Result<HttpResponse,
     match result {
         Ok(resp) => {
             let status = resp.status();
+            let headers: Vec<(String, String)> = resp
+                .headers()
+                .iter()
+                .map(|(k, v)| (k.as_str().to_lowercase(), v.to_str().unwrap_or("").to_string()))
+                .collect();
             let body = resp
                 .into_string()
                 .map_err(|e| HttpError::Transport(e.to_string()))?;
-            Ok(HttpResponse { status, body })
+            Ok(HttpResponse {
+                status,
+                body,
+                headers,
+            })
         }
         Err(ureq::Error::Status(code, resp)) => {
             let body = resp.into_string().unwrap_or_default();

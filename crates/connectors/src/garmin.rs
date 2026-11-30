@@ -23,7 +23,15 @@ use crate::http::{HttpClient, HttpError, HttpResponse};
 const SSO_SIGNIN: &str = "https://sso.garmin.com/sso/signin";
 const SSO_SERVICE: &str = "https://connect.garmin.com/modern";
 const MODERN_TICKET: &str = "https://connect.garmin.com/modern?ticket=";
-const DIAUTH_TOKEN: &str = "https://diauth.garmin.com/diauth/token";
+// DI-OAuth2-Token-Austausch (service_ticket -> Bearer-JWT), Referenz:
+// cyberjunky/python-garminconnect Issue #348 (POST diauth .../di-oauth2-service/oauth/token
+// mit client_id=GARMIN_CONNECT_MOBILE_ANDROID_DI_2025Q2, grant_type=...service_ticket).
+const DIAUTH_TOKEN: &str = "https://diauth.garmin.com/di-oauth2-service/oauth/token";
+const DI_CLIENT_ID: &str = "GARMIN_CONNECT_MOBILE_ANDROID_DI_2025Q2";
+const DI_GRANT_TYPE: &str =
+    "https://connectapi.garmin.com/di-oauth2-service/oauth/grant/service_ticket";
+const DI_SERVICE_URL: &str = "https://sso.garmin.com/sso/embed";
+const USER_AGENT: &str = "sportpult/0.1 (lokal-first Desktop-App)";
 const API: &str = "https://personal.connectapi.garmin.com";
 const LIST_ACTIVITIES: &str = "/activitylist-service/activities/search/activities";
 const ACTIVITY_DETAIL: &str = "/activity-service/activity";
@@ -57,6 +65,8 @@ impl std::fmt::Debug for GarminConnector {
 pub struct HealthReport {
     pub days: usize,
     pub weight_entries: usize,
+    /// Fehlgeschlagene Abrufe (Datum + sanitizierter Fehler), nicht geschluckt.
+    pub errors: Vec<String>,
 }
 
 impl GarminConnector {
@@ -88,7 +98,10 @@ impl GarminConnector {
             .http
             .post_form(
                 &signin_url,
-                &[("Content-Type", "application/x-www-form-urlencoded")],
+                &[
+                    ("Content-Type", "application/x-www-form-urlencoded"),
+                    ("User-Agent", USER_AGENT),
+                ],
                 &[
                     ("_csrf", csrf.as_str()),
                     ("username", self.email.as_str()),
@@ -97,6 +110,14 @@ impl GarminConnector {
                 ],
             )
             .map_err(|e| crate::sanitize::err_http("garmin", "/sso/signin", &e, true))?;
+        // MFA erkennen und mit klarer Meldung abbrechen (kein stilles Scheitern)
+        let body_lower = resp.body.to_lowercase();
+        if body_lower.contains("mfa") || body_lower.contains("multi-factor") || body_lower.contains("verification code") {
+            return Err(SyncError::connector(
+                "garmin",
+                "MFA aktiv: bitte einmalig im Browser anmelden bzw. App-Passwort verwenden",
+            ));
+        }
         if resp.status != 200 {
             return Err(crate::sanitize::err_status(
                 "garmin",
@@ -108,10 +129,21 @@ impl GarminConnector {
         }
         let ticket = extract_ticket(&resp.body)
             .ok_or_else(|| SyncError::connector("garmin", "SSO-Ticket nicht gefunden"))?;
-        let _ = self.http.get(&format!("{}{}", MODERN_TICKET, ticket), &[]);
+        let _ = self
+            .http
+            .get(&format!("{}{}", MODERN_TICKET, ticket), &[("User-Agent", USER_AGENT)]);
         let token_resp = self
             .http
-            .post_form(DIAUTH_TOKEN, &[], &[("ticket", ticket.as_str())])
+            .post_form(
+                DIAUTH_TOKEN,
+                &[("User-Agent", USER_AGENT)],
+                &[
+                    ("client_id", DI_CLIENT_ID),
+                    ("service_ticket", ticket.as_str()),
+                    ("grant_type", DI_GRANT_TYPE),
+                    ("service_url", DI_SERVICE_URL),
+                ],
+            )
             .map_err(|e| crate::sanitize::err_http("garmin", "/di-oauth2-service/oauth/token", &e, true))?;
         if token_resp.status != 200 {
             return Err(crate::sanitize::err_status(
@@ -155,7 +187,13 @@ impl GarminConnector {
         let mut attempt = 0;
         loop {
             attempt += 1;
-            let result = self.http.get(url, &[("Authorization", &format!("Bearer {}", jwt))]);
+            let result = self.http.get(
+                url,
+                &[
+                    ("Authorization", &format!("Bearer {}", jwt)),
+                    ("User-Agent", USER_AGENT),
+                ],
+            );
             match result {
                 Ok(resp) if resp.status == 429 => {
                     if attempt > self.max_retries {
@@ -206,31 +244,35 @@ impl GarminConnector {
         to: DateTime<Utc>,
     ) -> Result<HealthReport, SyncError> {
         let uid = self.garmin_user_id()?;
+        let tx = conn.unchecked_transaction()?;
         let mut report = HealthReport {
             days: 0,
             weight_entries: 0,
+            errors: Vec::new(),
         };
         let mut day = from.date_naive();
         let to_day = to.date_naive();
-        // Dailies: Fenster auf 30 Tage begrenzen
-        let daily_from = if to_day.signed_duration_since(day).num_days() > 30 {
-            to_day - ChronoDuration::days(30)
-        } else {
-            day
-        };
         while day <= to_day {
             let date = day.format("%Y-%m-%d").to_string();
-            if day >= daily_from {
-                if let Ok(v) = self.api_get(&format!("{}/{}/{}", DAILY_SUMMARY, uid, date)) {
-                    upsert_daily(conn, &date, &v, None)?;
+            // Dailies: kompletter Bereich wird abgerufen (auch aeltere Nachtraege),
+            // Rohantwort landet in raw_payload.
+            match self.api_get(&format!("{}/{}/{}", DAILY_SUMMARY, uid, date)) {
+                Ok(v) => {
+                    store_raw(&tx, "garmin", &format!("daily:{}", date), &v.to_string())?;
+                    upsert_daily(&tx, &date, &v, None)?;
                     report.days += 1;
                 }
+                Err(e) => report.errors.push(format!("daily {}: {}", date, e)),
             }
-            // Stress: hoechstens 28 Tage zurueck
+            // Stress: API liefert hoechstens 28 Tage zurueck
             let stress_from = to_day - ChronoDuration::days(28);
             if day >= stress_from {
-                if let Ok(v) = self.api_get(&format!("{}/{}/{}", STRESS_DAILY, uid, date)) {
-                    upsert_daily(conn, &date, &Value::Null, Some(&v))?;
+                match self.api_get(&format!("{}/{}/{}", STRESS_DAILY, uid, date)) {
+                    Ok(v) => {
+                        store_raw(&tx, "garmin", &format!("stress:{}", date), &v.to_string())?;
+                        upsert_daily(&tx, &date, &Value::Null, Some(&v))?;
+                    }
+                    Err(e) => report.errors.push(format!("stress {}: {}", date, e)),
                 }
             }
             day += ChronoDuration::days(1);
@@ -238,21 +280,32 @@ impl GarminConnector {
         // Gewicht in Gramm ueber Datumsbereich
         let start_ms = from.timestamp_millis();
         let end_ms = to.timestamp_millis();
-        let v = self.api_get(&format!(
+        match self.api_get(&format!(
             "{}?startDate={}&endDate={}",
             WEIGHT_RANGE, start_ms, end_ms
-        ))?;
-        if let Some(entries) = v["dateWeightList"].as_array() {
-            for e in entries {
-                if let (Some(cal), Some(w)) = (
-                    e["calendarDate"].as_str(),
-                    e["weight"].as_i64().or(e["weight"].as_f64().map(|f| f as i64)),
-                ) {
-                    upsert_weight(conn, cal, w)?;
-                    report.weight_entries += 1;
+        )) {
+            Ok(v) => {
+                store_raw(
+                    &tx,
+                    "garmin",
+                    &format!("weight:{}-{}", from.format("%Y-%m-%d"), to.format("%Y-%m-%d")),
+                    &v.to_string(),
+                )?;
+                if let Some(entries) = v["dateWeightList"].as_array() {
+                    for e in entries {
+                        if let (Some(cal), Some(w)) = (
+                            e["calendarDate"].as_str(),
+                            e["weight"].as_i64().or(e["weight"].as_f64().map(|f| f as i64)),
+                        ) {
+                            upsert_weight(&tx, cal, w)?;
+                            report.weight_entries += 1;
+                        }
+                    }
                 }
             }
+            Err(e) => report.errors.push(format!("weight: {}", e)),
         }
+        tx.commit()?;
         Ok(report)
     }
 }
@@ -279,6 +332,12 @@ impl Connector for GarminConnector {
             if entries.is_empty() {
                 break;
             }
+            // Liste ist absteigend nach Startzeit sortiert: sobald ein Eintrag
+            // vor `from` liegt, gibt es keine Treffer mehr auf spaeteren Seiten.
+            let page_has_older = entries.iter().any(|e| {
+                let st = e["startTimeGMT"].as_str().or(e["startTimeLocal"].as_str()).unwrap_or("");
+                sportpult_sync::sport::parse_time(st).map(|t| t < from).unwrap_or(false)
+            });
             for e in entries {
                 let start_time = e["startTimeGMT"]
                     .as_str()
@@ -312,7 +371,7 @@ impl Connector for GarminConnector {
                         .unwrap_or(0.0),
                 });
             }
-            if (entries.len() as u32) < limit {
+            if (entries.len() as u32) < limit || page_has_older {
                 break;
             }
             start += limit;
@@ -356,6 +415,26 @@ impl Connector for GarminConnector {
             },
         })
     }
+}
+
+/// Rohantwort der Gesundheits-Endpunkte in raw_payload (immer mitspeichern).
+fn store_raw(
+    tx: &sportpult_core::rusqlite::Transaction,
+    source: &str,
+    external_id: &str,
+    payload: &str,
+) -> Result<(), SyncError> {
+    let hash = sha256_hex(payload.as_bytes());
+    tx.execute(
+        "INSERT INTO raw_payload (source, external_id, hash, list_hash, detail_hash, payload, format, byte_size)
+         VALUES (?1, ?2, ?3, ?3, ?3, ?4, 'json', ?5)
+         ON CONFLICT(source, external_id) DO UPDATE SET
+           hash = excluded.hash, list_hash = excluded.list_hash, detail_hash = excluded.detail_hash,
+           payload = excluded.payload, format = 'json', byte_size = excluded.byte_size,
+           fetched_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')",
+        params![source, external_id, hash, payload, payload.len() as i64],
+    )?;
+    Ok(())
 }
 
 fn upsert_daily(
