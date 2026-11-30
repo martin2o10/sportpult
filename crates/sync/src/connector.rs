@@ -93,6 +93,15 @@ impl SyncError {
     }
 }
 
+/// Bei Refresh rotierte Tokens (Review P8): werden nach dem Lauf sofort im
+/// SecretStore gesichert, damit sie den Prozess ueberleben.
+#[derive(Debug, Clone)]
+pub struct RotatedTokens {
+    pub access_token: String,
+    pub refresh_token: String,
+    pub expires_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
 /// Plug-in-Schnittstelle fuer eine Quelle. Liefert Roh-Payload + Hash + Normierung.
 pub trait Connector {
     /// Kurzname der Quelle, z. B. "garmin", "strava", "concept2".
@@ -103,4 +112,9 @@ pub trait Connector {
 
     /// Stufe 2: Detail zu einer Aktivitaet (Roh-Payload + Normierung).
     fn fetch_detail(&self, external_id: &str) -> Result<Detail, SyncError>;
+
+    /// Zuletzt rotierte Tokens (Default: keine Rotation, z. B. Garmin-JWT pro Lauf).
+    fn rotated_tokens(&self) -> Option<RotatedTokens> {
+        None
+    }
 }

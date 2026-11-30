@@ -10,7 +10,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use serde_json::Value;
 use sportpult_core::hash::sha256_hex;
 use sportpult_core::secrets::Secret;
-use sportpult_sync::{ActivityRef, Connector, Detail, NewActivity, SyncError, Window};
+use sportpult_sync::{ActivityRef, Connector, Detail, NewActivity, RotatedTokens, SyncError, Window};
 
 use crate::http::{HttpClient, HttpError};
 
@@ -72,6 +72,9 @@ pub struct StravaConnector {
     client_secret: Secret,
     access_token: RefCell<Option<String>>,
     refresh_token: RefCell<Option<String>>,
+    expires_at: RefCell<Option<DateTime<Utc>>>,
+    /// Zuletzt beim Refresh rotierte Tokens (werden nach dem Lauf persistiert).
+    rotated: RefCell<Option<RotatedTokens>>,
     rate: RateLimiter,
     max_retries: u32,
 }
@@ -92,6 +95,7 @@ impl StravaConnector {
         client_secret: Secret,
         access_token: Option<String>,
         refresh_token: Option<String>,
+        expires_at: Option<DateTime<Utc>>,
     ) -> Self {
         Self {
             http,
@@ -99,15 +103,25 @@ impl StravaConnector {
             client_secret,
             access_token: RefCell::new(access_token),
             refresh_token: RefCell::new(refresh_token),
+            expires_at: RefCell::new(expires_at),
+            rotated: RefCell::new(None),
             rate: RateLimiter::new(),
             max_retries: 3,
         }
     }
 
-    /// Token sicherstellen: refresh, wenn nur noch ein Refresh-Token vorliegt.
+    /// Token sicherstellen: gueltiges Access-Token nutzen, sonst per Refresh erneuern.
+    /// Ablauf wird geprueft (Access-Token lebt 6 h), bei 401 wird einmal erneuert.
     fn ensure_token(&self) -> Result<String, SyncError> {
-        if let Some(t) = self.access_token.borrow().clone() {
-            return Ok(t);
+        let expired = self
+            .expires_at
+            .borrow()
+            .map(|e| Utc::now() >= e)
+            .unwrap_or(true);
+        if !expired {
+            if let Some(t) = self.access_token.borrow().clone() {
+                return Ok(t);
+            }
         }
         let refresh = self
             .refresh_token
@@ -141,17 +155,30 @@ impl StravaConnector {
             .as_str()
             .ok_or_else(|| SyncError::connector("strava", "access_token fehlt"))?
             .to_string();
-        if let Some(r) = v["refresh_token"].as_str() {
-            *self.refresh_token.borrow_mut() = Some(r.to_string());
-        }
+        let new_refresh = v["refresh_token"]
+            .as_str()
+            .unwrap_or(&refresh)
+            .to_string();
+        let expires_in = v["expires_in"].as_i64().unwrap_or(6 * 3600);
+        let expires = Utc::now() + chrono::Duration::seconds(expires_in);
+        // Strava rotiert Refresh-Tokens (developers.strava.com/docs/getting-started
+        // OAuth): neues Paar sofort merken und zur Persistierung melden.
+        *self.refresh_token.borrow_mut() = Some(new_refresh.clone());
+        *self.expires_at.borrow_mut() = Some(expires);
+        *self.rotated.borrow_mut() = Some(RotatedTokens {
+            access_token: access.clone(),
+            refresh_token: new_refresh,
+            expires_at: Some(expires),
+        });
         *self.access_token.borrow_mut() = Some(access.clone());
         Ok(access)
     }
 
     fn api_get(&self, path_and_query: &str) -> Result<Value, SyncError> {
-        let token = self.ensure_token()?;
+        let mut token = self.ensure_token()?;
         let url = format!("{}{}", API, path_and_query);
         let mut attempt = 0;
+        let mut did_refresh_on_401 = false;
         loop {
             attempt += 1;
             self.rate.allow()?;
@@ -159,6 +186,14 @@ impl StravaConnector {
                 .http
                 .get(&url, &[("Authorization", &format!("Bearer {}", token))])
             {
+                // 401: Access-Token abgelaufen -> einmal refresh und wiederholen (P8)
+                Ok(resp) if resp.status == 401 && !did_refresh_on_401 => {
+                    did_refresh_on_401 = true;
+                    *self.access_token.borrow_mut() = None;
+                    *self.expires_at.borrow_mut() = None;
+                    token = self.ensure_token()?;
+                    continue;
+                }
                 Ok(resp) if resp.status == 429 => {
                     if attempt > self.max_retries {
                         return Err(SyncError::connector("strava", "429-Limit erreicht"));
@@ -193,6 +228,10 @@ impl StravaConnector {
 impl Connector for StravaConnector {
     fn source(&self) -> &'static str {
         "strava"
+    }
+
+    fn rotated_tokens(&self) -> Option<RotatedTokens> {
+        self.rotated.borrow().clone()
     }
 
     fn list(&self, window: Window) -> Result<Vec<ActivityRef>, SyncError> {

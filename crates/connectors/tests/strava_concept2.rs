@@ -91,6 +91,7 @@ fn strava_refresh_then_list_and_detail() {
         Secret::new("cs"),
         None,
         Some("rt-0".to_string()),
+    None,
     );
     let refs = c.list(window()).unwrap();
     assert_eq!(refs.len(), 1);

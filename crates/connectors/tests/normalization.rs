@@ -126,7 +126,7 @@ fn strava_run_wird_kanonisch_running_und_elapsed_zaehlt() {
             r#"[{"id": 555, "start_date": "2026-02-25T07:00:00Z", "moving_time": 3500.0, "elapsed_time": 3700.0, "sport_type": "Run"}]"#,
         )],
     );
-    let c = StravaConnector::new(Box::new(mock), "1", Secret::new("s"), None, Some("r0".to_string()));
+    let c = StravaConnector::new(Box::new(mock), "1", Secret::new("s"), None, Some("r0".to_string()), None);
     let refs = c.list(window()).unwrap();
     assert_eq!(refs[0].sport_type, "running", "Strava 'Run' -> kanonisch running");
     assert_eq!(refs[0].duration_s, 3700.0, "elapsed_time (Gesamtzeit) statt moving_time");

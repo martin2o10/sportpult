@@ -99,22 +99,42 @@ async fn sync_run(app: AppHandle, source: String) -> Result<serde_json::Value, S
                     Box::new(sportpult_connectors::http::UreqClient::new()),
                     secret_value(&app2, "strava_client_id")?,
                     Secret::new(secret_value(&app2, "strava_client_secret")?),
-                    None,
+                    secret_value(&app2, "strava_access_token").ok(),
                     Some(secret_value(&app2, "strava_refresh_token")?),
+                    secret_value(&app2, "strava_token_expires_at")
+                        .ok()
+                        .and_then(|s| chrono::DateTime::parse_from_rfc3339(&s).ok())
+                        .map(|d| d.with_timezone(&chrono::Utc)),
                 )),
                 "concept2" => Box::new(sportpult_connectors::concept2::Concept2Connector::new(
                     Box::new(sportpult_connectors::http::UreqClient::new()),
                     secret_value(&app2, "concept2_client_id")?,
                     Secret::new(secret_value(&app2, "concept2_client_secret")?),
-                    None,
+                    secret_value(&app2, "concept2_access_token").ok(),
                     Some(secret_value(&app2, "concept2_refresh_token")?),
-                    None,
+                    secret_value(&app2, "concept2_token_expires_at")
+                        .ok()
+                        .and_then(|s| chrono::DateTime::parse_from_rfc3339(&s).ok())
+                        .map(|d| d.with_timezone(&chrono::Utc)),
                 )),
                 other => return Err(format!("unbekannte Quelle: {}", other)),
             };
             let report = sportpult_sync::SyncEngine::new(&conn)
                 .sync_source(connector.as_ref(), &Default::default())
                 .map_err(|e| e.to_string())?;
+            // Rotierte OAuth-Tokens sofort lokal sichern (P8), nie loggen.
+            if let Some(rot) = connector.rotated_tokens() {
+                let store = secrets::default_store(&conn);
+                let prefix = connector.source();
+                let _ = store.set(&format!("{}_access_token", prefix), &Secret::new(rot.access_token));
+                let _ = store.set(&format!("{}_refresh_token", prefix), &Secret::new(rot.refresh_token));
+                if let Some(exp) = rot.expires_at {
+                    let _ = store.set(
+                        &format!("{}_token_expires_at", prefix),
+                        &Secret::new(exp.to_rfc3339()),
+                    );
+                }
+            }
             let _ = app2.emit("sync-progress", serde_json::json!({"source": src, "phase": "merge"}));
             let merge = sportpult_sync::MergeEngine::new(&conn).run().map_err(|e| e.to_string())?;
             Ok(serde_json::json!({

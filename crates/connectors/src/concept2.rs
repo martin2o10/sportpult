@@ -9,7 +9,7 @@ use chrono::{DateTime, Utc};
 use serde_json::Value;
 use sportpult_core::hash::sha256_hex;
 use sportpult_core::secrets::Secret;
-use sportpult_sync::{ActivityRef, Connector, Detail, ErgDetail, NewActivity, SyncError, Window};
+use sportpult_sync::{ActivityRef, Connector, Detail, ErgDetail, NewActivity, RotatedTokens, SyncError, Window};
 
 use crate::http::{HttpClient, HttpError};
 
@@ -27,6 +27,8 @@ pub struct Concept2Connector {
     refresh_token: RefCell<Option<String>>,
     /// Ablauf des Access-Tokens (7 Tage). None = unbekannt, dann refresh.
     expires_at: RefCell<Option<DateTime<Utc>>>,
+    /// Zuletzt rotierte Tokens (werden nach dem Lauf persistiert).
+    rotated: RefCell<Option<RotatedTokens>>,
     max_retries: u32,
 }
 
@@ -55,6 +57,7 @@ impl Concept2Connector {
             access_token: RefCell::new(access_token),
             refresh_token: RefCell::new(refresh_token),
             expires_at: RefCell::new(expires_at),
+            rotated: RefCell::new(None),
             max_retries: 3,
         }
     }
@@ -107,21 +110,41 @@ impl Concept2Connector {
             *self.refresh_token.borrow_mut() = Some(r.to_string());
         }
         let expires_in = v["expires_in"].as_i64().unwrap_or(7 * 24 * 3600);
-        *self.expires_at.borrow_mut() = Some(Utc::now() + chrono::Duration::seconds(expires_in));
+        let expires = Utc::now() + chrono::Duration::seconds(expires_in);
+        let new_refresh = v["refresh_token"]
+            .as_str()
+            .unwrap_or(&refresh)
+            .to_string();
+        *self.refresh_token.borrow_mut() = Some(new_refresh.clone());
+        *self.expires_at.borrow_mut() = Some(expires);
+        *self.rotated.borrow_mut() = Some(RotatedTokens {
+            access_token: access.clone(),
+            refresh_token: new_refresh,
+            expires_at: Some(expires),
+        });
         *self.access_token.borrow_mut() = Some(access.clone());
         Ok(access)
     }
 
     fn api_get(&self, path_and_query: &str) -> Result<Value, SyncError> {
-        let token = self.ensure_token()?;
+        let mut token = self.ensure_token()?;
         let url = format!("{}{}", API, path_and_query);
         let mut attempt = 0;
+        let mut did_refresh_on_401 = false;
         loop {
             attempt += 1;
             match self
                 .http
                 .get(&url, &[("Authorization", &format!("Bearer {}", token))])
             {
+                // 401: einmal refresh und wiederholen (P8)
+                Ok(resp) if resp.status == 401 && !did_refresh_on_401 => {
+                    did_refresh_on_401 = true;
+                    *self.access_token.borrow_mut() = None;
+                    *self.expires_at.borrow_mut() = None;
+                    token = self.ensure_token()?;
+                    continue;
+                }
                 Ok(resp) if resp.status == 429 => {
                     if attempt > self.max_retries {
                         return Err(SyncError::connector("concept2", "429-Limit erreicht"));
@@ -156,6 +179,10 @@ impl Concept2Connector {
 impl Connector for Concept2Connector {
     fn source(&self) -> &'static str {
         "concept2"
+    }
+
+    fn rotated_tokens(&self) -> Option<RotatedTokens> {
+        self.rotated.borrow().clone()
     }
 
     fn list(&self, window: Window) -> Result<Vec<ActivityRef>, SyncError> {
