@@ -69,3 +69,63 @@ fn digest_leere_woche_ohne_fehler() {
     let digest = render_week(&conn, week_start).unwrap();
     assert!(digest.to_text().contains("Aktivitaeten: 0"));
 }
+
+#[test]
+fn poll_loop_verarbeitet_updates_bis_stop() {
+    use sportpult_core::db;
+    use sportpult_digest::telegram::{
+        poll_loop, Bot, CallbackQuery, Chat, InlineButton, Message, TelegramApi, TelegramError,
+        Update,
+    };
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    struct MockApi {
+        updates: Mutex<Vec<Update>>,
+    }
+    impl TelegramApi for MockApi {
+        fn get_updates(&self, _o: i64, _t: u32) -> Result<Vec<Update>, TelegramError> {
+            Ok(std::mem::take(&mut *self.updates.lock().unwrap()))
+        }
+        fn send_message(&self, _c: i64, _t: &str, _b: Option<Vec<Vec<InlineButton>>>) -> Result<(), TelegramError> {
+            Ok(())
+        }
+        fn answer_callback(&self, _id: &str, _t: &str) -> Result<(), TelegramError> {
+            Ok(())
+        }
+    }
+
+    let conn = db::open_in_memory().unwrap();
+    conn.execute(
+        "INSERT INTO insight (type, snapshot, message, status) VALUES ('stagnation', '{}', 'Test', 'pending')",
+        [],
+    )
+    .unwrap();
+    let api = MockApi {
+        updates: Mutex::new(vec![Update {
+            update_id: 10,
+            message: None,
+            callback_query: Some(CallbackQuery {
+                id: "cb".to_string(),
+                data: Some("accept:1".to_string()),
+                message: Some(Message {
+                    chat: Chat { id: 42 },
+                    text: None,
+                }),
+            }),
+        }]),
+    };
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop2 = stop.clone();
+    // Stop nach kurzer Zeit von aussen setzen
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        stop2.store(true, Ordering::Relaxed);
+    });
+    poll_loop(&api, &conn, 42, &stop, 0);
+    let status: String = conn
+        .query_row("SELECT status FROM insight WHERE id = 1", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(status, "accepted", "Long-Polling hat das Update verarbeitet");
+    let _ = Bot::new; // Bot-Typ bleibt oeffentlich nutzbar
+}

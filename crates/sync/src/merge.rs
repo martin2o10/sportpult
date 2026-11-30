@@ -110,10 +110,9 @@ impl<'a> MergeEngine<'a> {
                 if jid == rows[i].id {
                     continue;
                 }
-                let j = match rows.iter().find(|r| r.id == jid) {
-                    Some(j) => j,
-                    None => continue,
-                };
+                if rows.iter().all(|r| r.id != jid) {
+                    continue;
+                }
                 if jsport.to_lowercase() != rows[i].sport {
                     continue;
                 }

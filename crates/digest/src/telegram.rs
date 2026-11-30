@@ -65,13 +65,13 @@ pub trait TelegramApi {
 }
 
 pub struct Bot<'a> {
-    api: Box<dyn TelegramApi>,
+    api: Box<dyn TelegramApi + 'a>,
     conn: &'a Connection,
     chat_id: i64,
 }
 
 impl<'a> Bot<'a> {
-    pub fn new(api: Box<dyn TelegramApi>, conn: &'a Connection, chat_id: i64) -> Self {
+    pub fn new(api: Box<dyn TelegramApi + 'a>, conn: &'a Connection, chat_id: i64) -> Self {
         Self { api, conn, chat_id }
     }
 
@@ -178,6 +178,43 @@ pub fn telegram_fehler_sicher(method: &str, status: u16) -> TelegramError {
         ))
     } else {
         TelegramError::Transport(format!("telegram {} -> HTTP {}", method, status))
+    }
+}
+
+/// Referenz-Wrapper, damit der Bot dieselbe API wie die Schleife nutzt.
+struct ApiRef<'a>(&'a dyn TelegramApi);
+impl TelegramApi for ApiRef<'_> {
+    fn get_updates(&self, o: i64, t: u32) -> Result<Vec<Update>, TelegramError> {
+        self.0.get_updates(o, t)
+    }
+    fn send_message(&self, c: i64, t: &str, b: Option<Vec<Vec<InlineButton>>>) -> Result<(), TelegramError> {
+        self.0.send_message(c, t, b)
+    }
+    fn answer_callback(&self, id: &str, t: &str) -> Result<(), TelegramError> {
+        self.0.answer_callback(id, t)
+    }
+}
+
+/// Long-Polling-Schleife ohne eigenen Server: holt Updates seit `offset`,
+/// verarbeitet sie ueber den Bot, bis `stop` gesetzt wird.
+pub fn poll_loop(
+    api: &dyn TelegramApi,
+    conn: &Connection,
+    chat_id: i64,
+    stop: &std::sync::Arc<std::sync::atomic::AtomicBool>,
+    mut offset: i64,
+) {
+    let bot = Bot::new(Box::new(ApiRef(api)), conn, chat_id);
+    while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+        match api.get_updates(offset, 25) {
+            Ok(updates) => {
+                for u in updates {
+                    offset = u.update_id + 1;
+                    let _ = bot.handle_update(u);
+                }
+            }
+            Err(_) => std::thread::sleep(std::time::Duration::from_secs(2)),
+        }
     }
 }
 

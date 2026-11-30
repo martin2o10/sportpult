@@ -90,7 +90,20 @@ Keine Secrets und keine persoenlichen Gesundheitsdaten in Test-Fixtures oder im 
 - M5 Wochen-Digest (lokal gerendert, Datei-Outbox, SMTP spaeter) + Telegram-Bot per Long-Polling mit Inline-Buttons
 - M6 Chat: regelbasiert voll funktionsfaehig, optional Mistral API mit eigenem Key (BYO)
 
-Alle Meilensteine M0 bis M6 sind umgesetzt und per Fixtures getestet (38 Tests).
+Alle Meilensteine M0 bis M6 sind umgesetzt. Dazu kommen eine schlanke UI
+(Aktivitaeten, Sync-Status, Insights mit Annehmen/Verwerfen, Review-Ansicht,
+Chat) und ein Hintergrund-Scheduler (automatischer Pull als Default: taeglich
+30d-Sync + Insights, woechentlich 90d-Erweiterung + Digest in die Outbox).
+Telegram-Bot laeuft per Long-Polling als eigener Thread (`telegram_start`).
+
+## Tauri-Commands
+
+`db_init`, `secret_set` (nur erlaubte Schluessel), `secret_is_set`,
+`sync_run`, `sync_extended`, `resync_range`, `garmin_health_sync`,
+`merge_run`, `insights_run`, `insight_accept`, `insight_dismiss`,
+`digest_render`, `chat_ask`, `activities_list`, `sync_states`,
+`reviews_list`, `review_resolve`, `scheduler_start`, `scheduler_stop`,
+`telegram_start`, `telegram_stop`.
 
 ## Lizenz
 
