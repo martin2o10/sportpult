@@ -3,16 +3,21 @@
 //! Commands laufen per spawn_blocking, damit der UI-Thread nicht blockiert.
 //! Secrets kommen aus dem lokalen SecretStore und werden nie geloggt.
 
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use sportpult_core::{db, rusqlite, secrets};
 use sportpult_core::secrets::Secret;
 use tauri::{AppHandle, Emitter, Manager};
 
+mod scheduler;
+
 /// Gemeinsamer App-State: eine Datenbankverbindung, serialisiert ueber Mutex.
 struct AppState {
     conn: Mutex<rusqlite::Connection>,
     db_path: String,
+    scheduler_stop: Mutex<Option<Arc<AtomicBool>>>,
+    telegram_stop: Mutex<Option<Arc<AtomicBool>>>,
 }
 
 fn state_conn<'a>(
@@ -339,6 +344,271 @@ async fn chat_ask(app: AppHandle, input: String) -> Result<String, String> {
     .map_err(|e| e.to_string())?
 }
 
+/// Aktivitaeten als Liste fürs Frontend.
+#[tauri::command]
+fn activities_list(app: AppHandle, limit: i64) -> Result<serde_json::Value, String> {
+    let conn = state_conn(&app)?;
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, start_time, sport_type, source_master, distance_m, duration_s, calories_kcal
+             FROM activity ORDER BY start_time DESC LIMIT ?1",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows: Vec<serde_json::Value> = stmt
+        .query_map([limit], |r| {
+            Ok(serde_json::json!({
+                "id": r.get::<_, i64>(0)?,
+                "start_time": r.get::<_, String>(1)?,
+                "sport_type": r.get::<_, String>(2)?,
+                "source_master": r.get::<_, String>(3)?,
+                "distance_m": r.get::<_, Option<f64>>(4)?,
+                "duration_s": r.get::<_, f64>(5)?,
+                "calories_kcal": r.get::<_, Option<f64>>(6)?,
+            }))
+        })
+        .map_err(|e| e.to_string())?
+        .collect::<Result<_, _>>()
+        .map_err(|e| e.to_string())?;
+    Ok(serde_json::json!(rows))
+}
+
+/// Sync-Status aller Quellen (ohne Secrets).
+#[tauri::command]
+fn sync_states(app: AppHandle) -> Result<serde_json::Value, String> {
+    let conn = state_conn(&app)?;
+    let mut stmt = conn
+        .prepare("SELECT source, last_sync_at, last_success_at, last_error, window_start, window_end, stats FROM sync_state")
+        .map_err(|e| e.to_string())?;
+    let rows: Vec<serde_json::Value> = stmt
+        .query_map([], |r| {
+            Ok(serde_json::json!({
+                "source": r.get::<_, String>(0)?,
+                "last_sync_at": r.get::<_, Option<String>>(1)?,
+                "last_success_at": r.get::<_, Option<String>>(2)?,
+                "last_error": r.get::<_, Option<String>>(3)?,
+                "window_start": r.get::<_, Option<String>>(4)?,
+                "window_end": r.get::<_, Option<String>>(5)?,
+                "stats": r.get::<_, Option<String>>(6)?,
+            }))
+        })
+        .map_err(|e| e.to_string())?
+        .collect::<Result<_, _>>()
+        .map_err(|e| e.to_string())?;
+    Ok(serde_json::json!(rows))
+}
+
+/// Offene Review-Eintraege (mehrdeutige Matches).
+#[tauri::command]
+fn reviews_list(app: AppHandle) -> Result<serde_json::Value, String> {
+    let conn = state_conn(&app)?;
+    let mut stmt = conn
+        .prepare("SELECT id, activity_id, candidate_source, candidate_external_id, reason, status, created_at FROM merge_review WHERE status = 'pending' ORDER BY created_at")
+        .map_err(|e| e.to_string())?;
+    let rows: Vec<serde_json::Value> = stmt
+        .query_map([], |r| {
+            Ok(serde_json::json!({
+                "id": r.get::<_, i64>(0)?,
+                "activity_id": r.get::<_, i64>(1)?,
+                "candidate_source": r.get::<_, String>(2)?,
+                "candidate_external_id": r.get::<_, String>(3)?,
+                "reason": r.get::<_, String>(4)?,
+                "status": r.get::<_, String>(5)?,
+                "created_at": r.get::<_, String>(6)?,
+            }))
+        })
+        .map_err(|e| e.to_string())?
+        .collect::<Result<_, _>>()
+        .map_err(|e| e.to_string())?;
+    Ok(serde_json::json!(rows))
+}
+
+/// Review-Eintrag erledigen: 'merged' oder 'ignored'.
+#[tauri::command]
+fn review_resolve(app: AppHandle, id: i64, action: String) -> Result<bool, String> {
+    if action != "merged" && action != "ignored" {
+        return Err("action muss 'merged' oder 'ignored' sein".to_string());
+    }
+    let conn = state_conn(&app)?;
+    let n = conn
+        .execute(
+            "UPDATE merge_review SET status = ?1, resolved_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?2 AND status = 'pending'",
+            rusqlite::params![action, id],
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(n > 0)
+}
+
+/// Startet den Hintergrund-Scheduler (automatischer Pull als Default:
+/// taeglich 30d-Sync + Insights, woechentlich 90d + Digest).
+#[tauri::command]
+fn scheduler_start(app: AppHandle) -> Result<bool, String> {
+    let state = app.state::<AppState>();
+    let mut slot = state.scheduler_stop.lock().map_err(|e| e.to_string())?;
+    if slot.is_some() {
+        return Ok(false);
+    }
+    let stop = Arc::new(AtomicBool::new(false));
+    *slot = Some(stop.clone());
+    let app2 = app.clone();
+    std::thread::spawn(move || {
+        while !stop.load(Ordering::Relaxed) {
+            run_scheduler_tick(&app2);
+            // alle 60 Minuten pruefen
+            for _ in 0..60 {
+                if stop.load(Ordering::Relaxed) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_secs(60));
+            }
+        }
+    });
+    Ok(true)
+}
+
+/// Stoppt den Hintergrund-Scheduler.
+#[tauri::command]
+fn scheduler_stop(app: AppHandle) -> Result<bool, String> {
+    let state = app.state::<AppState>();
+    let mut slot = state.scheduler_stop.lock().map_err(|e| e.to_string())?;
+    if let Some(stop) = slot.take() {
+        stop.store(true, Ordering::Relaxed);
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+fn app_meta_get(conn: &rusqlite::Connection, key: &str) -> Option<String> {
+    conn.query_row("SELECT value FROM app_meta WHERE key = ?1", [key], |r| r.get(0))
+        .ok()
+        .flatten()
+}
+
+fn app_meta_set(conn: &rusqlite::Connection, key: &str, value: &str) {
+    let _ = conn.execute(
+        "INSERT INTO app_meta (key, value) VALUES (?1, ?2)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')",
+        rusqlite::params![key, value],
+    );
+}
+
+fn parse_meta(s: Option<String>) -> Option<chrono::DateTime<chrono::Utc>> {
+    s.and_then(|v| chrono::DateTime::parse_from_rfc3339(&v).ok().map(|d| d.with_timezone(&chrono::Utc)))
+}
+
+fn run_scheduler_tick(app: &AppHandle) {
+    let now = chrono::Utc::now();
+    let (last_daily, last_weekly) = {
+        let conn = match state_conn(app) {
+            Ok(c) => c,
+            Err(_) => return,
+        };
+        (
+            parse_meta(app_meta_get(&conn, "scheduler_last_daily")),
+            parse_meta(app_meta_get(&conn, "scheduler_last_weekly")),
+        )
+    };
+    let jobs = scheduler::plan(now, last_daily, last_weekly);
+    if jobs.is_empty() {
+        return;
+    }
+    let _ = app.emit("scheduler", serde_json::json!({"jobs": format!("{:?}", jobs)}));
+    let daily = jobs.contains(&scheduler::Job::DailySync);
+    let weekly = jobs.contains(&scheduler::Job::WeeklyExtended);
+    if daily || weekly {
+        for source in ["garmin", "strava", "concept2"] {
+            if secret_value(app, &format!("{}_refresh_token", source)).is_ok()
+                || secret_value(app, "garmin_password").is_ok()
+            {
+                let app2 = app.clone();
+                let src = source.to_string();
+                let _ = std::thread::spawn(move || {
+                    let _ = run_sync(&app2, &src, weekly);
+                })
+                .join();
+            }
+        }
+    }
+    if jobs.contains(&scheduler::Job::DailyInsights) {
+        if let Ok(conn) = state_conn(app) {
+            let _ = sportpult_insights::InsightEngine::new(&conn).run(None, now);
+        }
+    }
+    if jobs.contains(&scheduler::Job::WeeklyDigest) {
+        if let Ok(conn) = state_conn(app) {
+            use chrono::Datelike;
+            let monday = now.date_naive() - chrono::Duration::days(now.weekday().num_days_from_monday() as i64 + 7);
+            let week_start = monday.and_hms_opt(0, 0, 0).unwrap().and_utc();
+            if let Ok(digest) = sportpult_digest::render_week(&conn, week_start) {
+                use sportpult_digest::DigestSink;
+                let dir = app.path().app_data_dir().map(|d| d.join("outbox")).ok();
+                if let Some(dir) = dir {
+                    let _ = sportpult_digest::FileSink::new(dir).send(&digest);
+                }
+            }
+        }
+    }
+    if let Ok(conn) = state_conn(app) {
+        if daily {
+            app_meta_set(&conn, "scheduler_last_daily", &now.to_rfc3339());
+        }
+        if weekly {
+            app_meta_set(&conn, "scheduler_last_weekly", &now.to_rfc3339());
+        }
+    }
+}
+
+fn run_sync(app: &AppHandle, source: &str, extended: bool) -> Result<(), String> {
+    let conn = state_conn(app)?;
+    let connector = build_connector(app, source)?;
+    let engine = sportpult_sync::SyncEngine::new(&conn);
+    let opts = sportpult_sync::SyncOptions::default();
+    if extended {
+        engine.sync_source_extended(connector.as_ref(), &opts).map_err(|e| e.to_string())?;
+    } else {
+        engine.sync_source(connector.as_ref(), &opts).map_err(|e| e.to_string())?;
+    }
+    sportpult_sync::MergeEngine::new(&conn).run().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Startet den Telegram-Bot (Long-Polling) im Hintergrund.
+#[tauri::command]
+fn telegram_start(app: AppHandle) -> Result<bool, String> {
+    let state = app.state::<AppState>();
+    let mut slot = state.telegram_stop.lock().map_err(|e| e.to_string())?;
+    if slot.is_some() {
+        return Ok(false);
+    }
+    let token = secret_value(&app, "telegram_bot_token")?;
+    let chat_id: i64 = secret_value(&app, "telegram_chat_id")?
+        .parse()
+        .map_err(|_| "telegram_chat_id ist keine Zahl".to_string())?;
+    let stop = Arc::new(AtomicBool::new(false));
+    *slot = Some(stop.clone());
+    let db_path = app.state::<AppState>().db_path.clone();
+    std::thread::spawn(move || {
+        let conn = match db::open(std::path::Path::new(&db_path)) {
+            Ok(c) => c,
+            Err(_) => return,
+        };
+        let api = sportpult_digest::telegram::TelegramHttpClient::new(token);
+        sportpult_digest::telegram::poll_loop(&api, &conn, chat_id, &stop, 0);
+    });
+    Ok(true)
+}
+
+/// Stoppt den Telegram-Bot.
+#[tauri::command]
+fn telegram_stop(app: AppHandle) -> Result<bool, String> {
+    let state = app.state::<AppState>();
+    let mut slot = state.telegram_stop.lock().map_err(|e| e.to_string())?;
+    if let Some(stop) = slot.take() {
+        stop.store(true, Ordering::Relaxed);
+        return Ok(true);
+    }
+    Ok(false)
+}
+
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
@@ -348,6 +618,8 @@ pub fn run() {
             app.manage(AppState {
                 conn: Mutex::new(conn),
                 db_path: path.display().to_string(),
+                scheduler_stop: Mutex::new(None),
+                telegram_stop: Mutex::new(None),
             });
             Ok(())
         })
@@ -364,7 +636,15 @@ pub fn run() {
             insight_accept,
             insight_dismiss,
             digest_render,
-            chat_ask
+            chat_ask,
+            activities_list,
+            sync_states,
+            reviews_list,
+            review_resolve,
+            scheduler_start,
+            scheduler_stop,
+            telegram_start,
+            telegram_stop
         ])
         .run(tauri::generate_context!())
         .expect("Fehler beim Start von Sportpult");

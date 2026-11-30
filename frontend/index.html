@@ -12,9 +12,60 @@
       <p class="claim">Deine Sport- und Gesundheitsdaten, lokal und vereint.</p>
     </header>
     <main>
-      <section aria-labelledby="status-heading">
-        <h2 id="status-heading">Status</h2>
-        <p id="db-status" role="status" aria-live="polite">Datenbank wird initialisiert ...</p>
+      <p id="db-status" role="status" aria-live="polite">Datenbank wird initialisiert ...</p>
+
+      <section aria-labelledby="aktionen-h">
+        <h2 id="aktionen-h">Aktionen</h2>
+        <div class=" aktionen">
+          <label for="quelle">Quelle</label>
+          <select id="quelle">
+            <option value="garmin">Garmin</option>
+            <option value="strava">Strava</option>
+            <option value="concept2">Concept2</option>
+          </select>
+          <button id="btn-sync">Sync (30 Tage)</button>
+          <button id="btn-sync-ext">Sync erweitert (90 Tage)</button>
+          <button id="btn-merge">Vereinigung</button>
+          <button id="btn-insights">Insights prüfen</button>
+          <button id="btn-digest">Wochen-Digest</button>
+          <button id="btn-scheduler-start">Scheduler starten</button>
+          <button id="btn-scheduler-stop">Scheduler stoppen</button>
+        </div>
+        <p id="aktion-status" role="status" aria-live="polite"></p>
+      </section>
+
+      <section aria-labelledby="syncstatus-h">
+        <h2 id="syncstatus-h">Sync-Status</h2>
+        <div class="table-wrap"><table id="syncstates"><thead>
+          <tr><th>Quelle</th><th>Letzter Lauf</th><th>Erfolg</th><th>Fehler</th><th>Fenster</th></tr>
+        </thead><tbody></tbody></table></div>
+      </section>
+
+      <section aria-labelledby="aktiv-h">
+        <h2 id="aktiv-h">Aktivitäten</h2>
+        <div class="table-wrap"><table id="activities"><thead>
+          <tr><th>Start</th><th>Sportart</th><th>Quelle</th><th>Distanz</th><th>Dauer</th><th>kcal</th></tr>
+        </thead><tbody></tbody></table></div>
+      </section>
+
+      <section aria-labelledby="insights-h">
+        <h2 id="insights-h">Insights</h2>
+        <ul id="insights" class="insights"></ul>
+      </section>
+
+      <section aria-labelledby="review-h">
+        <h2 id="review-h">Review (mehrdeutige Matches)</h2>
+        <ul id="reviews" class="insights"></ul>
+      </section>
+
+      <section aria-labelledby="chat-h">
+        <h2 id="chat-h">Chat</h2>
+        <div id="chat-log" class="chat-log" aria-live="polite"></div>
+        <form id="chat-form">
+          <label class="visually-hidden" for="chat-input">Nachricht</label>
+          <input id="chat-input" type="text" autocomplete="off" placeholder="Frage stellen, z. B. km diese woche" />
+          <button type="submit">Senden</button>
+        </form>
       </section>
     </main>
     <script src="app.js"></script>
