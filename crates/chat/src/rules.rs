@@ -87,18 +87,17 @@ pub fn rule_based_answer(conn: &Connection, input: &str, now: DateTime<Utc>) -> 
         return out;
     }
     if q.contains("ziel") {
-        let mut stmt = conn
+        // keine unwrap(): bei DB-Fehler saubere Meldung (Review P11c)
+        let titles = conn
             .prepare("SELECT title FROM goals WHERE status = 'active'")
-            .unwrap();
-        let titles: Vec<String> = stmt
-            .query_map([], |r| r.get(0))
-            .unwrap()
-            .map(|r| r.unwrap())
-            .collect();
-        return if titles.is_empty() {
-            "Keine aktiven Ziele.".to_string()
-        } else {
-            format!("Aktive Ziele: {}", titles.join(", "))
+            .and_then(|mut stmt| {
+                let rows = stmt.query_map([], |r| r.get(0))?;
+                Ok(rows.collect::<Result<Vec<String>, _>>()?)
+            });
+        return match titles {
+            Ok(t) if t.is_empty() => "Keine aktiven Ziele.".to_string(),
+            Ok(t) => format!("Aktive Ziele: {}", t.join(", ")),
+            Err(_) => "Ziele konnten nicht gelesen werden (Datenbankfehler).".to_string(),
         };
     }
     format!(

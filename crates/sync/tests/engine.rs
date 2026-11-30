@@ -495,3 +495,46 @@ fn connector_fehler_werden_in_sync_state_gespeichert() {
         .unwrap();
     assert!(err.contains("429"));
 }
+
+#[test]
+fn validate_range_prueft_eingaben() {
+    use sportpult_sync::engine::validate_range;
+    let now = dt("2026-03-01T12:00:00Z");
+    assert!(validate_range(dt("2026-02-01T00:00:00Z"), dt("2026-02-10T00:00:00Z"), now).is_ok());
+    assert!(validate_range(dt("2026-02-10T00:00:00Z"), dt("2026-02-01T00:00:00Z"), now).is_err(), "from nach to ist ungueltig");
+    assert!(validate_range(dt("2026-02-01T00:00:00Z"), dt("2026-03-02T00:00:00Z"), now).is_err(), "to in der Zukunft ist ungueltig");
+}
+
+#[test]
+fn detailaenderung_bei_gleichem_listenhash_ausserhalb_14_tage_wird_uebersehen_dokumentiert() {
+    // Bekanntes, dokumentiertes Verhalten (Review P11): Aenderung nur am Detail,
+    // gleicher Listen-Hash, ausserhalb des 14-Tage-Fensters -> Stufe 1 sieht keine
+    // Aenderung, Stufe 2 wird nicht ausgefuehrt. Bewusst so im Sync-Vertrag.
+    let conn = db::open_in_memory().unwrap();
+    let now = dt("2026-03-01T12:00:00Z");
+    let opts = opts_at(now);
+    let engine = SyncEngine::new(&conn);
+    let c1 = MockConnector::new("mock", vec![fixture(
+        "2026-02-01T07:00:00Z",
+        "running",
+        3600.0,
+        10000.0,
+        "{\"a\":1}",
+    )]);
+    engine.sync_source(&c1, &opts).unwrap();
+
+    // 9 Tage vor now (2026-02-20): ausserhalb 14-Tage-Fenster, im Lookback
+    let later = now - Duration::days(9); // 2026-02-20: ausserhalb 14-Tage-Fenster, im Lookback
+    let (aref, mut detail) = fixture("2026-02-01T07:00:00Z", "running", 3600.0, 10000.0, "{\"a\":1}");
+    // nur das Detail aendern, der Listen-Hash (aref.hash) bleibt der alte
+    detail.raw_payload = "{\"a\":999}".to_string();
+    detail.hash = sha256_hex(b"{\"a\":999}");
+    detail.activity.duration_s = 9999.0;
+    let c2 = MockConnector::new("mock", vec![(aref, detail)]);
+    let report = engine.sync_source(&c2, &opts_at(later)).unwrap();
+    assert_eq!(report.unchanged, 1, "Stufe 1 sieht gleichen Listen-Hash -> Detail wird nicht geprueft");
+    let dur: f64 = conn
+        .query_row("SELECT duration_s FROM activity", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(dur, 3600.0, "Aenderung am Detail bleibt aussen vor (dokumentiert)");
+}

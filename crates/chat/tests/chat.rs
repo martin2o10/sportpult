@@ -87,3 +87,11 @@ fn service_mit_mistral_nimmt_ki_antwort_und_persistiert() {
         .unwrap();
     assert_eq!(channel, "telegram");
 }
+
+#[test]
+fn leere_datenbank_chat_ohne_fehler() {
+    let conn = db::open_in_memory().unwrap();
+    let svc = ChatService::new(&conn, None);
+    let antwort = svc.ask("km diese woche?", "app").unwrap();
+    assert!(antwort.contains("0 km"), "leere DB liefert 0 km: {}", antwort);
+}

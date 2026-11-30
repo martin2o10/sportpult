@@ -224,3 +224,11 @@ fn andere_sportart_oder_dauer_kein_match() {
     let report = MergeEngine::new(&conn).run().unwrap();
     assert_eq!(report.groups, 0);
 }
+
+#[test]
+fn leere_datenbank_merge_ohne_fehler() {
+    let conn = db::open_in_memory().unwrap();
+    let report = MergeEngine::new(&conn).run().unwrap();
+    assert_eq!(report.groups, 0);
+    assert_eq!(report.invalid, 0);
+}

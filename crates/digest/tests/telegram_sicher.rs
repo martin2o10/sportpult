@@ -12,3 +12,60 @@ fn telegram_fehler_enthaelt_keine_url_mit_token() {
     let err2 = telegram_fehler_sicher("sendMessage", 0);
     assert!(!err2.to_string().contains("api.telegram.org"));
 }
+
+#[test]
+fn bot_callback_nur_aus_eigenem_chat() {
+    use sportpult_core::db;
+    use sportpult_digest::telegram::{Bot, CallbackQuery, Chat, InlineButton, Message, TelegramApi, TelegramError, Update};
+    use std::sync::Mutex;
+    struct MockApi {
+        sent: Mutex<Vec<String>>,
+    }
+    impl TelegramApi for MockApi {
+        fn get_updates(&self, _o: i64, _t: u32) -> Result<Vec<Update>, TelegramError> {
+            Ok(vec![])
+        }
+        fn send_message(&self, _c: i64, text: &str, _b: Option<Vec<Vec<InlineButton>>>) -> Result<(), TelegramError> {
+            self.sent.lock().unwrap().push(text.to_string());
+            Ok(())
+        }
+        fn answer_callback(&self, _id: &str, _t: &str) -> Result<(), TelegramError> {
+            Ok(())
+        }
+    }
+    let conn = db::open_in_memory().unwrap();
+    conn.execute(
+        "INSERT INTO insight (type, snapshot, message, status) VALUES ('stagnation', '{}', 'Test', 'pending')",
+        [],
+    )
+    .unwrap();
+    let bot = Bot::new(Box::new(MockApi { sent: Mutex::new(Vec::new()) }), &conn, 42);
+    let upd = Update {
+        update_id: 1,
+        message: None,
+        callback_query: Some(CallbackQuery {
+            id: "cb".to_string(),
+            data: Some("accept:1".to_string()),
+            message: Some(Message {
+                chat: Chat { id: 999 },
+                text: None,
+            }),
+        }),
+    };
+    bot.handle_update(upd).unwrap();
+    let status: String = conn
+        .query_row("SELECT status FROM insight WHERE id = 1", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(status, "pending", "fremder Chat darf Callback nicht ausfuehren");
+}
+
+#[test]
+fn digest_leere_woche_ohne_fehler() {
+    use chrono::{TimeZone, Utc};
+    use sportpult_core::db;
+    use sportpult_digest::digest::render_week;
+    let conn = db::open_in_memory().unwrap();
+    let week_start = Utc.with_ymd_and_hms(2026, 2, 23, 0, 0, 0).unwrap();
+    let digest = render_week(&conn, week_start).unwrap();
+    assert!(digest.to_text().contains("Aktivitaeten: 0"));
+}

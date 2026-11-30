@@ -56,6 +56,23 @@ pub fn parse_iso(s: &str) -> Option<DateTime<Utc>> {
     crate::sport::parse_time(s)
 }
 
+/// Eingabepruefung fuer manuelle Zeitraeume: from < to, to nicht in der Zukunft.
+pub fn validate_range(from: DateTime<Utc>, to: DateTime<Utc>, now: DateTime<Utc>) -> Result<(), SyncError> {
+    if from >= to {
+        return Err(SyncError::InvalidData {
+            src: "sync".to_string(),
+            msg: "ungueltiger Zeitraum: from muss vor to liegen".to_string(),
+        });
+    }
+    if to > now {
+        return Err(SyncError::InvalidData {
+            src: "sync".to_string(),
+            msg: "ungueltiger Zeitraum: to liegt in der Zukunft".to_string(),
+        });
+    }
+    Ok(())
+}
+
 pub struct SyncEngine<'a> {
     conn: &'a Connection,
 }
@@ -105,6 +122,7 @@ impl<'a> SyncEngine<'a> {
     }
 
     /// Manueller Neuabgleich eines Zeitraums (z. B. fuer aeltere Nachtraege).
+    /// Validiert: from < to und to nicht in der Zukunft (Review P11a).
     pub fn resync_range(
         &self,
         connector: &dyn Connector,
@@ -112,6 +130,7 @@ impl<'a> SyncEngine<'a> {
         to: DateTime<Utc>,
         opts: &SyncOptions,
     ) -> Result<SyncReport, SyncError> {
+        validate_range(from, to, opts.now)?;
         self.sync_window(connector, from, to, opts)
     }
 
@@ -130,7 +149,7 @@ impl<'a> SyncEngine<'a> {
         let refs = match connector.list(window.clone()) {
             Ok(refs) => refs,
             Err(e) => {
-                let _ = self.update_sync_state(source, &window, &SyncReport::default(), Some(&e));
+                let _ = self.update_sync_state(source, &window, &SyncReport::default(), Some(&e), opts.now);
                 return Err(e);
             }
         };
@@ -172,7 +191,7 @@ impl<'a> SyncEngine<'a> {
                 Ok(d) => d,
                 Err(e) => {
                     report.failed.push(r.external_id.clone());
-                    let _ = self.update_sync_state(source, &window, &report, Some(&e));
+                    let _ = self.update_sync_state(source, &window, &report, Some(&e), opts.now);
                     continue;
                 }
             };
@@ -197,7 +216,7 @@ impl<'a> SyncEngine<'a> {
             }
         }
 
-        self.update_sync_state(source, &window, &report, None)?;
+        self.update_sync_state(source, &window, &report, None, opts.now)?;
         Ok(report)
     }
 

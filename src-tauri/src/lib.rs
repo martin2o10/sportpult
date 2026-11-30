@@ -89,36 +89,7 @@ async fn sync_run(app: AppHandle, source: String) -> Result<serde_json::Value, S
         let _ = app2.emit("sync-progress", serde_json::json!({"source": src, "phase": "start"}));
         let result = (|| -> Result<serde_json::Value, String> {
             let conn = state_conn(&app2)?;
-            let connector: Box<dyn sportpult_sync::Connector> = match src.as_str() {
-                "garmin" => Box::new(sportpult_connectors::garmin::GarminConnector::new(
-                    Box::new(sportpult_connectors::http::UreqClient::new()),
-                    secret_value(&app2, "garmin_email")?,
-                    Secret::new(secret_value(&app2, "garmin_password")?),
-                )),
-                "strava" => Box::new(sportpult_connectors::strava::StravaConnector::new(
-                    Box::new(sportpult_connectors::http::UreqClient::new()),
-                    secret_value(&app2, "strava_client_id")?,
-                    Secret::new(secret_value(&app2, "strava_client_secret")?),
-                    secret_value(&app2, "strava_access_token").ok(),
-                    Some(secret_value(&app2, "strava_refresh_token")?),
-                    secret_value(&app2, "strava_token_expires_at")
-                        .ok()
-                        .and_then(|s| chrono::DateTime::parse_from_rfc3339(&s).ok())
-                        .map(|d| d.with_timezone(&chrono::Utc)),
-                )),
-                "concept2" => Box::new(sportpult_connectors::concept2::Concept2Connector::new(
-                    Box::new(sportpult_connectors::http::UreqClient::new()),
-                    secret_value(&app2, "concept2_client_id")?,
-                    Secret::new(secret_value(&app2, "concept2_client_secret")?),
-                    secret_value(&app2, "concept2_access_token").ok(),
-                    Some(secret_value(&app2, "concept2_refresh_token")?),
-                    secret_value(&app2, "concept2_token_expires_at")
-                        .ok()
-                        .and_then(|s| chrono::DateTime::parse_from_rfc3339(&s).ok())
-                        .map(|d| d.with_timezone(&chrono::Utc)),
-                )),
-                other => return Err(format!("unbekannte Quelle: {}", other)),
-            };
+            let connector = build_connector(&app2, &src)?;
             let report = sportpult_sync::SyncEngine::new(&conn)
                 .sync_source(connector.as_ref(), &Default::default())
                 .map_err(|e| e.to_string())?;
@@ -156,6 +127,120 @@ async fn sync_run(app: AppHandle, source: String) -> Result<serde_json::Value, S
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// Woechentlicher Erweiterungslauf (90 Tage) fuer eine Quelle.
+#[tauri::command]
+async fn sync_extended(app: AppHandle, source: String) -> Result<serde_json::Value, String> {
+    let app2 = app.clone();
+    let src = source.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = state_conn(&app2)?;
+        let connector = build_connector(&app2, &src)?;
+        let report = sportpult_sync::SyncEngine::new(&conn)
+            .sync_source_extended(connector.as_ref(), &Default::default())
+            .map_err(|e| e.to_string())?;
+        Ok(serde_json::json!({
+            "source": report.source, "listed": report.listed, "new": report.new,
+            "changed": report.changed, "unchanged": report.unchanged,
+            "details_fetched": report.details_fetched, "upserted": report.upserted,
+            "invalid": report.invalid, "failed": report.failed,
+            "window_from": report.window_from, "window_to": report.window_to,
+        }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Manueller Neuabgleich eines Zeitraums ("Zeitraum neu abgleichen").
+/// from/to als RFC 3339; Pruefung: from < to, to nicht in der Zukunft.
+#[tauri::command]
+async fn resync_range(app: AppHandle, source: String, from: String, to: String) -> Result<serde_json::Value, String> {
+    let app2 = app.clone();
+    let (src, from, to) = (source.clone(), from.clone(), to.clone());
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = state_conn(&app2)?;
+        let connector = build_connector(&app2, &src)?;
+        let from = chrono::DateTime::parse_from_rfc3339(&from)
+            .map_err(|e| format!("from ungueltig: {}", e))?
+            .with_timezone(&chrono::Utc);
+        let to = chrono::DateTime::parse_from_rfc3339(&to)
+            .map_err(|e| format!("to ungueltig: {}", e))?
+            .with_timezone(&chrono::Utc);
+        let opts = sportpult_sync::SyncOptions::default();
+        let report = sportpult_sync::SyncEngine::new(&conn)
+            .resync_range(connector.as_ref(), from, to, &opts)
+            .map_err(|e| e.to_string())?;
+        Ok(serde_json::json!({
+            "source": report.source, "listed": report.listed, "new": report.new,
+            "changed": report.changed, "unchanged": report.unchanged,
+            "details_fetched": report.details_fetched, "upserted": report.upserted,
+            "invalid": report.invalid, "failed": report.failed,
+            "window_from": report.window_from, "window_to": report.window_to,
+        }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Garmin-Gesundheitsdaten (Dailies/Stress/Gewicht) fuer 30 Tage syncen.
+#[tauri::command]
+async fn garmin_health_sync(app: AppHandle) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = state_conn(&app)?;
+        let c = sportpult_connectors::garmin::GarminConnector::new(
+            Box::new(sportpult_connectors::http::UreqClient::new()),
+            secret_value(&app, "garmin_email")?,
+            Secret::new(secret_value(&app, "garmin_password")?),
+        );
+        let now = chrono::Utc::now();
+        let from = now - chrono::Duration::days(30);
+        let report = c.sync_health(&conn, from, now).map_err(|e| e.to_string())?;
+        Ok(serde_json::json!({
+            "days": report.days, "weight_entries": report.weight_entries,
+            "errors": report.errors,
+        }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Baut den Connector zur Quelle inkl. Credentials aus dem SecretStore.
+fn build_connector(app: &AppHandle, source: &str) -> Result<Box<dyn sportpult_sync::Connector>, String> {
+    use sportpult_connectors::concept2::Concept2Connector;
+    use sportpult_connectors::garmin::GarminConnector;
+    use sportpult_connectors::http::UreqClient;
+    use sportpult_connectors::strava::StravaConnector;
+    match source {
+        "garmin" => Ok(Box::new(GarminConnector::new(
+            Box::new(UreqClient::new()),
+            secret_value(app, "garmin_email")?,
+            Secret::new(secret_value(app, "garmin_password")?),
+        ))),
+        "strava" => Ok(Box::new(StravaConnector::new(
+            Box::new(UreqClient::new()),
+            secret_value(app, "strava_client_id")?,
+            Secret::new(secret_value(app, "strava_client_secret")?),
+            secret_value(app, "strava_access_token").ok(),
+            Some(secret_value(app, "strava_refresh_token")?),
+            secret_value(app, "strava_token_expires_at")
+                .ok()
+                .and_then(|s| chrono::DateTime::parse_from_rfc3339(&s).ok())
+                .map(|d| d.with_timezone(&chrono::Utc)),
+        ))),
+        "concept2" => Ok(Box::new(Concept2Connector::new(
+            Box::new(UreqClient::new()),
+            secret_value(app, "concept2_client_id")?,
+            Secret::new(secret_value(app, "concept2_client_secret")?),
+            secret_value(app, "concept2_access_token").ok(),
+            Some(secret_value(app, "concept2_refresh_token")?),
+            secret_value(app, "concept2_token_expires_at")
+                .ok()
+                .and_then(|s| chrono::DateTime::parse_from_rfc3339(&s).ok())
+                .map(|d| d.with_timezone(&chrono::Utc)),
+        ))),
+        other => Err(format!("unbekannte Quelle: {}", other)),
+    }
 }
 
 /// Vereinigung manuell ausfuehren (serialisiert ueber denselben Mutex).
@@ -271,6 +356,9 @@ pub fn run() {
             secret_set,
             secret_is_set,
             sync_run,
+            sync_extended,
+            resync_range,
+            garmin_health_sync,
             merge_run,
             insights_run,
             insight_accept,

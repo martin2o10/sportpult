@@ -139,6 +139,10 @@ impl<'a> Bot<'a> {
     }
 
     fn handle_callback(&self, callback_id: &str, chat_id: i64, data: &str) -> Result<(), TelegramError> {
+        // Nur der eigene Chat darf Callbacks ausloesen (Review P11d)
+        if chat_id != self.chat_id {
+            return Ok(());
+        }
         let engine = InsightEngine::new(self.conn);
         let (action, id_str) = data.split_once(':').unwrap_or(("", ""));
         let Ok(id) = id_str.parse::<i64>() else {
