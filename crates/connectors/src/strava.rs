@@ -212,12 +212,15 @@ impl Connector for StravaConnector {
                     hash: sha256_hex(e.to_string().as_bytes()),
                     external_id: id,
                     start_time: e["start_date"].as_str().unwrap_or("").to_string(),
-                    sport_type: e["sport_type"]
-                        .as_str()
-                        .or(e["type"].as_str())
-                        .unwrap_or("unknown")
-                        .to_lowercase(),
-                    duration_s: e["moving_time"].as_f64().or(e["elapsed_time"].as_f64()).unwrap_or(0.0),
+                    sport_type: sportpult_sync::canonical_sport(
+                        e["sport_type"].as_str().or(e["type"].as_str()).unwrap_or(""),
+                    )
+                    .to_string(),
+                    // Gesamtzeit fuer den Fingerprint: elapsed_time, sonst moving_time.
+                    duration_s: e["elapsed_time"]
+                        .as_f64()
+                        .or(e["moving_time"].as_f64())
+                        .unwrap_or(0.0),
                 });
             }
             if (entries.len() as u32) < per_page {
@@ -240,12 +243,14 @@ impl Connector for StravaConnector {
             strength_sets: vec![],
             activity: NewActivity {
                 start_time: v["start_date"].as_str().unwrap_or("").to_string(),
-                duration_s: v["moving_time"].as_f64().or(v["elapsed_time"].as_f64()).unwrap_or(0.0),
-                sport_type: v["sport_type"]
-                    .as_str()
-                    .or(v["type"].as_str())
-                    .unwrap_or("unknown")
-                    .to_lowercase(),
+                duration_s: v["elapsed_time"]
+                    .as_f64()
+                    .or(v["moving_time"].as_f64())
+                    .unwrap_or(0.0),
+                sport_type: sportpult_sync::canonical_sport(
+                    v["sport_type"].as_str().or(v["type"].as_str()).unwrap_or(""),
+                )
+                .to_string(),
                 distance_m: v["distance"].as_f64(),
                 calories_kcal: v["calories"].as_f64(),
                 training_effect: v["suffer_score"].as_f64(),

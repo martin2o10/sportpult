@@ -24,6 +24,8 @@ pub struct MergeReport {
     pub merged: usize,
     pub master_changed: usize,
     pub reviews: usize,
+    /// Aktivitaeten mit unlesbarer Startzeit (uebersprungen und gezaehlt).
+    pub invalid: usize,
 }
 
 struct ActRow {
@@ -35,7 +37,7 @@ struct ActRow {
 }
 
 fn parse_iso(s: &str) -> Option<DateTime<Utc>> {
-    DateTime::parse_from_rfc3339(s).ok().map(|d| d.with_timezone(&Utc))
+    crate::sport::parse_time(s)
 }
 
 fn duration_tolerance(a: f64, b: f64) -> f64 {
@@ -54,17 +56,31 @@ impl<'a> MergeEngine<'a> {
         let mut stmt = self.conn.prepare(
             "SELECT id, start_time, sport_type, duration_s, source_master FROM activity ORDER BY start_time",
         )?;
-        let rows: Vec<ActRow> = stmt
-            .query_map([], |r| {
-                Ok(ActRow {
-                    id: r.get(0)?,
-                    start: parse_iso(&r.get::<_, String>(1)?).unwrap_or_else(|| Utc::now()),
-                    sport: r.get::<_, String>(2)?.to_lowercase(),
-                    duration: r.get(3)?,
-                    master: r.get(4)?,
-                })
-            })?
-            .collect::<Result<_, _>>()?;
+        let mut report_rows = Vec::new();
+        let mut invalid = 0usize;
+        let raw_rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, f64>(3)?,
+                r.get::<_, String>(4)?,
+            ))
+        })?;
+        for row in raw_rows {
+            let (id, start_s, sport, duration, master) = row?;
+            match parse_iso(&start_s) {
+                Some(start) => report_rows.push(ActRow {
+                    id,
+                    start,
+                    sport: sport.to_lowercase(),
+                    duration,
+                    master,
+                }),
+                None => invalid += 1,
+            }
+        }
+        let rows = report_rows;
 
         // Cluster bilden (sortiert nach Startzeit, Vergleich mit dem Gruppeneintritt)
         let mut clusters: Vec<Vec<ActRow>> = Vec::new();
@@ -93,6 +109,7 @@ impl<'a> MergeEngine<'a> {
             report.groups += 1;
             self.merge_group(&group, &mut report)?;
         }
+        report.invalid = invalid;
         Ok(report)
     }
 

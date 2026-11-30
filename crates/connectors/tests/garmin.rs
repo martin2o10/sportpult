@@ -152,7 +152,7 @@ fn login_holt_frischen_jwt_und_list_liefert_refs_im_fenster() {
     assert_eq!(refs.len(), 1, "nur die Aktivitaet im Fenster");
     assert_eq!(refs[0].external_id, "1001");
     assert_eq!(refs[0].sport_type, "running");
-    assert_eq!(refs[0].start_time, "2026-02-25T07:00:00Z");
+    assert_eq!(refs[0].start_time, "2026-02-25 07:00:00", "Rohformat bleibt in der Liste, Engine parst");
     assert_eq!(refs[0].duration_s, 3600.0);
     assert_eq!(refs[0].hash.len(), 64, "SHA-256 Hex");
     let _ = c; // Connector-Instanz hat internen JWT

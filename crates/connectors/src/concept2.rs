@@ -161,12 +161,20 @@ impl Connector for Concept2Connector {
                 .map(|i| i.to_string())
                 .or_else(|| e["id"].as_str().map(|s| s.to_string()))
                 .ok_or_else(|| SyncError::connector("concept2", "id fehlt"))?;
+            let date_raw = e["date"].as_str().unwrap_or("").to_string();
+            // Unlesbares Datum ist ein Datenfehler, kein Grund fuer Utc::now().
+            let parsed = sportpult_sync::sport::parse_time(&date_raw).ok_or_else(|| {
+                SyncError::InvalidData {
+                    src: "concept2".to_string(),
+                    msg: format!("unlesbares date: '{}'", date_raw),
+                }
+            })?;
             out.push(ActivityRef {
                 hash: sha256_hex(e.to_string().as_bytes()),
                 external_id: id,
-                start_time: e["date"].as_str().unwrap_or("").to_string(),
-                sport_type: "rowing".to_string(),
-                duration_s: parse_time(e["time"].as_str().unwrap_or(""))
+                start_time: parsed.format("%Y-%m-%dT%H:%M:%SZ").to_string(),
+                sport_type: sportpult_sync::canonical_sport("rowing").to_string(),
+                duration_s: parse_duration(e["time"].as_str().unwrap_or(""))
                     .or(e["time"].as_f64())
                     .unwrap_or(0.0),
             });
@@ -178,17 +186,28 @@ impl Connector for Concept2Connector {
         let v = self.api_get(&format!("{}/{}", RESULT, external_id))?;
         let raw = v.to_string();
         let hash = sha256_hex(raw.as_bytes());
-        let time_s = parse_time(v["time"].as_str().unwrap_or(""))
+        let time_s = parse_duration(v["time"].as_str().unwrap_or(""))
             .or(v["time"].as_f64())
             .unwrap_or(0.0);
+        let date_raw = v["date"].as_str().unwrap_or("").to_string();
+        // TODO(PRUEFEN): Concept2 liefert date als "YYYY-MM-DD HH:MM:SS" in
+        // Ortszeit; ein verlaessliches Zeitzonenfeld ist in der Doku nicht
+        // auffindbar. Bis dahin wird die Ortszeit als UTC interpretiert.
+        // Quelle geprueft: log.concept2.com Hilfe/Developer-Portal (kein Doku-Eintrag zur Zeitzone).
+        let start = sportpult_sync::sport::parse_time(&date_raw).ok_or_else(|| {
+            SyncError::InvalidData {
+                src: "concept2".to_string(),
+                msg: format!("unlesbares date: '{}'", date_raw),
+            }
+        })?;
         Ok(Detail {
             external_id: external_id.to_string(),
             hash: hash.clone(),
             raw_payload: raw,
             activity: NewActivity {
-                start_time: v["date"].as_str().unwrap_or("").to_string(),
+                start_time: start.format("%Y-%m-%dT%H:%M:%SZ").to_string(),
                 duration_s: time_s,
-                sport_type: "rowing".to_string(),
+                sport_type: sportpult_sync::canonical_sport("rowing").to_string(),
                 distance_m: v["distance"].as_f64(),
                 calories_kcal: v["calories"].as_f64(),
                 training_effect: None,
@@ -201,7 +220,7 @@ impl Connector for Concept2Connector {
                 stroke_count: v["stroke_count"].as_i64().or(v["strokeCount"].as_i64()),
                 stroke_rate_avg: v["stroke_rate"].as_f64().or(v["average_stroke_rate"].as_f64()),
                 drag_factor: v["drag_factor"].as_f64(),
-                split_500m_s: v["split_500m"].as_f64().or_else(|| parse_time(v["pace"].as_str().unwrap_or(""))),
+                split_500m_s: v["split_500m"].as_f64().or_else(|| parse_duration(v["pace"].as_str().unwrap_or(""))),
                 avg_power_w: v["average_power"].as_f64().or(v["power"].as_f64()),
                 energy_j: v["energy"].as_f64(),
                 calories_kcal: v["calories"].as_f64(),
@@ -211,8 +230,8 @@ impl Connector for Concept2Connector {
     }
 }
 
-/// Concept2-Zeit "H:MM:SS.s" oder "MM:SS.s" in Sekunden.
-fn parse_time(s: &str) -> Option<f64> {
+/// Concept2-Dauer "H:MM:SS.s" oder "MM:SS.s" in Sekunden.
+fn parse_duration(s: &str) -> Option<f64> {
     let parts: Vec<&str> = s.split(':').collect();
     match parts.len() {
         3 => {

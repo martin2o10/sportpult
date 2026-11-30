@@ -53,7 +53,7 @@ fn iso(t: DateTime<Utc>) -> String {
 }
 
 pub fn parse_iso(s: &str) -> Option<DateTime<Utc>> {
-    DateTime::parse_from_rfc3339(s).ok().map(|d| d.with_timezone(&Utc))
+    crate::sport::parse_time(s)
 }
 
 pub struct SyncEngine<'a> {

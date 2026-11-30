@@ -266,8 +266,11 @@ impl Connector for GarminConnector {
                     .or(e["startTimeLocal"].as_str())
                     .unwrap_or("")
                     .to_string();
-                let t = parse_garmin_time(&start_time);
-                if t < from || t >= to {
+                // Fenster-Filter: unlesbare Zeit wird durchgereicht, die Engine zaehlt sie als invalid.
+                let in_window = sportpult_sync::sport::parse_time(&start_time)
+                    .map(|t| t >= from && t < to)
+                    .unwrap_or(true);
+                if !in_window {
                     continue;
                 }
                 let id = e["activityId"]
@@ -278,12 +281,16 @@ impl Connector for GarminConnector {
                 out.push(ActivityRef {
                     hash: sha256_hex(e.to_string().as_bytes()),
                     external_id: id,
-                    start_time: iso(t),
-                    sport_type: e["activityType"]["typeKey"]
-                        .as_str()
-                        .unwrap_or("unknown")
-                        .to_lowercase(),
-                    duration_s: e["duration"].as_f64().unwrap_or(0.0),
+                    start_time,
+                    sport_type: sportpult_sync::canonical_sport(
+                        e["activityType"]["typeKey"].as_str().unwrap_or(""),
+                    )
+                    .to_string(),
+                    // Gesamtzeit fuer den Fingerprint: elapsedDuration, sonst duration.
+                    duration_s: e["elapsedDuration"]
+                        .as_f64()
+                        .or(e["duration"].as_f64())
+                        .unwrap_or(0.0),
                 });
             }
             if (entries.len() as u32) < limit {
@@ -299,7 +306,11 @@ impl Connector for GarminConnector {
         let raw = v.to_string();
         let hash = sha256_hex(raw.as_bytes());
         let start_gmt = v["startTimeGMT"].as_str().unwrap_or("").to_string();
-        let t = parse_garmin_time(&start_gmt);
+        // Unlesbare Zeit ist ein Datenfehler, kein Grund fuer Utc::now().
+        let t = sportpult_sync::sport::parse_time(&start_gmt).ok_or_else(|| SyncError::InvalidData {
+            src: "garmin".to_string(),
+            msg: format!("unlesbare startTimeGMT: '{}'", start_gmt),
+        })?;
         Ok(Detail {
             external_id: external_id.to_string(),
             hash: hash.clone(),
@@ -308,11 +319,14 @@ impl Connector for GarminConnector {
             strength_sets: vec![],
             activity: NewActivity {
                 start_time: iso(t),
-                duration_s: v["duration"].as_f64().unwrap_or(0.0),
-                sport_type: v["activityType"]["typeKey"]
-                    .as_str()
-                    .unwrap_or("unknown")
-                    .to_lowercase(),
+                duration_s: v["elapsedDuration"]
+                    .as_f64()
+                    .or(v["duration"].as_f64())
+                    .unwrap_or(0.0),
+                sport_type: sportpult_sync::canonical_sport(
+                    v["activityType"]["typeKey"].as_str().unwrap_or(""),
+                )
+                .to_string(),
                 distance_m: v["distance"].as_f64(),
                 calories_kcal: v["calories"].as_f64(),
                 training_effect: v["aerobicTrainingEffect"].as_f64(),
@@ -381,13 +395,7 @@ fn iso(t: DateTime<Utc>) -> String {
     t.format("%Y-%m-%dT%H:%M:%SZ").to_string()
 }
 
-/// Garmin-Zeitformat "2026-02-25 07:00:00" (GMT) nach UTC.
-fn parse_garmin_time(s: &str) -> DateTime<Utc> {
-    if let Ok(ndt) = chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S") {
-        return ndt.and_utc();
-    }
-    parse_iso(s).unwrap_or_else(|| Utc::now())
-}
+
 
 fn extract_attr(body: &str, marker: &str, attr: &str) -> Option<String> {
     let pos = body.find(marker)?;

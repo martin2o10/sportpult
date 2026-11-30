@@ -95,7 +95,7 @@ fn strava_refresh_then_list_and_detail() {
     let refs = c.list(window()).unwrap();
     assert_eq!(refs.len(), 1);
     assert_eq!(refs[0].external_id, "555");
-    assert_eq!(refs[0].sport_type, "trailrun");
+    assert_eq!(refs[0].sport_type, "running", "TrailRun wird kanonisch running");
     let d = c.fetch_detail("555").unwrap();
     assert_eq!(d.activity.distance_m, Some(10500.0));
     assert_eq!(d.activity.calories_kcal, Some(700.0));
