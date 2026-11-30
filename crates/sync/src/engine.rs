@@ -42,13 +42,17 @@ pub struct SyncReport {
     pub unchanged: usize,
     pub details_fetched: usize,
     pub upserted: usize,
+    /// Ungelesene Zeitstempel (uebersprungen und gezaehlt).
+    pub invalid: usize,
+    /// Fehlgeschlagene Detailabrufe (external_ids).
+    pub failed: Vec<String>,
 }
 
 fn iso(t: DateTime<Utc>) -> String {
     t.format("%Y-%m-%dT%H:%M:%SZ").to_string()
 }
 
-fn parse_iso(s: &str) -> Option<DateTime<Utc>> {
+pub fn parse_iso(s: &str) -> Option<DateTime<Utc>> {
     DateTime::parse_from_rfc3339(s).ok().map(|d| d.with_timezone(&Utc))
 }
 
@@ -123,21 +127,25 @@ impl<'a> SyncEngine<'a> {
 
         for r in &refs {
             report.listed += 1;
-            let stored_hash: Option<String> = self
+            let stored: Option<(String, String)> = self
                 .conn
                 .query_row(
-                    "SELECT hash FROM raw_payload WHERE source = ?1 AND external_id = ?2",
+                    "SELECT COALESCE(list_hash, hash), COALESCE(detail_hash, hash) FROM raw_payload WHERE source = ?1 AND external_id = ?2",
                     params![source, r.external_id],
-                    |row| row.get(0),
+                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
                 )
                 .optional()?;
 
             // Aktive Bearbeitungsphase: Details immer pruefen.
-            let in_detail_window = parse_iso(&r.start_time)
-                .map(|t| t >= opts.now - Duration::days(opts.detail_always_days))
-                .unwrap_or(true);
+            let in_detail_window = match parse_iso(&r.start_time) {
+                Some(t) => t >= opts.now - Duration::days(opts.detail_always_days),
+                None => {
+                    report.invalid += 1;
+                    continue;
+                }
+            };
 
-            let hash_changed = stored_hash.as_deref() != Some(r.hash.as_str());
+            let hash_changed = stored.as_ref().map(|(lh, _)| lh.as_str()) != Some(r.hash.as_str());
             if !hash_changed && !in_detail_window {
                 report.unchanged += 1;
                 continue;
@@ -146,13 +154,23 @@ impl<'a> SyncEngine<'a> {
             let detail = match connector.fetch_detail(&r.external_id) {
                 Ok(d) => d,
                 Err(e) => {
+                    report.failed.push(r.external_id.clone());
                     let _ = self.update_sync_state(source, &window, &report, Some(&e));
-                    return Err(e);
+                    continue;
                 }
             };
             report.details_fetched += 1;
-            let is_new = stored_hash.is_none();
-            // Stufe-1-Hash (ueber die Liste) ist massgeblich fuer die Aenderungserkennung.
+
+            let is_new = stored.is_none();
+            // Echte Aenderung am Detail-Payload (Stufe 2), nicht nur am Listen-Hash.
+            let detail_changed =
+                stored.as_ref().map(|(_, dh)| dh.as_str()) != Some(detail.hash.as_str());
+            if !is_new && !detail_changed {
+                // Im 14-Tage-Fenster wird das Detail geprueft, aber ohne Aenderung
+                // weder Historizienzelle noch UPDATE geschrieben.
+                report.unchanged += 1;
+                continue;
+            }
             self.upsert(source, &detail, &r.hash)?;
             report.upserted += 1;
             if is_new {
@@ -166,8 +184,8 @@ impl<'a> SyncEngine<'a> {
         Ok(report)
     }
 
-    /// Upsert ueber (source, external_id). Alte Version landet vorher in activity_history.
-    /// `list_hash` ist der Stufe-1-Hash und wird als raw_payload.hash gespeichert.
+    /// Upsert ueber (source, external_id). Alte Version landet vorher in activity_history,
+    /// alte Rohfassung in raw_payload_history. `list_hash` ist der Stufe-1-Hash.
     fn upsert(&self, source: &str, detail: &Detail, list_hash: &str) -> Result<(), SyncError> {
         let tx = self.conn.unchecked_transaction()?;
         let a = &detail.activity;
@@ -233,17 +251,57 @@ impl<'a> SyncEngine<'a> {
                last_synced_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')",
             params![activity_id, source, detail.external_id],
         )?;
+
+        // Rohdaten: alte Fassung vor dem Ueberschreiben in raw_payload_history sichern.
+        let old_raw: Option<(String, String, String, String, Option<i64>, String)> = tx
+            .query_row(
+                "SELECT COALESCE(list_hash, hash), COALESCE(detail_hash, hash), payload, format, byte_size, fetched_at
+                 FROM raw_payload WHERE source = ?1 AND external_id = ?2",
+                params![source, detail.external_id],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                    ))
+                },
+            )
+            .optional()?;
+        if let Some((old_list_hash, old_detail_hash, old_payload, old_format, old_size, old_fetched)) = &old_raw {
+            if old_detail_hash != &detail.hash {
+                tx.execute(
+                    "INSERT INTO raw_payload_history
+                       (source, external_id, list_hash, detail_hash, payload, format, byte_size, fetched_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                    params![
+                        source,
+                        detail.external_id,
+                        old_list_hash,
+                        old_detail_hash,
+                        old_payload,
+                        old_format,
+                        old_size,
+                        old_fetched
+                    ],
+                )?;
+            }
+        }
         tx.execute(
-            "INSERT INTO raw_payload (source, external_id, hash, payload, format, byte_size)
-             VALUES (?1, ?2, ?3, ?4, 'json', ?5)
+            "INSERT INTO raw_payload (source, external_id, hash, list_hash, detail_hash, payload, format, byte_size)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'json', ?7)
              ON CONFLICT(source, external_id) DO UPDATE SET
-               hash = excluded.hash, payload = excluded.payload, format = 'json',
-               byte_size = excluded.byte_size,
+               hash = excluded.hash, list_hash = excluded.list_hash, detail_hash = excluded.detail_hash,
+               payload = excluded.payload, format = 'json', byte_size = excluded.byte_size,
                fetched_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')",
             params![
                 source,
                 detail.external_id,
+                detail.hash,
                 list_hash,
+                detail.hash,
                 detail.raw_payload,
                 detail.raw_payload.len() as i64
             ],
@@ -275,6 +333,11 @@ impl<'a> SyncEngine<'a> {
             )?;
         }
 
+        // Kraftsaetze der Quelle fuer diese Aktivitaet idempotent neu schreiben.
+        tx.execute(
+            "DELETE FROM strength_set WHERE activity_id = ?1 AND source = ?2",
+            params![activity_id, source],
+        )?;
         for s in &detail.strength_sets {
             let exercise_id = match &s.exercise_raw {
                 Some(raw) => Some(resolve_exercise(&tx, source, raw)?),
@@ -315,6 +378,8 @@ impl<'a> SyncEngine<'a> {
             "unchanged": report.unchanged,
             "details_fetched": report.details_fetched,
             "upserted": report.upserted,
+            "invalid": report.invalid,
+            "failed": report.failed,
         });
         match error {
             Some(e) => self.conn.execute(
@@ -335,7 +400,6 @@ impl<'a> SyncEngine<'a> {
         };
         Ok(())
     }
-
 }
 
 /// Uebung ueber exercise_alias normalisieren: canonical_name = getrimmter,
@@ -345,7 +409,6 @@ fn resolve_exercise(
     source: &str,
     raw_name: &str,
 ) -> Result<i64, SyncError> {
-    use sportpult_core::rusqlite::OptionalExtension;
     if let Some(id) = tx
         .query_row(
             "SELECT exercise_id FROM exercise_alias WHERE source = ?1 AND raw_name = ?2",
@@ -373,8 +436,8 @@ fn resolve_exercise(
     Ok(id)
 }
 
-/// Komplette activity-Zeile als JSON (fuer activity_history).
-fn activity_json(conn: &Connection, id: i64) -> Result<serde_json::Value, SyncError> {
+/// Komplette activity-Zeile als JSON (fuer activity_history). Oeffentlich fuer merge.
+pub fn activity_json(conn: &Connection, id: i64) -> Result<serde_json::Value, SyncError> {
     let mut stmt = conn.prepare(
         "SELECT id, start_time, duration_s, sport_type, source_master, distance_m,
                 calories_kcal, training_effect, name, avg_heart_rate, max_heart_rate,
