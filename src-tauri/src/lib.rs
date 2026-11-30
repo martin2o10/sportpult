@@ -1,18 +1,30 @@
-//! Sportpult Desktop-App (Tauri 2). Commands verdrahten die Fach-Crates:
-//! Sync, Vereinigung, Insights, Digest, Chat. Secrets kommen aus dem lokalen
-//! SecretStore und werden nie geloggt.
+//! Sportpult Desktop-App (Tauri 2). Eine gemeinsame SQLite-Verbindung lebt im
+//! App-State (Mutex), Migrationen laufen einmal beim Start (setup). Schwere
+//! Commands laufen per spawn_blocking, damit der UI-Thread nicht blockiert.
+//! Secrets kommen aus dem lokalen SecretStore und werden nie geloggt.
+
+use std::sync::Mutex;
 
 use sportpult_core::{db, rusqlite, secrets};
 use sportpult_core::secrets::Secret;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
-fn db_connection(app: &AppHandle) -> Result<rusqlite::Connection, String> {
-    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
-    db::open(&db::default_db_path(&dir)).map_err(|e| e.to_string())
+/// Gemeinsamer App-State: eine Datenbankverbindung, serialisiert ueber Mutex.
+struct AppState {
+    conn: Mutex<rusqlite::Connection>,
+    db_path: String,
+}
+
+fn state_conn<'a>(
+    app: &'a AppHandle,
+) -> Result<std::sync::MutexGuard<'a, rusqlite::Connection>, String> {
+    let state = app.state::<AppState>();
+    let inner: &'a AppState = state.inner();
+    Ok(inner.conn.lock().map_err(|e| e.to_string())?)
 }
 
 fn secret_value(app: &AppHandle, key: &str) -> Result<String, String> {
-    let conn = db_connection(app)?;
+    let conn = state_conn(app)?;
     let store = secrets::default_store(&conn);
     store
         .get(key)
@@ -21,115 +33,148 @@ fn secret_value(app: &AppHandle, key: &str) -> Result<String, String> {
         .ok_or_else(|| format!("Secret '{}' ist nicht gesetzt", key))
 }
 
-/// Oeffnet die lokale SQLite-Datenbank im Benutzerprofil und gibt den Pfad zurueck.
+/// Oeffnet die lokale SQLite-Datenbank im Benutzerprofil (legt sie beim ersten
+/// Start an) und gibt den Pfad zurueck.
 #[tauri::command]
 fn db_init(app: AppHandle) -> Result<String, String> {
-    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
-    let path = db::default_db_path(&dir);
-    db::open(&path).map_err(|e| e.to_string())?;
-    Ok(path.display().to_string())
+    Ok(app.state::<AppState>().db_path.clone())
 }
 
-/// Speichert ein Secret lokal (SQLite-Tabelle secret_store). Wird nie geloggt.
+/// Speichert ein Secret lokal (SQLite-Tabelle secret_store). Nur erlaubte
+/// Schluessel siehe ALLOWED_SECRET_KEYS. Wird nie geloggt.
 #[tauri::command]
 fn secret_set(app: AppHandle, key: String, value: String) -> Result<(), String> {
-    let conn = db_connection(&app)?;
+    if !ALLOWED_SECRET_KEYS.contains(&key.as_str()) {
+        return Err(format!("Secret-Schluessel nicht erlaubt: {}", key));
+    }
+    let conn = state_conn(&app)?;
     let store = secrets::default_store(&conn);
     store.set(&key, &Secret::new(value)).map_err(|e| e.to_string())
 }
 
-/// Liefert ein Secret an das Frontend. Wird nie geloggt.
+/// Prueft, ob ein Secret gesetzt ist, ohne den Wert ans Frontend zu geben.
 #[tauri::command]
-fn secret_get(app: AppHandle, key: String) -> Result<Option<String>, String> {
-    let conn = db_connection(&app)?;
+fn secret_is_set(app: AppHandle, key: String) -> Result<bool, String> {
+    let conn = state_conn(&app)?;
     let store = secrets::default_store(&conn);
-    Ok(store
-        .get(&key)
-        .map_err(|e| e.to_string())?
-        .map(|s| s.expose().to_string()))
+    Ok(store.get(&key).map_err(|e| e.to_string())?.is_some())
 }
+
+/// Erlaubte Secret-Schluessel (Allowlist, Review P7a).
+pub const ALLOWED_SECRET_KEYS: &[&str] = &[
+    "garmin_email",
+    "garmin_password",
+    "strava_client_id",
+    "strava_client_secret",
+    "strava_refresh_token",
+    "strava_access_token",
+    "strava_token_expires_at",
+    "concept2_client_id",
+    "concept2_client_secret",
+    "concept2_refresh_token",
+    "concept2_access_token",
+    "concept2_token_expires_at",
+    "telegram_bot_token",
+    "telegram_chat_id",
+    "mistral_api_key",
+];
 
 /// Automatischer Sync einer Quelle (30d Lookback) plus Vereinigung.
-/// Credentials kommen aus dem SecretStore, z. B. garmin_email/garmin_password.
+/// Laeuft in spawn_blocking, Fortschritt per Event "sync-progress".
 #[tauri::command]
-fn sync_run(app: AppHandle, source: String) -> Result<serde_json::Value, String> {
-    use sportpult_connectors::garmin::GarminConnector;
-    use sportpult_connectors::http::UreqClient;
-    use sportpult_connectors::strava::StravaConnector;
-    use sportpult_connectors::concept2::Concept2Connector;
-    use sportpult_sync::{Connector, MergeEngine, SyncEngine};
-
-    let conn = db_connection(&app)?;
-    let connector: Box<dyn Connector> = match source.as_str() {
-        "garmin" => Box::new(GarminConnector::new(
-            Box::new(UreqClient::new()),
-            secret_value(&app, "garmin_email")?,
-            Secret::new(secret_value(&app, "garmin_password")?),
-        )),
-        "strava" => Box::new(StravaConnector::new(
-            Box::new(UreqClient::new()),
-            secret_value(&app, "strava_client_id")?,
-            Secret::new(secret_value(&app, "strava_client_secret")?),
-            None,
-            Some(secret_value(&app, "strava_refresh_token")?),
-        )),
-        "concept2" => Box::new(Concept2Connector::new(
-            Box::new(UreqClient::new()),
-            secret_value(&app, "concept2_client_id")?,
-            Secret::new(secret_value(&app, "concept2_client_secret")?),
-            None,
-            Some(secret_value(&app, "concept2_refresh_token")?),
-            None,
-        )),
-        other => return Err(format!("unbekannte Quelle: {}", other)),
-    };
-    let report = SyncEngine::new(&conn)
-        .sync_source(connector.as_ref(), &Default::default())
-        .map_err(|e| e.to_string())?;
-    let merge = MergeEngine::new(&conn).run().map_err(|e| e.to_string())?;
-    Ok(serde_json::json!({
-        "sync": {
-            "source": report.source, "listed": report.listed, "new": report.new,
-            "changed": report.changed, "unchanged": report.unchanged,
-            "details_fetched": report.details_fetched, "upserted": report.upserted,
-            "window_from": report.window_from, "window_to": report.window_to,
-        },
-        "merge": {
-            "groups": merge.groups, "merged": merge.merged,
-            "master_changed": merge.master_changed, "reviews": merge.reviews,
-        }
-    }))
+async fn sync_run(app: AppHandle, source: String) -> Result<serde_json::Value, String> {
+    let app2 = app.clone();
+    let src = source.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _ = app2.emit("sync-progress", serde_json::json!({"source": src, "phase": "start"}));
+        let result = (|| -> Result<serde_json::Value, String> {
+            let conn = state_conn(&app2)?;
+            let connector: Box<dyn sportpult_sync::Connector> = match src.as_str() {
+                "garmin" => Box::new(sportpult_connectors::garmin::GarminConnector::new(
+                    Box::new(sportpult_connectors::http::UreqClient::new()),
+                    secret_value(&app2, "garmin_email")?,
+                    Secret::new(secret_value(&app2, "garmin_password")?),
+                )),
+                "strava" => Box::new(sportpult_connectors::strava::StravaConnector::new(
+                    Box::new(sportpult_connectors::http::UreqClient::new()),
+                    secret_value(&app2, "strava_client_id")?,
+                    Secret::new(secret_value(&app2, "strava_client_secret")?),
+                    None,
+                    Some(secret_value(&app2, "strava_refresh_token")?),
+                )),
+                "concept2" => Box::new(sportpult_connectors::concept2::Concept2Connector::new(
+                    Box::new(sportpult_connectors::http::UreqClient::new()),
+                    secret_value(&app2, "concept2_client_id")?,
+                    Secret::new(secret_value(&app2, "concept2_client_secret")?),
+                    None,
+                    Some(secret_value(&app2, "concept2_refresh_token")?),
+                    None,
+                )),
+                other => return Err(format!("unbekannte Quelle: {}", other)),
+            };
+            let report = sportpult_sync::SyncEngine::new(&conn)
+                .sync_source(connector.as_ref(), &Default::default())
+                .map_err(|e| e.to_string())?;
+            let _ = app2.emit("sync-progress", serde_json::json!({"source": src, "phase": "merge"}));
+            let merge = sportpult_sync::MergeEngine::new(&conn).run().map_err(|e| e.to_string())?;
+            Ok(serde_json::json!({
+                "sync": {
+                    "source": report.source, "listed": report.listed, "new": report.new,
+                    "changed": report.changed, "unchanged": report.unchanged,
+                    "details_fetched": report.details_fetched, "upserted": report.upserted,
+                    "invalid": report.invalid, "failed": report.failed,
+                    "window_from": report.window_from, "window_to": report.window_to,
+                },
+                "merge": {
+                    "groups": merge.groups, "merged": merge.merged,
+                    "master_changed": merge.master_changed, "reviews": merge.reviews,
+                }
+            }))
+        })();
+        let _ = app2.emit("sync-progress", serde_json::json!({"source": src, "phase": "done"}));
+        result
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
-/// Vereinigung manuell ausfuehren.
+/// Vereinigung manuell ausfuehren (serialisiert ueber denselben Mutex).
 #[tauri::command]
-fn merge_run(app: AppHandle) -> Result<serde_json::Value, String> {
-    let conn = db_connection(&app)?;
-    let r = sportpult_sync::MergeEngine::new(&conn).run().map_err(|e| e.to_string())?;
-    Ok(serde_json::json!({"groups": r.groups, "merged": r.merged, "master_changed": r.master_changed, "reviews": r.reviews}))
+async fn merge_run(app: AppHandle) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = state_conn(&app)?;
+        let r = sportpult_sync::MergeEngine::new(&conn).run().map_err(|e| e.to_string())?;
+        Ok(serde_json::json!({"groups": r.groups, "merged": r.merged, "master_changed": r.master_changed, "reviews": r.reviews, "invalid": r.invalid}))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Insight-Engine laufen lassen (Stagnations-Detektor).
 #[tauri::command]
-fn insights_run(app: AppHandle) -> Result<serde_json::Value, String> {
-    let conn = db_connection(&app)?;
-    let engine = sportpult_insights::InsightEngine::new(&conn);
-    let report = engine
-        .run(None, chrono::Utc::now())
-        .map_err(|e| e.to_string())?;
-    let pending = engine.pending().map_err(|e| e.to_string())?;
-    Ok(serde_json::json!({
-        "scanned_exercises": report.scanned_exercises,
-        "created": report.created,
-        "skipped_duplicate": report.skipped_duplicate,
-        "pending": pending.into_iter().map(|(id, msg, snap)| serde_json::json!({"id": id, "message": msg, "snapshot": snap})).collect::<Vec<_>>(),
-    }))
+async fn insights_run(app: AppHandle) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = state_conn(&app)?;
+        let engine = sportpult_insights::InsightEngine::new(&conn);
+        let report = engine
+            .run(None, chrono::Utc::now())
+            .map_err(|e| e.to_string())?;
+        let pending = engine.pending().map_err(|e| e.to_string())?;
+        Ok(serde_json::json!({
+            "scanned_exercises": report.scanned_exercises,
+            "created": report.created,
+            "skipped_duplicate": report.skipped_duplicate,
+            "pending": pending.into_iter().map(|(id, msg, snap)| serde_json::json!({"id": id, "message": msg, "snapshot": snap})).collect::<Vec<_>>(),
+        }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Insight annehmen.
 #[tauri::command]
 fn insight_accept(app: AppHandle, id: i64) -> Result<bool, String> {
-    let conn = db_connection(&app)?;
+    let conn = state_conn(&app)?;
     sportpult_insights::InsightEngine::new(&conn)
         .accept(id)
         .map_err(|e| e.to_string())
@@ -138,7 +183,7 @@ fn insight_accept(app: AppHandle, id: i64) -> Result<bool, String> {
 /// Insight verwerfen.
 #[tauri::command]
 fn insight_dismiss(app: AppHandle, id: i64) -> Result<bool, String> {
-    let conn = db_connection(&app)?;
+    let conn = state_conn(&app)?;
     sportpult_insights::InsightEngine::new(&conn)
         .dismiss(id)
         .map_err(|e| e.to_string())
@@ -146,40 +191,65 @@ fn insight_dismiss(app: AppHandle, id: i64) -> Result<bool, String> {
 
 /// Wochen-Digest der letzten Woche rendern.
 #[tauri::command]
-fn digest_render(app: AppHandle) -> Result<String, String> {
-    use chrono::Datelike;
-    let conn = db_connection(&app)?;
-    let now = chrono::Utc::now();
-    let monday = now.date_naive()
-        - chrono::Duration::days(now.weekday().num_days_from_monday() as i64 + 7);
-    let week_start = monday.and_hms_opt(0, 0, 0).unwrap().and_utc();
-    sportpult_digest::render_week(&conn, week_start)
-        .map(|d| d.to_text())
-        .map_err(|e| e.to_string())
+async fn digest_render(app: AppHandle) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        use chrono::Datelike;
+        let conn = state_conn(&app)?;
+        let now = chrono::Utc::now();
+        let monday = now.date_naive()
+            - chrono::Duration::days(now.weekday().num_days_from_monday() as i64 + 7);
+        let week_start = monday.and_hms_opt(0, 0, 0).unwrap().and_utc();
+        sportpult_digest::render_week(&conn, week_start)
+            .map(|d| d.to_text())
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
-/// Chat: ohne Mistral-Key regelbasiert, sonst KI. Persistiert in chat_message.
+/// Chat: ohne Mistral-Key regelbasiert, sonst KI mit Fallback auf regelbasiert.
+/// Persistiert in chat_message.
 #[tauri::command]
-fn chat_ask(app: AppHandle, input: String) -> Result<String, String> {
-    let conn = db_connection(&app)?;
-    let mistral = match secret_value(&app, "mistral_api_key") {
-        Ok(key) => Some(Box::new(sportpult_chat::MistralHttpClient::new(
-            Secret::new(key),
-            "mistral-small-latest",
-        )) as Box<dyn sportpult_chat::MistralClient>),
-        Err(_) => None,
-    };
-    sportpult_chat::ChatService::new(&conn, mistral)
-        .ask(&input, "app")
-        .map_err(|e| e.to_string())
+async fn chat_ask(app: AppHandle, input: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = state_conn(&app)?;
+        let mistral = match secret_value(&app, "mistral_api_key") {
+            Ok(key) => Some(Box::new(sportpult_chat::MistralHttpClient::new(
+                Secret::new(key),
+                "mistral-small-latest",
+            )) as Box<dyn sportpult_chat::MistralClient>),
+            Err(_) => None,
+        };
+        let svc = sportpult_chat::ChatService::new(&conn, mistral);
+        match svc.ask(&input, "app") {
+            Ok(a) => Ok(a),
+            Err(e) => {
+                // Fallback: regelbasiert, Fehler kennzeichnen (Review P11b)
+                let fallback = sportpult_chat::rule_based_answer(&conn, &input, chrono::Utc::now());
+                Ok(format!("[regelbasiert, KI nicht erreichbar: {}] {}", e, fallback))
+            }
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 pub fn run() {
     tauri::Builder::default()
+        .setup(|app| {
+            let dir = app.path().app_data_dir()?;
+            let path = db::default_db_path(&dir);
+            let conn = db::open(&path).map_err(|e| e.to_string())?;
+            app.manage(AppState {
+                conn: Mutex::new(conn),
+                db_path: path.display().to_string(),
+            });
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             db_init,
             secret_set,
-            secret_get,
+            secret_is_set,
             sync_run,
             merge_run,
             insights_run,

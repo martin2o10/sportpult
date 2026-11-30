@@ -30,6 +30,10 @@ pub fn open(path: &Path) -> Result<Connection, DbError> {
     }
     let mut conn = Connection::open(path)?;
     conn.pragma_update(None, "foreign_keys", "ON")?;
+    // WAL + busy_timeout: mehrere Verbindungen (z. B. gleichzeitige Tauri-Commands)
+    // erzeugen kein SQLITE_BUSY.
+    conn.pragma_update(None, "journal_mode", "WAL")?;
+    conn.pragma_update(None, "busy_timeout", 5000)?;
     migrations::apply(&mut conn)?;
     Ok(conn)
 }

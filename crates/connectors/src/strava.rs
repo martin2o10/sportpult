@@ -34,7 +34,9 @@ impl RateLimiter {
         }
     }
 
-    fn allow(&self) {
+    /// Darf gerufen werden? Tageslimit (1000/Tag) bricht mit klarer Meldung ab
+    /// statt bis Mitternacht zu schlafen (Review P6c).
+    fn allow(&self) -> Result<(), SyncError> {
         let now = Instant::now();
         let mut q = self.quarter.borrow_mut();
         while q.front().map(|t| now.duration_since(*t) >= Duration::from_secs(900)).unwrap_or(false) {
@@ -54,14 +56,13 @@ impl RateLimiter {
             *d = (0, Some(today));
         }
         if d.0 >= 1000 {
-            // bis morgen warten
-            let now = Utc::now();
-            let tomorrow = (now + chrono::Duration::days(1)).date_naive().and_hms_opt(0, 0, 0).unwrap();
-            let wait = (tomorrow.and_utc() - now).to_std().unwrap_or(MIN_BACKOFF);
-            sleep(wait);
-            *d = (0, Some(today));
+            return Err(SyncError::connector(
+                "strava",
+                "Tageslimit 1000 Requests erreicht, Sync abgebrochen (neuer Lauf morgen)",
+            ));
         }
         d.0 += 1;
+        Ok(())
     }
 }
 
@@ -144,7 +145,7 @@ impl StravaConnector {
         let mut attempt = 0;
         loop {
             attempt += 1;
-            self.rate.allow();
+            self.rate.allow()?;
             match self
                 .http
                 .get(&url, &[("Authorization", &format!("Bearer {}", token))])
