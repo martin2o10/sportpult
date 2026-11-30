@@ -43,7 +43,7 @@ impl HttpClient for MockHttp {
         for (prefix, queue) in routes.iter_mut() {
             if url.starts_with(prefix.as_str()) {
                 let (status, body) = queue.pop_front().unwrap_or((404, String::new()));
-                return Ok(HttpResponse { status, body });
+                return Ok(HttpResponse { status, body, headers: vec![] });
             }
         }
         Err(HttpError::Status {

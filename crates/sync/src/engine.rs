@@ -65,14 +65,31 @@ impl<'a> SyncEngine<'a> {
         Self { conn }
     }
 
-    /// Automatischer Pull mit Lookback-Fenster (Default 30 Tage).
+    /// Automatischer Pull mit Lookback-Fenster (Default 30 Tage). Liegt der
+    /// letzte erfolgreiche Sync weiter zurueck, wird ab dort gelesen, damit
+    /// eine laengere Pause der App keine Luecke erzeugt (Review P10c).
     pub fn sync_source(
         &self,
         connector: &dyn Connector,
         opts: &SyncOptions,
     ) -> Result<SyncReport, SyncError> {
         let to = opts.now;
-        let from = to - Duration::days(opts.lookback_days);
+        let mut from = to - Duration::days(opts.lookback_days);
+        let last: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT last_success_at FROM sync_state WHERE source = ?1",
+                params![connector.source()],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(l) = last {
+            if let Some(t) = parse_iso(&l) {
+                if t < from {
+                    from = t;
+                }
+            }
+        }
         self.sync_window(connector, from, to, opts)
     }
 
@@ -338,8 +355,9 @@ impl<'a> SyncEngine<'a> {
         window: &Window,
         report: &SyncReport,
         error: Option<&SyncError>,
+        now: DateTime<Utc>,
     ) -> Result<(), SyncError> {
-        let now = iso(Utc::now());
+        let now = iso(now);
         let stats = json!({
             "listed": report.listed,
             "new": report.new,

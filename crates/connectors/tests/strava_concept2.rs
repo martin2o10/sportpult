@@ -28,17 +28,17 @@ impl MockHttp {
                 .collect(),
         ));
     }
-    fn take(&self, url: &str) -> HttpResponse {
-        let mut routes = self.routes.lock().unwrap();
+    fn take(&self, url: &str) -> HttpResponse {        let mut routes = self.routes.lock().unwrap();
         for (prefix, queue) in routes.iter_mut() {
             if url.starts_with(prefix.as_str()) {
                 let (status, body) = queue.pop_front().unwrap_or((404, String::new()));
-                return HttpResponse { status, body };
+                return HttpResponse { status, body, headers: vec![] };
             }
         }
         HttpResponse {
             status: 404,
             body: "keine Route".to_string(),
+            headers: vec![],
         }
     }
 }

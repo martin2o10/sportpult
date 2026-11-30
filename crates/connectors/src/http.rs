@@ -58,6 +58,20 @@ impl UreqClient {
     }
 }
 
+/// Exponentieller Backoff mit mindestens 1 Sekunde (Sync-Vertrag), Retry-After
+/// wird respektiert, Deckel 60 s (Review P10a).
+pub fn backoff_dauer(attempt: u32, resp: Option<&HttpResponse>) -> Duration {
+    let basis = Duration::from_secs(1);
+    let exp = basis * 2u32.saturating_pow(attempt.saturating_sub(1)).min(60);
+    let mut wait = exp.max(basis);
+    if let Some(ra) = resp.and_then(|r| r.header("retry-after")) {
+        if let Ok(secs) = ra.trim().parse::<u64>() {
+            wait = wait.max(Duration::from_secs(secs));
+        }
+    }
+    wait
+}
+
 /// Kuerzt einen Antwort-Body fuer Fehlermeldungen (Review P7c): nie ungekuerzt
 /// in sync_state oder ans Frontend.
 pub fn sanitize_body(body: &str) -> String {
@@ -69,11 +83,12 @@ fn map_call(result: Result<ureq::Response, ureq::Error>) -> Result<HttpResponse,
     match result {
         Ok(resp) => {
             let status = resp.status();
-            let headers: Vec<(String, String)> = resp
-                .headers()
-                .iter()
-                .map(|(k, v)| (k.as_str().to_lowercase(), v.to_str().unwrap_or("").to_string()))
-                .collect();
+            let mut headers: Vec<(String, String)> = Vec::new();
+            for name in resp.headers_names() {
+                if let Some(v) = resp.header(&name) {
+                    headers.push((name.to_lowercase(), v.to_string()));
+                }
+            }
             let body = resp
                 .into_string()
                 .map_err(|e| HttpError::Transport(e.to_string()))?;

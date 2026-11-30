@@ -370,6 +370,104 @@ fn sync_state_wird_aktualisiert_und_fehler_landen_drin() {
 }
 
 #[test]
+fn fehler_beim_3_detailabruf_bricht_lauf_nicht_ab_und_naechster_lauf_holt_nach() {
+    let conn = db::open_in_memory().unwrap();
+    let now = dt("2026-03-01T12:00:00Z");
+    let opts = opts_at(now);
+
+    struct TeilweiseKaputt {
+        items: Vec<(ActivityRef, Detail)>,
+    }
+    impl Connector for TeilweiseKaputt {
+        fn source(&self) -> &'static str {
+            "mock"
+        }
+        fn list(&self, _w: Window) -> Result<Vec<ActivityRef>, SyncError> {
+            Ok(self.items.iter().map(|(r, _)| r.clone()).collect())
+        }
+        fn fetch_detail(&self, external_id: &str) -> Result<Detail, SyncError> {
+            if external_id == "id-2026-02-20T07:00:00Z" {
+                return Err(SyncError::connector("mock", "429 simuliert"));
+            }
+            self.items
+                .iter()
+                .find(|(r, _)| r.external_id == external_id)
+                .map(|(_, d)| d.clone())
+                .ok_or_else(|| SyncError::connector("mock", "unbekannt"))
+        }
+    }
+
+    let items = vec![
+        fixture("2026-02-20T07:00:00Z", "running", 1800.0, 5000.0, "{\"a\":1}"),
+        fixture("2026-02-21T07:00:00Z", "running", 3600.0, 10000.0, "{\"a\":2}"),
+        fixture("2026-02-22T07:00:00Z", "running", 2700.0, 8000.0, "{\"a\":3}"),
+    ];
+    let c = TeilweiseKaputt { items: items.clone() };
+    let engine = SyncEngine::new(&conn);
+    let report = engine.sync_source(&c, &opts).unwrap();
+    assert_eq!(report.upserted, 2, "die beiden anderen wurden importiert");
+    assert_eq!(report.failed, vec!["id-2026-02-20T07:00:00Z".to_string()]);
+    let stats: String = conn
+        .query_row(
+            "SELECT stats FROM sync_state WHERE source = 'mock'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(stats.contains("id-2026-02-20T07:00:00Z"), "fehlende ID in sync_state: {}", stats);
+
+    // nächster Lauf holt den fehlenden nach (jetzt ohne Fehler)
+    struct OkConnector {
+        items: Vec<(ActivityRef, Detail)>,
+    }
+    impl Connector for OkConnector {
+        fn source(&self) -> &'static str {
+            "mock"
+        }
+        fn list(&self, _w: Window) -> Result<Vec<ActivityRef>, SyncError> {
+            Ok(self.items.iter().map(|(r, _)| r.clone()).collect())
+        }
+        fn fetch_detail(&self, external_id: &str) -> Result<Detail, SyncError> {
+            self.items
+                .iter()
+                .find(|(r, _)| r.external_id == external_id)
+                .map(|(_, d)| d.clone())
+                .ok_or_else(|| SyncError::connector("mock", "unbekannt"))
+        }
+    }
+    let c2 = OkConnector { items };
+    let report2 = engine.sync_source(&c2, &opts).unwrap();
+    assert_eq!(report2.new, 1, "fehlender Eintrag wird nachgeholt");
+    assert!(report2.failed.is_empty());
+    let count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM activity", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(count, 3);
+}
+
+#[test]
+fn fenster_startet_ab_letztem_erfolg_keine_luecke_bei_pause() {
+    let conn = db::open_in_memory().unwrap();
+    let now = dt("2026-03-01T12:00:00Z");
+    let opts = opts_at(now);
+    let engine = SyncEngine::new(&conn);
+    // letzter Erfolg vor 60 Tagen eintragen
+    conn.execute(
+        "INSERT INTO sync_state (source, last_success_at) VALUES ('mock', '2026-01-30T12:00:00Z')",
+        [],
+    )
+    .unwrap();
+    let items = vec![fixture("2026-02-10T07:00:00Z", "running", 3600.0, 10000.0, "{\"a\":1}")];
+    let c = MockConnector::new("mock", items);
+    let report = engine.sync_source(&c, &opts).unwrap();
+    assert_eq!(
+        report.window_from, "2026-01-30T12:00:00Z",
+        "Fenster geht bis zum letzten Erfolg zurueck, keine Luecke"
+    );
+    assert_eq!(report.new, 1);
+}
+
+#[test]
 fn connector_fehler_werden_in_sync_state_gespeichert() {
     let conn = db::open_in_memory().unwrap();
     let now = dt("2026-03-01T12:00:00Z");

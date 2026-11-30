@@ -197,19 +197,23 @@ impl GarminConnector {
             match result {
                 Ok(resp) if resp.status == 429 => {
                     if attempt > self.max_retries {
-                        return Err(SyncError::connector(
+                        let endpoint = url.strip_prefix(API).unwrap_or(url);
+                        return Err(crate::sanitize::err_status(
                             "garmin",
-                            format!("429 nach {} Versuchen bei {}", attempt - 1, url),
+                            endpoint,
+                            429,
+                            "",
+                            false,
                         ));
                     }
-                    sleep(self.backoff.max(MIN_BACKOFF));
+                    sleep(crate::http::backoff_dauer(attempt, Some(&resp)));
                 }
                 Ok(resp) => return Ok(resp),
                 Err(HttpError::Status { status: 429, .. }) => {
                     if attempt > self.max_retries {
                         return Err(SyncError::connector("garmin", "429-Limit erreicht"));
                     }
-                    sleep(self.backoff.max(MIN_BACKOFF));
+                    sleep(crate::http::backoff_dauer(attempt, None));
                 }
                 Err(e @ HttpError::Status { .. }) => {
                     let endpoint = url.strip_prefix(API).unwrap_or(url);

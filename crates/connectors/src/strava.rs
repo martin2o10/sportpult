@@ -198,7 +198,7 @@ impl StravaConnector {
                     if attempt > self.max_retries {
                         return Err(SyncError::connector("strava", "429-Limit erreicht"));
                     }
-                    sleep(MIN_BACKOFF);
+                    sleep(crate::http::backoff_dauer(attempt, Some(&resp)));
                 }
                 Ok(resp) if resp.status == 200 => {
                     return serde_json::from_str(&resp.body)
@@ -217,7 +217,7 @@ impl StravaConnector {
                     if attempt > self.max_retries {
                         return Err(SyncError::connector("strava", "429-Limit erreicht"));
                     }
-                    sleep(MIN_BACKOFF);
+                    sleep(crate::http::backoff_dauer(attempt, None));
                 }
                 Err(e) => return Err(crate::sanitize::err_http("strava", path_and_query, &e, false)),
             }
