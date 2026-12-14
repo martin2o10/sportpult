@@ -69,6 +69,9 @@ speichern JSON als Text.
 
 - API-Keys und Tokens liegen nur lokal: primaer im OS-Keychain (Windows Credential Manager,
   macOS Keychain, Linux Secret Service), Fallback in der Tabelle `secret_store` der lokalen Datenbank.
+- Die Wahl ist automatisch (`default_store` in `crates/core/src/secrets.rs`): Keychain, wenn in der
+  Umgebung erreichbar, sonst SQLite. Es gibt keine Config-Datei dafuer. Beim ersten Wechsel werden
+  vorhandene SQLite-Secrets in den Keychain uebernommen und aus der Datenbank entfernt.
 - Niemals im Repo, niemals in Commits, niemals in Logs, niemals in Config-Dateien.
 - Der Rust-Typ `Secret` gibt den Wert in Debug und Display nicht aus.
 

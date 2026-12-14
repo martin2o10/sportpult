@@ -143,18 +143,39 @@ impl SecretStore for KeyringSecretStore {
     }
 }
 
-/// Standard-Store: lokal in der SQLite-Datenbank. Immer verfuegbar, nie im Sync,
-/// nie im Repo. Deterministisch testbar.
+/// Standard-Store (Issue #3, 3.8): OS-Keychain, sobald verfuegbar, sonst
+/// SQLite-Fallback. Vorhandene Secrets aus der SQLite-Tabelle werden beim
+/// ersten Wechsel in den Keychain uebernommen und dort entfernt, sobald alle
+/// uebernommen wurden (best effort, nie geloggt). Konfiguration: keine Datei,
+/// die Wahl ergibt sich aus der Umgebung (Keychain erreichbar ja/nein); siehe
+/// README Abschnitt "Secret-Handling".
 pub fn default_store(conn: &Connection) -> Box<dyn SecretStore + '_> {
-    Box::new(SqliteSecretStore::new(conn))
-}
-
-/// Waehlt den besten verfuegbaren Store: OS-Keychain, sonst SQLite-Fallback.
-/// Schluessel steht dann im OS-Keychain statt in der Datenbank.
-pub fn keychain_or_sqlite(conn: &Connection) -> Box<dyn SecretStore + '_> {
     if KeyringSecretStore::available() {
+        migrate_sqlite_secrets_to_keychain(conn);
         Box::new(KeyringSecretStore)
     } else {
         Box::new(SqliteSecretStore::new(conn))
+    }
+}
+
+/// Uebernimmt alle Secrets aus `secret_store` in den OS-Keychain und entfernt
+/// sie erst aus der Datenbank, wenn jeder einzelne Eintrag uebernommen wurde.
+fn migrate_sqlite_secrets_to_keychain(conn: &Connection) {
+    let rows: Vec<(String, String)> = match conn.prepare("SELECT key, value FROM secret_store") {
+        Ok(mut stmt) => match stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?))) {
+            Ok(mapped) => mapped.filter_map(|r| r.ok()).collect(),
+            Err(_) => return,
+        },
+        Err(_) => return,
+    };
+    let store = KeyringSecretStore;
+    let mut all_ok = true;
+    for (key, value) in &rows {
+        if store.set(key, &Secret::new(value.clone())).is_err() {
+            all_ok = false;
+        }
+    }
+    if all_ok {
+        let _ = conn.execute("DELETE FROM secret_store", []);
     }
 }
