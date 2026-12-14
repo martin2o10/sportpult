@@ -20,6 +20,9 @@ const EXPECTED_TABLES: &[&str] = &[
     "insight",
     "chat_message",
     "secret_store",
+    "source_priority",
+    "merge_review",
+    "raw_payload_history",
 ];
 
 #[test]

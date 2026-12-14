@@ -24,6 +24,8 @@ jobs:
           node-version: 24
       - name: Migrationen anwenden und Schema pruefen
         run: node tests/schema_check.mjs
+      - name: Icons auf RGBA pruefen
+        run: node tests/icons_check.mjs
 
   frontend-syntax:
     name: Frontend-Syntax

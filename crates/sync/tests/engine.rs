@@ -194,7 +194,7 @@ fn hash_aenderung_erzwingt_detailabruf_und_schreibt_historie() {
 }
 
 #[test]
-fn aktives_fenster_prueft_details_immer() {
+fn aktives_fenster_prueft_details_immer_aber_ohne_aenderung_kein_upsert() {
     let conn = db::open_in_memory().unwrap();
     let now = dt("2026-03-01T12:00:00Z");
     let opts = opts_at(now);
@@ -208,11 +208,107 @@ fn aktives_fenster_prueft_details_immer() {
         report.details_fetched, 1,
         "innerhalb von 14 Tagen nach Aufzeichnung wird das Detail immer geprueft"
     );
-    assert_eq!(report.changed, 1, "upsert zaehlt als changed, Hash war gleich");
+    assert_eq!(report.unchanged, 1, "gleicher Detail-Hash zaehlt als unchanged");
+    assert_eq!(report.changed, 0, "kein Upsert ohne echte Aenderung");
     let hist: i64 = conn
         .query_row("SELECT COUNT(*) FROM activity_history", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(hist, 1);
+    assert_eq!(hist, 0, "keine Historienzeile ohne echte Aenderung");
+}
+
+fn fixture_with_sets(start: &str, payload: &str, sets: usize) -> (ActivityRef, Detail) {
+    let (mut aref, mut detail) = fixture(start, "strength", 3600.0, 0.0, payload);
+    aref.sport_type = "strength".to_string();
+    detail.activity.sport_type = "strength".to_string();
+    detail.strength_sets = (1..=sets)
+        .map(|i| sportpult_sync::StrengthSetData {
+            exercise_raw: Some("Bankdruecken".to_string()),
+            set_number: i as i64,
+            reps: Some(8),
+            weight_kg: Some(80.0),
+            rpe: None,
+            duration_s: None,
+            performed_at: start.to_string(),
+        })
+        .collect();
+    (aref, detail)
+}
+
+#[test]
+fn kraftsaetze_werden_beim_erneuten_detailabruf_nicht_doppelt_angelegt() {
+    let conn = db::open_in_memory().unwrap();
+    let now = dt("2026-03-01T12:00:00Z");
+    let opts = opts_at(now);
+    let engine = SyncEngine::new(&conn);
+    let c = MockConnector::new(
+        "mock",
+        vec![fixture_with_sets("2026-02-28T07:00:00Z", "{\"a\":1}", 3)],
+    );
+    engine.sync_source(&c, &opts).unwrap();
+    // zweiter Lauf im 14-Tage-Fenster: Details werden geprueft, aber nichts doppelt
+    let report = engine.sync_source(&c, &opts).unwrap();
+    assert_eq!(report.details_fetched, 1);
+    let sets: i64 = conn
+        .query_row("SELECT COUNT(*) FROM strength_set", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(sets, 3, "Kraftsaetze bleiben bei 3, nicht 6");
+}
+
+#[test]
+fn geaenderter_payload_landet_eine_history_zeile_und_alte_rohfassung() {
+    let conn = db::open_in_memory().unwrap();
+    let now = dt("2026-03-01T12:00:00Z");
+    let opts = opts_at(now);
+    let engine = SyncEngine::new(&conn);
+    let c1 = MockConnector::new("mock", vec![fixture(
+        "2026-02-20T07:00:00Z",
+        "running",
+        3600.0,
+        10000.0,
+        "{\"a\":1}",
+    )]);
+    engine.sync_source(&c1, &opts).unwrap();
+    // 20 Tage spaeter, neuer Payload, neuer Hash
+    let (mut aref, mut detail) = fixture("2026-02-20T07:00:00Z", "running", 3700.0, 10200.0, "{\"a\":2}");
+    aref.hash = sha256_hex(b"{\"a\":2}");
+    detail.hash = aref.hash.clone();
+    let c2 = MockConnector::new("mock", vec![(aref, detail)]);
+    let later = now + Duration::days(20);
+    engine.sync_source(&c2, &opts_at(later)).unwrap();
+
+    let hist: i64 = conn
+        .query_row("SELECT COUNT(*) FROM activity_history", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(hist, 1, "genau eine Historienzeile");
+    let raw_hist: i64 = conn
+        .query_row("SELECT COUNT(*) FROM raw_payload_history", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(raw_hist, 1, "alte Rohfassung ist aufbewahrt");
+    let old_payload: String = conn
+        .query_row(
+            "SELECT payload FROM raw_payload_history ORDER BY id DESC LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(old_payload, "{\"a\":1}", "alte Rohfassung abrufbar");
+    let cur_payload: String = conn
+        .query_row(
+            "SELECT payload FROM raw_payload WHERE source = 'mock'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(cur_payload, "{\"a\":2}");
+    let (lh, dh): (String, String) = conn
+        .query_row(
+            "SELECT list_hash, detail_hash FROM raw_payload WHERE source = 'mock'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(lh, sha256_hex(b"{\"a\":2}"), "list_hash getrennt vom detail_hash");
+    assert_eq!(dh, sha256_hex(b"{\"a\":2}"));
 }
 
 #[test]
@@ -274,6 +370,104 @@ fn sync_state_wird_aktualisiert_und_fehler_landen_drin() {
 }
 
 #[test]
+fn fehler_beim_3_detailabruf_bricht_lauf_nicht_ab_und_naechster_lauf_holt_nach() {
+    let conn = db::open_in_memory().unwrap();
+    let now = dt("2026-03-01T12:00:00Z");
+    let opts = opts_at(now);
+
+    struct TeilweiseKaputt {
+        items: Vec<(ActivityRef, Detail)>,
+    }
+    impl Connector for TeilweiseKaputt {
+        fn source(&self) -> &'static str {
+            "mock"
+        }
+        fn list(&self, _w: Window) -> Result<Vec<ActivityRef>, SyncError> {
+            Ok(self.items.iter().map(|(r, _)| r.clone()).collect())
+        }
+        fn fetch_detail(&self, external_id: &str) -> Result<Detail, SyncError> {
+            if external_id == "id-2026-02-20T07:00:00Z" {
+                return Err(SyncError::connector("mock", "429 simuliert"));
+            }
+            self.items
+                .iter()
+                .find(|(r, _)| r.external_id == external_id)
+                .map(|(_, d)| d.clone())
+                .ok_or_else(|| SyncError::connector("mock", "unbekannt"))
+        }
+    }
+
+    let items = vec![
+        fixture("2026-02-20T07:00:00Z", "running", 1800.0, 5000.0, "{\"a\":1}"),
+        fixture("2026-02-21T07:00:00Z", "running", 3600.0, 10000.0, "{\"a\":2}"),
+        fixture("2026-02-22T07:00:00Z", "running", 2700.0, 8000.0, "{\"a\":3}"),
+    ];
+    let c = TeilweiseKaputt { items: items.clone() };
+    let engine = SyncEngine::new(&conn);
+    let report = engine.sync_source(&c, &opts).unwrap();
+    assert_eq!(report.upserted, 2, "die beiden anderen wurden importiert");
+    assert_eq!(report.failed, vec!["id-2026-02-20T07:00:00Z".to_string()]);
+    let stats: String = conn
+        .query_row(
+            "SELECT stats FROM sync_state WHERE source = 'mock'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(stats.contains("id-2026-02-20T07:00:00Z"), "fehlende ID in sync_state: {}", stats);
+
+    // nächster Lauf holt den fehlenden nach (jetzt ohne Fehler)
+    struct OkConnector {
+        items: Vec<(ActivityRef, Detail)>,
+    }
+    impl Connector for OkConnector {
+        fn source(&self) -> &'static str {
+            "mock"
+        }
+        fn list(&self, _w: Window) -> Result<Vec<ActivityRef>, SyncError> {
+            Ok(self.items.iter().map(|(r, _)| r.clone()).collect())
+        }
+        fn fetch_detail(&self, external_id: &str) -> Result<Detail, SyncError> {
+            self.items
+                .iter()
+                .find(|(r, _)| r.external_id == external_id)
+                .map(|(_, d)| d.clone())
+                .ok_or_else(|| SyncError::connector("mock", "unbekannt"))
+        }
+    }
+    let c2 = OkConnector { items };
+    let report2 = engine.sync_source(&c2, &opts).unwrap();
+    assert_eq!(report2.new, 1, "fehlender Eintrag wird nachgeholt");
+    assert!(report2.failed.is_empty());
+    let count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM activity", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(count, 3);
+}
+
+#[test]
+fn fenster_startet_ab_letztem_erfolg_keine_luecke_bei_pause() {
+    let conn = db::open_in_memory().unwrap();
+    let now = dt("2026-03-01T12:00:00Z");
+    let opts = opts_at(now);
+    let engine = SyncEngine::new(&conn);
+    // letzter Erfolg vor 60 Tagen eintragen
+    conn.execute(
+        "INSERT INTO sync_state (source, last_success_at) VALUES ('mock', '2026-01-30T12:00:00Z')",
+        [],
+    )
+    .unwrap();
+    let items = vec![fixture("2026-02-10T07:00:00Z", "running", 3600.0, 10000.0, "{\"a\":1}")];
+    let c = MockConnector::new("mock", items);
+    let report = engine.sync_source(&c, &opts).unwrap();
+    assert_eq!(
+        report.window_from, "2026-01-30T12:00:00Z",
+        "Fenster geht bis zum letzten Erfolg zurueck, keine Luecke"
+    );
+    assert_eq!(report.new, 1);
+}
+
+#[test]
 fn connector_fehler_werden_in_sync_state_gespeichert() {
     let conn = db::open_in_memory().unwrap();
     let now = dt("2026-03-01T12:00:00Z");
@@ -300,4 +494,47 @@ fn connector_fehler_werden_in_sync_state_gespeichert() {
         )
         .unwrap();
     assert!(err.contains("429"));
+}
+
+#[test]
+fn validate_range_prueft_eingaben() {
+    use sportpult_sync::engine::validate_range;
+    let now = dt("2026-03-01T12:00:00Z");
+    assert!(validate_range(dt("2026-02-01T00:00:00Z"), dt("2026-02-10T00:00:00Z"), now).is_ok());
+    assert!(validate_range(dt("2026-02-10T00:00:00Z"), dt("2026-02-01T00:00:00Z"), now).is_err(), "from nach to ist ungueltig");
+    assert!(validate_range(dt("2026-02-01T00:00:00Z"), dt("2026-03-02T00:00:00Z"), now).is_err(), "to in der Zukunft ist ungueltig");
+}
+
+#[test]
+fn detailaenderung_bei_gleichem_listenhash_ausserhalb_14_tage_wird_uebersehen_dokumentiert() {
+    // Bekanntes, dokumentiertes Verhalten (Review P11): Aenderung nur am Detail,
+    // gleicher Listen-Hash, ausserhalb des 14-Tage-Fensters -> Stufe 1 sieht keine
+    // Aenderung, Stufe 2 wird nicht ausgefuehrt. Bewusst so im Sync-Vertrag.
+    let conn = db::open_in_memory().unwrap();
+    let now = dt("2026-03-01T12:00:00Z");
+    let opts = opts_at(now);
+    let engine = SyncEngine::new(&conn);
+    let c1 = MockConnector::new("mock", vec![fixture(
+        "2026-02-01T07:00:00Z",
+        "running",
+        3600.0,
+        10000.0,
+        "{\"a\":1}",
+    )]);
+    engine.sync_source(&c1, &opts).unwrap();
+
+    // 9 Tage vor now (2026-02-20): ausserhalb 14-Tage-Fenster, im Lookback
+    let later = now - Duration::days(9); // 2026-02-20: ausserhalb 14-Tage-Fenster, im Lookback
+    let (aref, mut detail) = fixture("2026-02-01T07:00:00Z", "running", 3600.0, 10000.0, "{\"a\":1}");
+    // nur das Detail aendern, der Listen-Hash (aref.hash) bleibt der alte
+    detail.raw_payload = "{\"a\":999}".to_string();
+    detail.hash = sha256_hex(b"{\"a\":999}");
+    detail.activity.duration_s = 9999.0;
+    let c2 = MockConnector::new("mock", vec![(aref, detail)]);
+    let report = engine.sync_source(&c2, &opts_at(later)).unwrap();
+    assert_eq!(report.unchanged, 1, "Stufe 1 sieht gleichen Listen-Hash -> Detail wird nicht geprueft");
+    let dur: f64 = conn
+        .query_row("SELECT duration_s FROM activity", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(dur, 3600.0, "Aenderung am Detail bleibt aussen vor (dokumentiert)");
 }

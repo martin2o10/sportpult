@@ -17,6 +17,18 @@ pub enum ChatServiceError {
     Transport(String),
 }
 
+/// Kennzeichnung einer regelbasierten Ersatzantwort, wenn die KI ausfaellt.
+pub const FALLBACK_HINWEIS: &str = "[regelbasiert, KI nicht erreichbar]";
+
+/// Kurze Fehlerursache ohne Antwort-Body oder URL (keine Secrets in Texten).
+fn fehler_kurz(e: &ChatServiceError) -> String {
+    match e {
+        ChatServiceError::Http { status, .. } => format!("HTTP {}", status),
+        ChatServiceError::Transport(_) => "Verbindung oder Antwort fehlerhaft".to_string(),
+        ChatServiceError::Sqlite(_) => "Datenbankfehler".to_string(),
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ChatMsg {
     pub role: String,
@@ -34,11 +46,17 @@ impl<'a> ChatService<'a> {
     }
 
     /// Fragt den Chat und persistiert beide Seiten in chat_message.
+    ///
+    /// KI ist nie Pflicht (W12): Ist kein Mistral-Client gesetzt oder schlaegt
+    /// der Aufruf fehl (Timeout, HTTP-Fehler, kaputte Antwort), antwortet der
+    /// Chat regelbasiert und kennzeichnet das mit [`FALLBACK_HINWEIS`]. Fehler
+    /// gibt `ask` nur noch bei Datenbankproblemen zurueck.
     pub fn ask(&self, input: &str, channel: &str) -> Result<String, ChatServiceError> {
         self.persist("user", input, channel, None)?;
         let answer = match &self.mistral {
             Some(client) => {
-                // Kontext: letzte 10 Nachrichten + System-Prompt
+                // Kontext: System-Prompt + letzte 10 Nachrichten. Die aktuelle
+                // Eingabe ist bereits persistiert und damit die letzte davon.
                 let mut history = self.recent_history(10)?;
                 history.insert(
                     0,
@@ -47,11 +65,15 @@ impl<'a> ChatService<'a> {
                         content: "Du bist der Assistent von Sportpult, einer lokal-first Sport-App. Antworte kurz, ehrlich und auf Deutsch.".to_string(),
                     },
                 );
-                history.push(ChatMsg {
-                    role: "user".to_string(),
-                    content: input.to_string(),
-                });
-                client.chat(&history)?
+                match client.chat(&history) {
+                    Ok(a) => a,
+                    Err(e) => format!(
+                        "{} ({}) {}",
+                        FALLBACK_HINWEIS,
+                        fehler_kurz(&e),
+                        rule_based_answer(self.conn, input, Utc::now())
+                    ),
+                }
             }
             None => rule_based_answer(self.conn, input, Utc::now()),
         };

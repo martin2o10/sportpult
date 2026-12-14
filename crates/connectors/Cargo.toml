@@ -9,7 +9,9 @@ description = "Quell-Connectors fuer Sportpult: Garmin, Strava, Concept2. Nur le
 [dependencies]
 sportpult-core = { path = "../core" }
 sportpult-sync = { path = "../sync" }
-ureq = { version = "2.12", default-features = false, features = ["tls"] }
+# cookies-Feature begruendet: Garmin SSO braucht den Session-Cookie-Jar
+# (CSRF haengt an der SSO-Session), siehe Review P9b.
+ureq = { version = "2.12", default-features = false, features = ["tls", "cookies"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }

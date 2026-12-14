@@ -8,6 +8,8 @@ pub fn all() -> Migrations<'static> {
     Migrations::from_iter(vec![
         M::up(include_str!("../migrations/0001_init.sql")),
         M::up(include_str!("../migrations/0002_merge_and_priorities.sql")),
+        M::up(include_str!("../migrations/0003_raw_payload_history.sql")),
+        M::up(include_str!("../migrations/0004_merge_review_unique_rowing_ranks.sql")),
     ])
 }
 

@@ -7,9 +7,12 @@
 pub mod connector;
 pub mod engine;
 pub mod merge;
+pub mod sport;
 
 pub use connector::{
-    ActivityRef, Connector, Detail, ErgDetail, NewActivity, StrengthSetData, SyncError, Window,
+    ActivityRef, Connector, Detail, ErgDetail, NewActivity, RotatedTokens, StrengthSetData,
+    SyncError, Window,
 };
 pub use engine::{SyncEngine, SyncOptions, SyncReport};
 pub use merge::{MergeEngine, MergeReport};
+pub use sport::canonical_sport;

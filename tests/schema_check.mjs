@@ -20,17 +20,48 @@ for (const f of files) {
   db.exec(readFileSync(join(migDir, f), 'utf8'));
 }
 
+// Explizite Liste aller 20 Fach-Tabellen (sqlite_sequence und
+// __rusqlite_migration zaehlen nicht mit), Review P11e.
 const expected = [
   'activity', 'activity_source_link', 'activity_history', 'raw_payload',
-  'sync_state', 'erg_detail', 'strength_set', 'exercise', 'exercise_alias',
-  'daily_health', 'activity_samples', 'goals', 'guidelines',
-  'planned_workouts', 'insight', 'chat_message', 'secret_store',
+  'raw_payload_history', 'sync_state', 'erg_detail', 'strength_set',
+  'exercise', 'exercise_alias', 'daily_health', 'activity_samples',
+  'goals', 'guidelines', 'planned_workouts', 'insight', 'chat_message',
+  'secret_store', 'source_priority', 'merge_review',
 ];
 const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((r) => r.name);
 const missing = expected.filter((t) => !tables.includes(t));
 if (missing.length > 0) {
   console.error('Fehlende Tabellen:', missing.join(', '));
   process.exit(1);
+}
+const extra = tables.filter((t) => !expected.includes(t) && t !== 'sqlite_sequence' && t !== '__rusqlite_migration');
+if (extra.length > 0) {
+  console.error('Unerwartete zusaetzliche Tabellen:', extra.join(', '));
+  process.exit(1);
+}
+
+// UNIQUE-Constraints pruefen (P11e)
+const uniques = [
+  ['activity_source_link', ['source', 'external_id']],
+  ['raw_payload', ['source', 'external_id']],
+  ['exercise', ['canonical_name']],
+  ['exercise_alias', ['source', 'raw_name']],
+  ['merge_review', ['activity_id', 'candidate_source', 'candidate_external_id']],
+  ['source_priority', ['sport_type', 'source']],
+];
+for (const [table, cols] of uniques) {
+  // table kommt aus der festen Liste oben, Interpolation sicher
+  const idx = db.prepare(`PRAGMA index_list("${table}")`).all();
+  const hasUnique = idx.some((ix) => {
+    if (!ix.unique) return false;
+    const colsHave = db.prepare(`PRAGMA index_info("${ix.name}")`).all().map((c) => c.name);
+    return cols.every((c) => colsHave.includes(c));
+  });
+  if (!hasUnique) {
+    console.error(`UNIQUE (${cols.join(', ')}) fehlt auf ${table}`);
+    process.exit(1);
+  }
 }
 
 db.prepare(

@@ -156,3 +156,12 @@ fn katalog_wird_lokal_geladen_und_trifft_ueber_uebungsnamen() {
         .unwrap();
     assert!(msg.contains("Katalog-Vorschlag"), "Katalog-Vorschlag in der Meldung: {}", msg);
 }
+
+#[test]
+fn leere_datenbank_insights_run_ohne_fehler() {
+    let conn = db::open_in_memory().unwrap();
+    let engine = InsightEngine::new(&conn);
+    let report = engine.run(None, now()).unwrap();
+    assert_eq!(report.scanned_exercises, 0);
+    assert_eq!(report.created, 0);
+}
