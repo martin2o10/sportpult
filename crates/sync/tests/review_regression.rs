@@ -75,6 +75,7 @@ fn item(source: &str, ext: &str, start: &str, dur: f64, dist: f64, sets: usize) 
                 performed_at: start.to_string(),
             })
             .collect(),
+        samples: vec![],
         activity: NewActivity {
             start_time: start.to_string(),
             duration_s: dur,

@@ -45,6 +45,24 @@ pub struct ErgDetail {
     pub avg_power_w: Option<f64>,
     pub energy_j: Option<f64>,
     pub calories_kcal: Option<f64>,
+    /// Technikwerte aus dem Schlagdaten-Endpunkt /results/{id}/strokes
+    /// (Mittelwerte ueber alle Schlaege, Issue #4 3.4). Alle optional.
+    #[serde(default)]
+    pub stroke_length_cm: Option<f64>,
+    #[serde(default)]
+    pub peak_force_n: Option<f64>,
+    #[serde(default)]
+    pub peak_force_position_pct: Option<f64>,
+}
+
+/// Eine Messwert-Zeile fuer activity_samples (z. B. ein Erg-Schlag).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SampleData {
+    pub seq: i64,
+    pub ts: Option<String>,
+    pub field: String,
+    pub value: f64,
+    pub unit: Option<String>,
 }
 
 /// Ein Kraft-Satz (M4), roher Uebungsname wird ueber exercise_alias normalisiert.
@@ -70,6 +88,9 @@ pub struct Detail {
     pub erg: Option<ErgDetail>,
     #[serde(default)]
     pub strength_sets: Vec<StrengthSetData>,
+    /// Optionale Messwert-Zeitreihe (activity_samples), z. B. Erg-Schlagdaten.
+    #[serde(default)]
+    pub samples: Vec<SampleData>,
 }
 
 #[derive(Debug, thiserror::Error)]
