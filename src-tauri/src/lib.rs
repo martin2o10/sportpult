@@ -326,14 +326,9 @@ async fn chat_ask(app: AppHandle, input: String) -> Result<String, String> {
             Err(_) => None,
         };
         let svc = sportpult_chat::ChatService::new(&conn, mistral);
-        match svc.ask(&input, "app") {
-            Ok(a) => Ok(a),
-            Err(e) => {
-                // Fallback: regelbasiert, Fehler kennzeichnen (Review P11b)
-                let fallback = sportpult_chat::rule_based_answer(&conn, &input, chrono::Utc::now());
-                Ok(format!("[regelbasiert, KI nicht erreichbar: {}] {}", e, fallback))
-            }
-        }
+        // Fallback bei KI-Ausfall steckt im ChatService (W12); Fehler hier sind
+        // nur noch Datenbankfehler.
+        svc.ask(&input, "app").map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?

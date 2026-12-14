@@ -7,4 +7,4 @@ pub mod service;
 
 pub use mistral::{MistralClient, MistralHttpClient};
 pub use rules::rule_based_answer;
-pub use service::{ChatMsg, ChatService};
+pub use service::{ChatMsg, ChatService, FALLBACK_HINWEIS};
