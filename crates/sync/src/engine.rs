@@ -46,6 +46,8 @@ pub struct SyncReport {
     pub invalid: usize,
     /// Fehlgeschlagene Detailabrufe (external_ids).
     pub failed: Vec<String>,
+    /// IDs neuer Aktivitaeten (nur is_new), fuer nachgelagerte Analyse (Issue #4).
+    pub new_ids: Vec<i64>,
 }
 
 fn iso(t: DateTime<Utc>) -> String {
@@ -207,10 +209,11 @@ impl<'a> SyncEngine<'a> {
                 report.unchanged += 1;
                 continue;
             }
-            self.upsert(source, &detail, &r.hash)?;
+            let id = self.upsert(source, &detail, &r.hash)?;
             report.upserted += 1;
             if is_new {
                 report.new += 1;
+                report.new_ids.push(id);
             } else {
                 report.changed += 1;
             }
@@ -222,7 +225,7 @@ impl<'a> SyncEngine<'a> {
 
     /// Upsert ueber (source, external_id). Alte Version landet vorher in activity_history,
     /// alte Rohfassung in raw_payload_history. `list_hash` ist der Stufe-1-Hash.
-    fn upsert(&self, source: &str, detail: &Detail, list_hash: &str) -> Result<(), SyncError> {
+    fn upsert(&self, source: &str, detail: &Detail, list_hash: &str) -> Result<i64, SyncError> {
         let tx = self.conn.unchecked_transaction()?;
         let a = &detail.activity;
         let existing: Option<i64> = tx
@@ -255,7 +258,7 @@ impl<'a> SyncEngine<'a> {
                     )?;
                     write_raw_payload(&tx, source, detail, list_hash)?;
                     tx.commit()?;
-                    return Ok(());
+                    return Ok(id);
                 }
                 let snapshot = activity_json(&tx, id)?;
                 let version: i64 = tx.query_row(
@@ -365,7 +368,7 @@ impl<'a> SyncEngine<'a> {
             )?;
         }
         tx.commit()?;
-        Ok(())
+        Ok(activity_id)
     }
 
     fn update_sync_state(
