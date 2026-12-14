@@ -114,6 +114,19 @@ pub fn render_week(
         lines.push(format!("  #{}: {}", id, msg));
     }
 
+    // Einzel-Analysen der Woche konsolidiert (Issue #4 3.8): nur aktive
+    // Versionen zaehlen, alte supersedierte Versionen nicht.
+    let analyses: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM activity_analysis aa JOIN activity a ON a.id = aa.activity_id
+             WHERE aa.superseded_by IS NULL AND a.start_time >= ?1 AND a.start_time < ?2",
+            params![from, to],
+            |r| r.get(0),
+        )
+        .optional()?
+        .unwrap_or(0);
+    lines.push(format!("Analysen dieser Woche: {}", analyses));
+
     // Aktive Richtungsziele
     let mut stmt = conn.prepare(
         "SELECT title, metric, target_value FROM goals WHERE type = 'direction' AND status = 'active'",

@@ -131,6 +131,37 @@ fn erg_fortschritt_vergleicht_mit_letzter_einheit() {
 }
 
 #[test]
+fn erg_technikwerte_werden_mit_referenzbereichen_bewertet() {
+    let conn = db::open_in_memory().unwrap();
+    let a1 = insert_activity(&conn, 1, "2026-12-10T08:00:00Z", "rowing", Some(2000.0));
+    let a2 = insert_activity(&conn, 2, "2026-12-14T08:00:00Z", "rowing", Some(2000.0));
+    // a1: Peak-Position 38 % (unter 40-45 %), Zuglaenge 130 cm, Kraft 400 N
+    conn.execute(
+        "INSERT INTO erg_detail (activity_id, source, external_id, distance_m, duration_s, stroke_count, stroke_rate_avg, drag_factor, split_500m_s, avg_power_w, stroke_length_cm, peak_force_n, peak_force_position_pct)
+         VALUES (1, 'concept2', 'e1', 2000, 600, 40, 20, 130, 150, 180, 130.0, 400.0, 38.0)",
+        [],
+    )
+    .unwrap();
+    // a2: besser: Position 42 %, Zuglaenge 140 cm, Kraft 430 N
+    conn.execute(
+        "INSERT INTO erg_detail (activity_id, source, external_id, distance_m, duration_s, stroke_count, stroke_rate_avg, drag_factor, split_500m_s, avg_power_w, stroke_length_cm, peak_force_n, peak_force_position_pct)
+         VALUES (2, 'concept2', 'e2', 2000, 589, 40, 20, 130, 147, 190, 140.0, 430.0, 42.0)",
+        [],
+    )
+    .unwrap();
+
+    let engine = AnalysisEngine::new(&conn);
+    let res = engine.analyze(a2, now()).unwrap().unwrap();
+
+    assert!(res.verdict.contains("Peak-Position 42,0 %"), "{}", res.verdict);
+    assert!(res.verdict.contains("40-45 %"), "{}", res.verdict);
+    assert!(res.verdict.contains("Zuglaenge 140,0 cm"), "{}", res.verdict);
+    assert!(res.verdict.contains("Zielbereich 135-145 cm"), "{}", res.verdict);
+    assert!(res.verdict.contains("+30 N"), "Kraft-Delta fehlt: {}", res.verdict);
+    assert_eq!(res.basis["peak_force_position_pct"], 42.0);
+}
+
+#[test]
 fn backlog_wird_nicht_analysiert() {
     let conn = db::open_in_memory().unwrap();
     // Alte Aktivitaet (Backlog) und eine neue
@@ -165,10 +196,37 @@ fn tages_push_limit_wird_eingehalten() {
     assert_eq!(report.results.len(), 3);
     let pushed: Vec<bool> = report.results.iter().map(|r| r.pushed).collect();
     assert_eq!(pushed, vec![true, true, false]);
+    // Ueberlauf landet als Sammel-Meldung (Issue #4 3.6)
+    assert_eq!(report.overflow, 1);
     let budget = engine.push_budget(now()).unwrap();
     assert_eq!(budget.used, 2);
     assert_eq!(budget.limit, 2);
     assert_eq!(budget.remaining(), 0);
+}
+
+#[test]
+fn erst_sync_mit_100_alten_aktivitaeten_pusht_nicht_100_analysen() {
+    let conn = db::open_in_memory().unwrap();
+    // 100 alte Aktivitaeten (Altbestand), wie beim Erst-Sync vorhanden
+    for i in 1..=100 {
+        insert_activity(&conn, i, "2026-10-01T08:00:00Z", "running", Some(8000.0));
+    }
+    // eine neue Aktivitaet kommt im Lookback neu dazu
+    let neu = insert_activity(&conn, 101, "2026-12-14T08:00:00Z", "running", Some(8000.0));
+
+    let engine = AnalysisEngine::new(&conn);
+    // Der Sync uebergibt nur new_ids; der Altbestand wird nicht analysiert
+    let report = engine.analyze_new(&[neu], now()).unwrap();
+
+    assert_eq!(report.results.len(), 1);
+    assert_eq!(report.results[0].pushed, true);
+    assert_eq!(report.overflow, 0);
+    let budget = engine.push_budget(now()).unwrap();
+    assert_eq!(budget.used, 1, "nur die neue Einheit darf das Budget belasten");
+    let analyzed: i64 = conn
+        .query_row("SELECT COUNT(*) FROM activity_analysis", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(analyzed, 1);
 }
 
 #[test]

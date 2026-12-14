@@ -7,5 +7,5 @@
 pub mod engine;
 pub mod evaluators;
 
-pub use engine::{AnalysisEngine, AnalysisRunReport, PushBudget};
+pub use engine::{AnalysisEngine, AnalysisResult, AnalysisRunReport, PushBudget};
 pub use evaluators::{Verdict, evaluate};

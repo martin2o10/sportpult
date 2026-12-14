@@ -40,6 +40,9 @@ pub struct AnalysisResult {
 pub struct AnalysisRunReport {
     pub results: Vec<AnalysisResult>,
     pub skipped: Vec<i64>,
+    /// Analysen, die wegen des Tages-Push-Limits nicht einzeln gepusht wurden
+    /// (Laermschutz, Issue #4 3.6): werden als eine Sammel-Meldung versendet.
+    pub overflow: usize,
 }
 
 pub struct AnalysisEngine<'a> {
@@ -145,7 +148,12 @@ impl<'a> AnalysisEngine<'a> {
                 .flatten();
             match exists {
                 Some(_) => match self.analyze(*id, now)? {
-                    Some(res) => report.results.push(res),
+                    Some(res) => {
+                        if !res.pushed {
+                            report.overflow += 1;
+                        }
+                        report.results.push(res);
+                    }
                     None => report.skipped.push(*id),
                 },
                 None => report.skipped.push(*id),

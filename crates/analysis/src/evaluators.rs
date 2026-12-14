@@ -176,21 +176,23 @@ fn evaluate_strength(conn: &Connection, a: &ActivityRow, now: DateTime<Utc>) -> 
 }
 
 fn evaluate_erg(conn: &Connection, a: &ActivityRow, _now: DateTime<Utc>) -> Result<Verdict, sportpult_core::rusqlite::Error> {
-    let erg: Option<(Option<f64>, Option<f64>, Option<f64>, Option<i64>, Option<f64>)> = conn
+    let erg: Option<(Option<f64>, Option<f64>, Option<f64>, Option<i64>, Option<f64>, Option<f64>, Option<f64>, Option<f64>)> = conn
         .query_row(
-            "SELECT split_500m_s, avg_power_w, drag_factor, stroke_count, stroke_rate_avg FROM erg_detail WHERE activity_id = ?1",
+            "SELECT split_500m_s, avg_power_w, drag_factor, stroke_count, stroke_rate_avg,
+                    stroke_length_cm, peak_force_n, peak_force_position_pct
+             FROM erg_detail WHERE activity_id = ?1",
             params![a.id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?)),
         )
         .optional()?;
-    // Historie: letzte 4 Erg-Einheiten vor dieser
+    // Historie: letzte 4 Erg-Einheiten vor dieser (Split, Watt, Peak-Kraft)
     let mut stmt = conn.prepare(
-        "SELECT e.split_500m_s, e.avg_power_w FROM erg_detail e JOIN activity ac ON ac.id = e.activity_id
+        "SELECT e.split_500m_s, e.avg_power_w, e.peak_force_n FROM erg_detail e JOIN activity ac ON ac.id = e.activity_id
          WHERE ac.sport_type = 'rowing' AND ac.start_time < ?1 AND e.split_500m_s IS NOT NULL
          ORDER BY ac.start_time DESC LIMIT 4",
     )?;
-    let hist: Vec<(f64, Option<f64>)> = stmt
-        .query_map(params![a.start_time], |r| Ok((r.get(0)?, r.get(1)?)))?
+    let hist: Vec<(f64, Option<f64>, Option<f64>)> = stmt
+        .query_map(params![a.start_time], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
         .collect::<Result<_, _>>()?;
     let dist_km = a.distance_m.unwrap_or(0.0) / 1000.0;
     let basis = json!({
@@ -200,10 +202,13 @@ fn evaluate_erg(conn: &Connection, a: &ActivityRow, _now: DateTime<Utc>) -> Resu
         "avg_power_w": erg.as_ref().and_then(|e| e.1),
         "drag_factor": erg.as_ref().and_then(|e| e.2),
         "stroke_count": erg.as_ref().and_then(|e| e.3),
+        "stroke_length_cm": erg.as_ref().and_then(|e| e.5),
+        "peak_force_n": erg.as_ref().and_then(|e| e.6),
+        "peak_force_position_pct": erg.as_ref().and_then(|e| e.7),
         "previous_splits_500m_s": hist.iter().map(|h| h.0).collect::<Vec<_>>(),
     });
     let mut v = format!("Erg ueber {} km in {} min.", de1(dist_km), de0(a.duration_s / 60.0));
-    if let Some((split, power, drag, strokes, _rate)) = &erg {
+    if let Some((split, power, drag, strokes, rate, len_cm, force_n, pos_pct)) = &erg {
         if let Some(s) = split {
             v.push_str(&format!(" 500-m-Split {} s.", de1(*s)));
         }
@@ -225,6 +230,44 @@ fn evaluate_erg(conn: &Connection, a: &ActivityRow, _now: DateTime<Utc>) -> Resu
         }
         if let Some(st) = strokes {
             v.push_str(&format!(" {} Zuege.", st));
+        }
+        if let Some(r) = rate {
+            v.push_str(&format!(" Schlagfrequenz {}/min.", de0(*r)));
+        }
+        // Technikwerte (nur wenn Schlagdaten vorliegen). Referenzbereiche sind
+        // oeffentlich (Kleshnev): Peak-Position 40-45 % der Drive-Phase,
+        // Zuglaenge 135-145 cm als Entwicklungsziel.
+        if let Some(l) = len_cm {
+            let note = if (135.0..=145.0).contains(l) {
+                "im Zielbereich 135-145 cm".to_string()
+            } else if *l < 135.0 {
+                format!("unter dem Zielbereich 135-145 cm ({} cm)", de1(*l))
+            } else {
+                format!("ueber dem Zielbereich 135-145 cm ({} cm)", de1(*l))
+            };
+            v.push_str(&format!(" Zuglaenge {} cm, {}.", de1(*l), note));
+        }
+        if let Some(f) = force_n {
+            let prev_force = if hist.is_empty() {
+                None
+            } else {
+                let forces: Vec<f64> = hist.iter().filter_map(|h| h.2).collect();
+                if forces.is_empty() { None } else { Some(forces.iter().sum::<f64>() / forces.len() as f64) }
+            };
+            v.push_str(&format!(" Maximalkraft {} N.", de0(*f)));
+            if let Some(pf) = prev_force {
+                let delta = f - pf;
+                v.push_str(&format!(" ({} N zur mittleren Maximalkraft der letzten {} Einheiten)", if delta >= 0.0 { format!("+{}", de0(delta)) } else { de0(delta) }, hist.len()));
+            }
+        }
+        if let Some(p) = pos_pct {
+            let note = if (40.0..=45.0).contains(p) {
+                "im Referenzbereich 40-45 % (Kleshnev)".to_string()
+            } else {
+                format!("ausserhalb des Referenzbereichs 40-45 % (Kleshnev), {} %", de1(*p))
+            };
+            v.push_str(&format!(" Peak-Position {} %.", de1(*p)));
+            v.push_str(&format!(" ({})", note));
         }
     }
     v.push_str(&ziel_hinweis(conn, "rowing"));
