@@ -399,6 +399,7 @@ impl Connector for GarminConnector {
             raw_payload: raw,
             erg: None,
             strength_sets: vec![],
+            samples: vec![],
             activity: NewActivity {
                 start_time: iso(t),
                 duration_s: v["elapsedDuration"]

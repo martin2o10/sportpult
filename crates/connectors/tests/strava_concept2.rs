@@ -149,3 +149,51 @@ fn concept2_refresh_then_results_and_erg_detail() {
     assert_eq!(erg.avg_power_w, Some(210.0));
     assert!((erg.split_500m_s.unwrap() - 117.6).abs() < 0.01);
 }
+
+#[test]
+fn concept2_stroke_data_fliesst_in_erg_detail_und_samples() {
+    // Issue #4 3.4: /results/{id}/strokes liefert strokeLength, peakForce,
+    // peakForcePosition pro Schlag. Aggregat landet in erg_detail, die
+    // Einzelwerte als activity_samples (Feldpraefix erg_).
+    let mock = MockHttp::new();
+    mock.route(
+        "https://log.concept2.com/oauth/token",
+        vec![(200, "{\"access_token\":\"c2-at\",\"refresh_token\":\"c2-rt\",\"expires_in\":604800}")],
+    );
+    // spezifischere Route zuerst: starts_with-Matching in Reihenfolge
+    mock.route(
+        "https://log.concept2.com/api/results/9002/strokes",
+        vec![(
+            200,
+            r#"{"data": [
+                {"ts": 1771891200000, "p": 148000, "watts": 195, "spm": 19, "hr": 140, "strokeLength": 1.40, "peakForce": 430, "peakForcePosition": 42},
+                {"ts": 1771891203000, "p": 150000, "watts": 190, "spm": 20, "hr": 142, "strokeLength": 1.42, "peakForce": 440, "peakForcePosition": 44}
+            ]}"#,
+        )],
+    );
+    mock.route(
+        "https://log.concept2.com/api/results/9002",
+        vec![(
+            200,
+            r#"{"id": 9002, "date": "2026-02-25T08:00:00.000Z", "distance": 2000, "time": "0:09:49.7", "stroke_count": 40, "stroke_rate": 20, "drag_factor": 130, "average_power": 192, "stroke_data": true}"#,
+        )],
+    );
+    let c = Concept2Connector::new(
+        Box::new(mock),
+        "cid",
+        Secret::new("cs"),
+        Some("c2-at".to_string()),
+        Some("c2-rt".to_string()),
+        Some(chrono::Utc::now() + chrono::Duration::days(6)),
+    );
+    let d = c.fetch_detail("9002").unwrap();
+    let erg = d.erg.unwrap();
+    assert!((erg.stroke_length_cm.unwrap() - 141.0).abs() < 0.01, "avg 1,40/1,42 m = 141 cm");
+    assert!((erg.peak_force_n.unwrap() - 435.0).abs() < 0.01, "avg 430/440 N");
+    assert!((erg.peak_force_position_pct.unwrap() - 43.0).abs() < 0.01, "avg 42/44 %");
+    // 2 Schlaege x 7 Felder = 14 Samples
+    assert_eq!(d.samples.len(), 14);
+    assert!(d.samples.iter().all(|s| s.field.starts_with("erg_")));
+    let pace = d.samples.iter().find(|s| s.field == "erg_pace_s500").unwrap();
+    assert!((pace.value - 148.0).abs() < 0.01, "p in ms/500m -> s/500m");
+}

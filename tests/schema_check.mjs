@@ -20,14 +20,14 @@ for (const f of files) {
   db.exec(readFileSync(join(migDir, f), 'utf8'));
 }
 
-// Explizite Liste aller 20 Fach-Tabellen (sqlite_sequence und
+// Explizite Liste aller 21 Fach-Tabellen (sqlite_sequence und
 // __rusqlite_migration zaehlen nicht mit), Review P11e.
 const expected = [
   'activity', 'activity_source_link', 'activity_history', 'raw_payload',
   'raw_payload_history', 'sync_state', 'erg_detail', 'strength_set',
   'exercise', 'exercise_alias', 'daily_health', 'activity_samples',
   'goals', 'guidelines', 'planned_workouts', 'insight', 'chat_message',
-  'secret_store', 'source_priority', 'merge_review', 'app_meta',
+  'secret_store', 'source_priority', 'merge_review', 'app_meta', 'activity_analysis',
 ];
 const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((r) => r.name);
 const missing = expected.filter((t) => !tables.includes(t));

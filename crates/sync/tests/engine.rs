@@ -68,6 +68,7 @@ fn fixture(start: &str, sport: &str, dur: f64, dist: f64, payload: &str) -> (Act
         hash,
         erg: None,
         strength_sets: vec![],
+        samples: vec![],
         activity: NewActivity {
             start_time: start.to_string(),
             duration_s: dur,

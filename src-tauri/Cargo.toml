@@ -22,5 +22,6 @@ sportpult-core = { path = "../crates/core" }
 sportpult-sync = { path = "../crates/sync" }
 sportpult-connectors = { path = "../crates/connectors" }
 sportpult-insights = { path = "../crates/insights" }
+sportpult-analysis = { path = "../crates/analysis" }
 sportpult-digest = { path = "../crates/digest" }
 sportpult-chat = { path = "../crates/chat" }

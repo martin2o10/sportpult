@@ -113,6 +113,40 @@ async fn sync_run(app: AppHandle, source: String) -> Result<serde_json::Value, S
             }
             let _ = app2.emit("sync-progress", serde_json::json!({"source": src, "phase": "merge"}));
             let merge = sportpult_sync::MergeEngine::new(&conn).run().map_err(|e| e.to_string())?;
+            // Aktivitaets-Analyse nach jeder neuen Einheit (Issue #4), nach der
+            // Vereinigung, damit durch Merge geloeschte IDs uebersprungen werden.
+            let analysis = sportpult_analysis::AnalysisEngine::new(&conn)
+                .analyze_new(&report.new_ids, chrono::Utc::now())
+                .map_err(|e| e.to_string())?;
+            let pushed = analysis.results.iter().filter(|r| r.pushed).count();
+            // Push-Benachrichtigung per Telegram, nur wenn Token gesetzt und
+            // Tages-Budget nicht erschoepft; danach eine Sammel-Meldung
+            // (Laermschutz, Issue #4 3.6). Fehler beim Versand sind nicht fatal.
+            if pushed > 0 || analysis.overflow > 0 {
+                if let (Ok(token), Ok(chat_id)) = (
+                    secret_value(&app2, "telegram_bot_token"),
+                    secret_value(&app2, "telegram_chat_id"),
+                ) {
+                    if let Ok(chat_id) = chat_id.parse::<i64>() {
+                        use sportpult_digest::telegram::TelegramApi;
+                        let api = sportpult_digest::telegram::TelegramHttpClient::new(token);
+                        for r in analysis.results.iter().filter(|r| r.pushed) {
+                            let text = format!("Neue Einheit analysiert ({}):\n{}", r.kind, r.verdict);
+                            let _ = api.send_message(chat_id, &text, None);
+                        }
+                        if analysis.overflow > 0 {
+                            let _ = api.send_message(
+                                chat_id,
+                                &format!(
+                                    "Heute schon {} Analyse-Pushs. {} weitere Einheiten wurden analysiert und sind in der App einsehbar.",
+                                    pushed, analysis.overflow
+                                ),
+                                None,
+                            );
+                        }
+                    }
+                }
+            }
             Ok(serde_json::json!({
                 "sync": {
                     "source": report.source, "listed": report.listed, "new": report.new,
@@ -124,6 +158,12 @@ async fn sync_run(app: AppHandle, source: String) -> Result<serde_json::Value, S
                 "merge": {
                     "groups": merge.groups, "merged": merge.merged,
                     "master_changed": merge.master_changed, "reviews": merge.reviews,
+                },
+                "analysis": {
+                    "analyzed": analysis.results.len(),
+                    "skipped": analysis.skipped,
+                    "pushed": pushed,
+                    "overflow": analysis.overflow,
                 }
             }))
         })();
@@ -604,6 +644,68 @@ fn telegram_stop(app: AppHandle) -> Result<bool, String> {
     Ok(false)
 }
 
+/// Liste der Aktivitaets-Analysen (neueste aktive Version pro Aktivitaet,
+/// neueste zuerst) fuer die UI (Issue #4 3.7).
+#[tauri::command]
+async fn activities_analyses_list(app: AppHandle) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = state_conn(&app)?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT aa.id, aa.activity_id, aa.kind, aa.verdict, aa.basis, aa.suggestions, aa.created_at,
+                        a.sport_type, a.start_time
+                 FROM activity_analysis aa JOIN activity a ON a.id = aa.activity_id
+                 WHERE aa.superseded_by IS NULL
+                 ORDER BY aa.created_at DESC, aa.id DESC LIMIT 200",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok(serde_json::json!({
+                    "id": r.get::<_, i64>(0)?,
+                    "activity_id": r.get::<_, i64>(1)?,
+                    "kind": r.get::<_, String>(2)?,
+                    "verdict": r.get::<_, String>(3)?,
+                    "basis": r.get::<_, String>(4)?,
+                    "suggestions": r.get::<_, Option<String>>(5)?,
+                    "created_at": r.get::<_, String>(6)?,
+                    "sport_type": r.get::<_, String>(7)?,
+                    "start_time": r.get::<_, String>(8)?,
+                }))
+            })
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        Ok(serde_json::json!({"analyses": rows}))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Analyse einer Aktivitaet neu erzeugen (Issue #4 3.7). Die bisherige aktive
+/// Version wird per superseded_by referenziert, nicht geloescht.
+#[tauri::command]
+async fn analysis_regenerate(app: AppHandle, activity_id: i64) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = state_conn(&app)?;
+        let engine = sportpult_analysis::AnalysisEngine::new(&conn);
+        let res = engine
+            .analyze(activity_id, chrono::Utc::now())
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("Aktivitaet {} nicht gefunden", activity_id))?;
+        Ok(serde_json::json!({
+            "activity_id": res.activity_id,
+            "analysis_id": res.analysis_id,
+            "kind": res.kind,
+            "verdict": res.verdict,
+            "basis": res.basis,
+            "pushed": res.pushed,
+        }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
@@ -639,7 +741,9 @@ pub fn run() {
             scheduler_start,
             scheduler_stop,
             telegram_start,
-            telegram_stop
+            telegram_stop,
+            activities_analyses_list,
+            analysis_regenerate
         ])
         .run(tauri::generate_context!())
         .expect("Fehler beim Start von Sportpult");

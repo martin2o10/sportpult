@@ -46,6 +46,8 @@ pub struct SyncReport {
     pub invalid: usize,
     /// Fehlgeschlagene Detailabrufe (external_ids).
     pub failed: Vec<String>,
+    /// IDs neuer Aktivitaeten (nur is_new), fuer nachgelagerte Analyse (Issue #4).
+    pub new_ids: Vec<i64>,
 }
 
 fn iso(t: DateTime<Utc>) -> String {
@@ -207,10 +209,11 @@ impl<'a> SyncEngine<'a> {
                 report.unchanged += 1;
                 continue;
             }
-            self.upsert(source, &detail, &r.hash)?;
+            let id = self.upsert(source, &detail, &r.hash)?;
             report.upserted += 1;
             if is_new {
                 report.new += 1;
+                report.new_ids.push(id);
             } else {
                 report.changed += 1;
             }
@@ -222,7 +225,7 @@ impl<'a> SyncEngine<'a> {
 
     /// Upsert ueber (source, external_id). Alte Version landet vorher in activity_history,
     /// alte Rohfassung in raw_payload_history. `list_hash` ist der Stufe-1-Hash.
-    fn upsert(&self, source: &str, detail: &Detail, list_hash: &str) -> Result<(), SyncError> {
+    fn upsert(&self, source: &str, detail: &Detail, list_hash: &str) -> Result<i64, SyncError> {
         let tx = self.conn.unchecked_transaction()?;
         let a = &detail.activity;
         let existing: Option<i64> = tx
@@ -255,7 +258,7 @@ impl<'a> SyncEngine<'a> {
                     )?;
                     write_raw_payload(&tx, source, detail, list_hash)?;
                     tx.commit()?;
-                    return Ok(());
+                    return Ok(id);
                 }
                 let snapshot = activity_json(&tx, id)?;
                 let version: i64 = tx.query_row(
@@ -315,13 +318,17 @@ impl<'a> SyncEngine<'a> {
         if let Some(erg) = &detail.erg {
             tx.execute(
                 "INSERT INTO erg_detail (activity_id, source, external_id, stroke_count,
-                     stroke_rate_avg, drag_factor, split_500m_s, avg_power_w, energy_j, calories_kcal)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+                     stroke_rate_avg, drag_factor, split_500m_s, avg_power_w, energy_j, calories_kcal,
+                     stroke_length_cm, peak_force_n, peak_force_position_pct)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
                  ON CONFLICT(activity_id) DO UPDATE SET
                    stroke_count = excluded.stroke_count, stroke_rate_avg = excluded.stroke_rate_avg,
                    drag_factor = excluded.drag_factor, split_500m_s = excluded.split_500m_s,
                    avg_power_w = excluded.avg_power_w, energy_j = excluded.energy_j,
                    calories_kcal = excluded.calories_kcal,
+                   stroke_length_cm = excluded.stroke_length_cm,
+                   peak_force_n = excluded.peak_force_n,
+                   peak_force_position_pct = excluded.peak_force_position_pct,
                    fetched_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')",
                 params![
                     activity_id,
@@ -333,8 +340,25 @@ impl<'a> SyncEngine<'a> {
                     erg.split_500m_s,
                     erg.avg_power_w,
                     erg.energy_j,
-                    erg.calories_kcal
+                    erg.calories_kcal,
+                    erg.stroke_length_cm,
+                    erg.peak_force_n,
+                    erg.peak_force_position_pct
                 ],
+            )?;
+        }
+
+        // Messwert-Zeitreihe (activity_samples) idempotent neu schreiben:
+        // nur die Felder dieser Quelle (Praefix "erg_") anfassen.
+        tx.execute(
+            "DELETE FROM activity_samples WHERE activity_id = ?1 AND field LIKE 'erg_%'",
+            params![activity_id],
+        )?;
+        for s in &detail.samples {
+            tx.execute(
+                "INSERT INTO activity_samples (activity_id, seq, ts, field, value, unit)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![activity_id, s.seq, s.ts, s.field, s.value, s.unit],
             )?;
         }
 
@@ -365,7 +389,7 @@ impl<'a> SyncEngine<'a> {
             )?;
         }
         tx.commit()?;
-        Ok(())
+        Ok(activity_id)
     }
 
     fn update_sync_state(

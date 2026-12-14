@@ -11,6 +11,8 @@ pub fn all() -> Migrations<'static> {
         M::up(include_str!("../migrations/0003_raw_payload_history.sql")),
         M::up(include_str!("../migrations/0004_merge_review_unique_rowing_ranks.sql")),
         M::up(include_str!("../migrations/0005_app_meta.sql")),
+        M::up(include_str!("../migrations/0006_activity_analysis.sql")),
+        M::up(include_str!("../migrations/0007_erg_technique.sql")),
     ])
 }
 

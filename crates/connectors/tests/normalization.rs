@@ -178,6 +178,7 @@ fn engine_zaehlt_unlesbare_zeiten_als_invalid_und_ueberspringt_sie() {
                 hash: sha256_hex(b"{}"),
                 erg: None,
                 strength_sets: vec![],
+                samples: vec![],
                 activity: NewActivity::default(),
             })
         }
