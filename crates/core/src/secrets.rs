@@ -104,19 +104,26 @@ impl KeyringSecretStore {
         Ok(keyring::Entry::new(KEYCHAIN_SERVICE, key)?)
     }
 
-    /// Prueft per Set/Get-Roundtrip, ob der OS-Keychain in dieser Umgebung
-    /// wirklich funktioniert. Sonst Fallback auf SQLite.
-    /// Kein delete_credential() im Probe: in manchen Umgebungen schlaegt danach
-    /// das erneute Anlegen eines Eintrags im selben Prozess fehl.
+    /// Prueft per Set/Get/Delete-Roundtrip, ob der OS-Keychain in dieser
+    /// Umgebung wirklich funktioniert: set ueber ein Entry, get und delete
+    /// ueber jeweils FRISCHE Entries (so nutzt die App den Store). Sonst
+    /// Fallback auf SQLite. Hintergrund: ohne das Feature windows-native
+    /// liefert keyring 3.x auf Windows set ok, aber get NoEntry bei frischem
+    /// Entry, auch prozessuebergreifend (lokal geprueft 2026-12-14).
     pub fn available() -> bool {
-        let entry = match keyring::Entry::new(KEYCHAIN_SERVICE, "__sportpult_probe__") {
+        let probe = match keyring::Entry::new(KEYCHAIN_SERVICE, "__sportpult_probe__") {
             Ok(e) => e,
             Err(_) => return false,
         };
-        if entry.set_password("probe").is_err() {
+        if probe.set_password("probe").is_err() {
             return false;
         }
-        matches!(entry.get_password(), Ok(v) if v == "probe")
+        let read_ok = keyring::Entry::new(KEYCHAIN_SERVICE, "__sportpult_probe__")
+            .map(|e| matches!(e.get_password(), Ok(v) if v == "probe"))
+            .unwrap_or(false);
+        let _ = keyring::Entry::new(KEYCHAIN_SERVICE, "__sportpult_probe__")
+            .map(|e| e.delete_credential());
+        read_ok
     }
 }
 
