@@ -108,6 +108,29 @@ async fn sync_run(app: AppHandle, source: String) -> Result<serde_json::Value, S
             }
             let _ = app2.emit("sync-progress", serde_json::json!({"source": src, "phase": "merge"}));
             let merge = sportpult_sync::MergeEngine::new(&conn).run().map_err(|e| e.to_string())?;
+            // Aktivitaets-Analyse nach jeder neuen Einheit (Issue #4), nach der
+            // Vereinigung, damit durch Merge geloeschte IDs uebersprungen werden.
+            let analysis = sportpult_analysis::AnalysisEngine::new(&conn)
+                .analyze_new(&report.new_ids, chrono::Utc::now())
+                .map_err(|e| e.to_string())?;
+            let pushed = analysis.results.iter().filter(|r| r.pushed).count();
+            // Push-Benachrichtigung per Telegram, nur wenn Token gesetzt und
+            // Tages-Budget nicht erschoepft. Fehler beim Versand sind nicht fatal.
+            if pushed > 0 {
+                if let (Ok(token), Ok(chat_id)) = (
+                    secret_value(&app2, "telegram_bot_token"),
+                    secret_value(&app2, "telegram_chat_id"),
+                ) {
+                    if let Ok(chat_id) = chat_id.parse::<i64>() {
+                        use sportpult_digest::telegram::TelegramApi;
+                        let api = sportpult_digest::telegram::TelegramHttpClient::new(token);
+                        for r in analysis.results.iter().filter(|r| r.pushed) {
+                            let text = format!("Neue Einheit analysiert ({}):\n{}", r.kind, r.verdict);
+                            let _ = api.send_message(chat_id, &text, None);
+                        }
+                    }
+                }
+            }
             Ok(serde_json::json!({
                 "sync": {
                     "source": report.source, "listed": report.listed, "new": report.new,
@@ -119,6 +142,11 @@ async fn sync_run(app: AppHandle, source: String) -> Result<serde_json::Value, S
                 "merge": {
                     "groups": merge.groups, "merged": merge.merged,
                     "master_changed": merge.master_changed, "reviews": merge.reviews,
+                },
+                "analysis": {
+                    "analyzed": analysis.results.len(),
+                    "skipped": analysis.skipped,
+                    "pushed": pushed,
                 }
             }))
         })();
