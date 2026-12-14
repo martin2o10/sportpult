@@ -37,3 +37,13 @@ Dieses Protokoll ist die zentrale Uebergabe-Stelle fuer alle KI-Sessions (Vibe, 
 - **Nicht erledigt, Grund:** Push und Umstellen der PR-Basis waren nicht moeglich, die Session hatte keinen Schreibzugriff auf das Repo (Claude GitHub App fuer sportpult nicht installiert, Push 403). Die Commits P12, P13, Merge und dieser Eintrag liegen als Git-Bundle bei Martin. CI auf dem Branch laeuft daher erst nach dem Push.
 - Weiter offen aus Issue #3, Abschnitt 3.8: Keychain als Standard fuer default_store, activity_samples wird von keinem Connector befuellt, Telegram-Callback prueft chat_id auf dem Fix-Branch nicht (in PR #2 pruefen), Long-Polling-Timeout gegen 60-s-Agent-Timeout. 3.2: Dailies weiter tageweise statt in 30-Tage-Bloecken (Fehler werden aber gesammelt). W4 (Garmin-Login) bleibt bis zum ersten echten Lauf eine Hypothese.
 - Naechster Schritt: (1) Commits auf fix/review-2026-11 pushen, CI abwarten, (2) Basis von PR #1 auf main umstellen, (3) Martin merged PR #1 selbst, danach PR #2 (Basis nach dem Merge auf main umstellen), (4) Default-Branch auf main, (5) Issue #3 nach diesem Abgleich abhaken, (6) erster echter Garmin-Lauf.
+
+### 2026-12-14, 15:07 UTC (Vibe)
+- Git-Bundle von Claude Code (sportpult-fix-review-2026-12-14.bundle) verifiziert und per Fast-Forward auf fix/review-2026-11 eingespielt: Spitze jetzt e25b054 (P12 Chat-Fallback, P13 Strava-Host datumsabhaengig, Merge von main, Protokoll-Eintrag). Vorher geprueft: origin/fix/review-2026-11 stand noch auf e2425b2, nichts ueberschrieben.
+- Lokales Gate nach dem Bundle: cargo test --workspace 83 Tests gruen, cargo check --workspace Exit 0, schema_check/icons_check/node --check frontend/app.js ok.
+- Branch gepusht: e2425b2..e25b054 auf origin/fix/review-2026-11 (normaler Push, kein Force).
+- PR #1 per gh pr edit auf Basis main umgestellt; danach mergeable=MERGEABLE (konfliktfrei). CI auf PR #1: alle 4 Jobs SUCCESS (Core-Tests, Schema-Check, Frontend-Syntax, Tauri-App kompilieren).
+- PR #2 (feature/ui-scheduler gegen fix/review-2026-11) nach dem Push geprueft: MERGEABLE / CLEAN, also konfliktfrei.
+- Nichts gemergt, nichts auf main gepusht. Merge von PR #1 und PR #2 macht Martin selbst.
+- Weiterhin offen (Issue #3, 3.8 und 3.2): Keychain als Standard fuer default_store, activity_samples-Befuellung, Telegram-Callback chat_id (in PR #2 umgesetzt), Long-Polling-Timeout vs. 60-s-Agent-Timeout, Dailies in 30-Tage-Bloecken, W4 Garmin-Login erst beim ersten echten Lauf verifizierbar.
+- Naechster Schritt: Martin merged PR #1 und PR #2, stellt Default-Branch auf main um, hakt Issue #3 ab, dann erster echter Garmin-Lauf mit Credentials aus dem SecretStore, danach Issue #4 (Aktivitaets-Analyse).
