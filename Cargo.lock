@@ -3124,6 +3124,7 @@ dependencies = [
  "chrono",
  "serde",
  "serde_json",
+ "sportpult-analysis",
  "sportpult-chat",
  "sportpult-connectors",
  "sportpult-core",
@@ -3132,6 +3133,18 @@ dependencies = [
  "sportpult-sync",
  "tauri",
  "tauri-build",
+]
+
+[[package]]
+name = "sportpult-analysis"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "serde",
+ "serde_json",
+ "sportpult-core",
+ "tempfile",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
