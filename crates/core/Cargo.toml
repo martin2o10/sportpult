@@ -10,7 +10,10 @@ description = "Kernlogik von Sportpult: SQLite-Schema, Migrationen, Secret-Handl
 rusqlite = { version = "0.32", features = ["bundled"] }
 rusqlite_migration = "1.3"
 sha2 = "0.10"
-keyring = "3"
+# Feature windows-native noetig: ohne explizites Feature liest keyring 3.x auf
+# Windows frisch erzeugte Entries nicht zurueck (set ok, get NoEntry, auch
+# prozessuebergreifend, geprueft am 2026-12-14).
+keyring = { version = "3", features = ["windows-native"] }
 thiserror = "2"
 
 [dev-dependencies]
