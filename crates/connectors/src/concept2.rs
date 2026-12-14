@@ -9,7 +9,7 @@ use chrono::{DateTime, Utc};
 use serde_json::Value;
 use sportpult_core::hash::sha256_hex;
 use sportpult_core::secrets::Secret;
-use sportpult_sync::{ActivityRef, Connector, Detail, ErgDetail, NewActivity, RotatedTokens, SyncError, Window};
+use sportpult_sync::{ActivityRef, Connector, Detail, ErgDetail, NewActivity, RotatedTokens, SampleData, SyncError, Window};
 
 use crate::http::{HttpClient, HttpError};
 
@@ -174,6 +174,39 @@ impl Concept2Connector {
             }
         }
     }
+
+    /// Schlagdaten-Endpunkt GET /api/users/me/results/{id}/strokes (Issue #4 3.4).
+    /// Liefert pro Schlag u. a. strokeLength, peakForce, peakForcePosition,
+    /// forceCurve (geprueft gegen oeffentliche Referenzen am 2026-12-14, Doku:
+    /// log.concept2.com/developers/documentation). Paginiert, bis 500 pro Seite.
+    /// Fehler (z. B. 404 wenn keine Schlagdaten vorliegen) sind kein Fehler.
+    fn fetch_strokes(&self, external_id: &str) -> Vec<Value> {
+        let mut out = Vec::new();
+        // max. 20 Seiten a 500 Schlaege = 10000 Schlaege, danach abbrechen
+        for page in 1..=20 {
+            let path = format!("{}/{}/strokes?page={}", RESULT, external_id, page);
+            match self.api_get(&path) {
+                Ok(v) => {
+                    let page_data = v["data"]
+                        .as_array()
+                        .or_else(|| v["strokes"].as_array())
+                        .or_else(|| v.as_array());
+                    match page_data {
+                        Some(arr) if !arr.is_empty() => {
+                            let n = arr.len();
+                            out.extend(arr.iter().cloned());
+                            if n < 500 {
+                                break;
+                            }
+                        }
+                        _ => break,
+                    }
+                }
+                Err(_) => break, // keine Schlagdaten fuer diese Aufnahme
+            }
+        }
+        out
+    }
 }
 
 impl Connector for Concept2Connector {
@@ -239,6 +272,8 @@ impl Connector for Concept2Connector {
                 msg: format!("unlesbares date: '{}'", date_raw),
             }
         })?;
+        let strokes = self.fetch_strokes(external_id);
+        let (agg, samples) = aggregate_strokes(&strokes);
         Ok(Detail {
             external_id: external_id.to_string(),
             hash: hash.clone(),
@@ -263,10 +298,66 @@ impl Connector for Concept2Connector {
                 avg_power_w: v["average_power"].as_f64().or(v["power"].as_f64()),
                 energy_j: v["energy"].as_f64(),
                 calories_kcal: v["calories"].as_f64(),
+                stroke_length_cm: agg.0,
+                peak_force_n: agg.1,
+                peak_force_position_pct: agg.2,
             }),
             strength_sets: vec![],
+            samples,
         })
     }
+}
+
+/// Aggregiert Schlagdaten zu Mittelwerten und baut activity_samples-Zeilen.
+/// Annahmen zu Einheiten (laut API-Referenzen): strokeLength in m, peakForce
+/// in N, peakForcePosition in Prozent der Drive-Phase, p = Pace in ms/500m.
+/// Rueckgabe: ((avg_stroke_length_cm, avg_peak_force_n, avg_peak_pos_pct), samples).
+fn aggregate_strokes(strokes: &[Value]) -> ((Option<f64>, Option<f64>, Option<f64>), Vec<SampleData>) {
+    let mut samples = Vec::new();
+    let (mut len_sum, mut len_n) = (0.0, 0usize);
+    let (mut force_sum, mut force_n) = (0.0, 0usize);
+    let (mut pos_sum, mut pos_n) = (0.0, 0usize);
+    for (i, s) in strokes.iter().enumerate() {
+        let seq = i as i64 + 1;
+        let ts = s["ts"]
+            .as_i64()
+            .and_then(chrono::DateTime::from_timestamp_millis)
+            .map(|d| d.to_rfc3339());
+        let mut push = |field: &str, value: Option<f64>, unit: &str| {
+            if let Some(v) = value {
+                samples.push(SampleData {
+                    seq,
+                    ts: ts.clone(),
+                    field: field.to_string(),
+                    value: v,
+                    unit: Some(unit.to_string()),
+                });
+            }
+        };
+        let pace = s["p"].as_f64().map(|ms| ms / 1000.0);
+        let watts = s["watts"].as_f64();
+        let spm = s["spm"].as_f64();
+        let hr = s["hr"].as_f64();
+        let len_cm = s["strokeLength"].as_f64().map(|m| m * 100.0);
+        let force = s["peakForce"].as_f64();
+        let pos = s["peakForcePosition"].as_f64();
+        if let Some(l) = len_cm { len_sum += l; len_n += 1; }
+        if let Some(f) = force { force_sum += f; force_n += 1; }
+        if let Some(p) = pos { pos_sum += p; pos_n += 1; }
+        push("erg_pace_s500", pace, "s/500m");
+        push("erg_power_w", watts, "W");
+        push("erg_spm", spm, "1/min");
+        push("erg_hr", hr, "1/min");
+        push("erg_stroke_len_cm", len_cm, "cm");
+        push("erg_peak_force_n", force, "N");
+        push("erg_peak_pos_pct", pos, "%");
+    }
+    let agg = (
+        if len_n > 0 { Some(len_sum / len_n as f64) } else { None },
+        if force_n > 0 { Some(force_sum / force_n as f64) } else { None },
+        if pos_n > 0 { Some(pos_sum / pos_n as f64) } else { None },
+    );
+    (agg, samples)
 }
 
 /// Concept2-Dauer "H:MM:SS.s" oder "MM:SS.s" in Sekunden.

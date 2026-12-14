@@ -331,6 +331,7 @@ impl Connector for StravaConnector {
             raw_payload: raw,
             erg: None,
             strength_sets: vec![],
+            samples: vec![],
             activity: NewActivity {
                 start_time: v["start_date"].as_str().unwrap_or("").to_string(),
                 duration_s: v["elapsed_time"]
