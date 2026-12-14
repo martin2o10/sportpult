@@ -152,3 +152,20 @@ fn sha256_bekannter_wert() {
         "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
     );
 }
+
+#[test]
+fn erg_detail_hat_technikfelder() {
+    // Migration 0007 (Issue #4 3.4): nullable Technikwerte aus den
+    // Concept2-Schlagdaten.
+    let conn = db::open_in_memory().unwrap();
+    let cols: Vec<String> = conn
+        .prepare("PRAGMA table_info(erg_detail)")
+        .unwrap()
+        .query_map([], |r| r.get(1))
+        .unwrap()
+        .map(|c| c.unwrap())
+        .collect();
+    for c in ["stroke_length_cm", "peak_force_n", "peak_force_position_pct"] {
+        assert!(cols.iter().any(|x| x == c), "Spalte fehlt: {}", c);
+    }
+}
