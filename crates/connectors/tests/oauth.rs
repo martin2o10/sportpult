@@ -86,7 +86,8 @@ fn strava_refresh_rotiert_und_meldet_neue_tokens_zur_persistierung() {
         Some("at-alt".to_string()),
         Some("rt-0".to_string()),
         Some(Utc::now() - Duration::hours(1)),
-    );
+    )
+        .with_api_base(sportpult_connectors::strava::API_NEU);
     c1.list(window()).unwrap();
     let rot1 = c1.rotated_tokens().expect("Rotation meldet Tokens");
     assert_eq!(rot1.access_token, "at-1");
@@ -100,7 +101,8 @@ fn strava_refresh_rotiert_und_meldet_neue_tokens_zur_persistierung() {
         Some(rot1.access_token.clone()),
         Some(rot1.refresh_token.clone()),
         Some(Utc::now() - Duration::hours(1)),
-    );
+    )
+        .with_api_base(sportpult_connectors::strava::API_NEU);
     c2.list(window()).unwrap();
     let rot2 = c2.rotated_tokens().unwrap();
     assert_eq!(rot2.access_token, "at-2", "zweiter Refresh nutzt rotiertes rt-1");
@@ -132,7 +134,8 @@ fn strava_401_wird_einmalig_refresht_und_wiederholt() {
         Some("at-abgelaufen".to_string()),
         Some("rt-0".to_string()),
         Some(Utc::now() - Duration::hours(7)),
-    );
+    )
+        .with_api_base(sportpult_connectors::strava::API_NEU);
     let refs = c.list(window()).unwrap();
     assert_eq!(refs.len(), 1, "401 fuehrte zu Refresh + erfolgreichem Retry");
     assert_eq!(refs[0].external_id, "1");

@@ -1,4 +1,5 @@
-//! Strava-Connector (M3): OAuth 2.0, Basis-URL api-v3.strava.com (ab 04.01.2027).
+//! Strava-Connector (M3): OAuth 2.0. Basis-URL bis 03.01.2027 www.strava.com/api/v3,
+//! ab 04.01.2027 api-v3.strava.com (W13, siehe `api_basis`).
 //! Rate-Limits: 100 Requests pro 15 Minuten und 1000 pro Tag. Nur lesend.
 
 use std::cell::RefCell;
@@ -14,7 +15,27 @@ use sportpult_sync::{ActivityRef, Connector, Detail, NewActivity, RotatedTokens,
 
 use crate::http::{HttpClient, HttpError};
 
-const API: &str = "https://api-v3.strava.com";
+/// Bisherige API-Basis, gilt bis einschliesslich 03.01.2027.
+pub const API_ALT: &str = "https://www.strava.com/api/v3";
+/// Neue API-Basis laut Strava-Ankuendigung, gilt ab 04.01.2027 (W13).
+pub const API_NEU: &str = "https://api-v3.strava.com";
+/// Stichtag der Umstellung: 04.01.2027, 00:00 UTC. Die Uhrzeit nennt die
+/// Ankuendigung nicht (soweit bekannt); vor dem Stichtag gegen die aktuelle
+/// Strava-Doku pruefen und notfalls hier oder per `with_api_base` anpassen.
+pub const API_NEU_AB: (i32, u32, u32) = (2027, 1, 4);
+
+/// API-Basis fuer den Zeitpunkt `now`: vor dem Stichtag [`API_ALT`], ab dem
+/// Stichtag [`API_NEU`]. Der OAuth-Endpunkt ist davon nicht betroffen.
+pub fn api_basis(now: DateTime<Utc>) -> &'static str {
+    let (j, m, t) = API_NEU_AB;
+    let stichtag = chrono::NaiveDate::from_ymd_opt(j, m, t)
+        .and_then(|d| d.and_hms_opt(0, 0, 0))
+        .map(|d| d.and_utc());
+    match stichtag {
+        Some(s) if now >= s => API_NEU,
+        _ => API_ALT,
+    }
+}
 const OAUTH_TOKEN: &str = "https://www.strava.com/oauth/token";
 const ACTIVITIES: &str = "/athlete/activities";
 const ACTIVITY: &str = "/activities";
@@ -77,6 +98,8 @@ pub struct StravaConnector {
     rotated: RefCell<Option<RotatedTokens>>,
     rate: RateLimiter,
     max_retries: u32,
+    /// Feste API-Basis (Konfiguration/Tests). None = datumsabhaengig per `api_basis`.
+    api_base: Option<String>,
 }
 
 /// Debug zeigt niemals Secrets (Review P7).
@@ -107,7 +130,22 @@ impl StravaConnector {
             rotated: RefCell::new(None),
             rate: RateLimiter::new(),
             max_retries: 3,
+            api_base: None,
         }
+    }
+
+    /// API-Basis fest vorgeben statt sie aus dem Datum abzuleiten (z. B. wenn
+    /// Strava den Stichtag verschiebt). Ohne abschliessenden Schraegstrich.
+    pub fn with_api_base(mut self, base: impl Into<String>) -> Self {
+        self.api_base = Some(base.into().trim_end_matches('/').to_string());
+        self
+    }
+
+    /// Basis, die dieser Connector jetzt verwendet.
+    pub fn api_base(&self) -> String {
+        self.api_base
+            .clone()
+            .unwrap_or_else(|| api_basis(Utc::now()).to_string())
     }
 
     /// Token sicherstellen: gueltiges Access-Token nutzen, sonst per Refresh erneuern.
@@ -176,7 +214,7 @@ impl StravaConnector {
 
     fn api_get(&self, path_and_query: &str) -> Result<Value, SyncError> {
         let mut token = self.ensure_token()?;
-        let url = format!("{}{}", API, path_and_query);
+        let url = format!("{}{}", self.api_base(), path_and_query);
         let mut attempt = 0;
         let mut did_refresh_on_401 = false;
         loop {

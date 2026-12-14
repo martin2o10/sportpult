@@ -92,7 +92,8 @@ fn strava_refresh_then_list_and_detail() {
         None,
         Some("rt-0".to_string()),
     None,
-    );
+    )
+        .with_api_base(sportpult_connectors::strava::API_NEU);
     let refs = c.list(window()).unwrap();
     assert_eq!(refs.len(), 1);
     assert_eq!(refs[0].external_id, "555");
