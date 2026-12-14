@@ -23,6 +23,7 @@ const EXPECTED_TABLES: &[&str] = &[
     "source_priority",
     "merge_review",
     "raw_payload_history",
+    "app_meta",
 ];
 
 #[test]

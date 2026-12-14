@@ -27,7 +27,7 @@ const expected = [
   'raw_payload_history', 'sync_state', 'erg_detail', 'strength_set',
   'exercise', 'exercise_alias', 'daily_health', 'activity_samples',
   'goals', 'guidelines', 'planned_workouts', 'insight', 'chat_message',
-  'secret_store', 'source_priority', 'merge_review',
+  'secret_store', 'source_priority', 'merge_review', 'app_meta',
 ];
 const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((r) => r.name);
 const missing = expected.filter((t) => !tables.includes(t));

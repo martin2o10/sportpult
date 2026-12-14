@@ -3,6 +3,7 @@
   --hintergrund: #f6f8fa;
   --akzent: #1f6feb;
   --karte: #ffffff;
+  --linie: #d8dee4;
 }
 
 * {
@@ -20,7 +21,7 @@ body {
 .kopf {
   padding: 1rem 1.5rem;
   background: var(--karte);
-  border-bottom: 1px solid #d8dee4;
+  border-bottom: 1px solid var(--linie);
 }
 
 .kopf h1 {
@@ -35,14 +36,15 @@ body {
 
 main {
   padding: 1.5rem;
-  max-width: 60rem;
+  max-width: 72rem;
 }
 
 section {
   background: var(--karte);
-  border: 1px solid #d8dee4;
+  border: 1px solid var(--linie);
   border-radius: 8px;
   padding: 1rem 1.25rem;
+  margin-bottom: 1rem;
 }
 
 #db-status {
@@ -50,8 +52,110 @@ section {
   overflow-wrap: anywhere;
 }
 
+.aktionen {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+button {
+  background: var(--akzent);
+  color: #fff;
+  border: none;
+  border-radius: 6px;
+  padding: 0.45rem 0.9rem;
+  font-size: 0.95rem;
+  cursor: pointer;
+}
+
+button:hover {
+  filter: brightness(1.1);
+}
+
+select,
+input[type="text"] {
+  padding: 0.4rem 0.6rem;
+  border: 1px solid var(--linie);
+  border-radius: 6px;
+  font-size: 0.95rem;
+}
+
+.table-wrap {
+  overflow-x: auto;
+}
+
+table {
+  border-collapse: collapse;
+  width: 100%;
+  min-width: 34rem;
+}
+
+th,
+td {
+  text-align: left;
+  padding: 0.4rem 0.6rem;
+  border-bottom: 1px solid var(--linie);
+  white-space: nowrap;
+}
+
+.insights {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.insights li {
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--linie);
+  overflow-wrap: anywhere;
+}
+
+.insights button {
+  margin-right: 0.4rem;
+  font-size: 0.85rem;
+  padding: 0.25rem 0.6rem;
+}
+
+.chat-log {
+  max-height: 16rem;
+  overflow-y: auto;
+  border: 1px solid var(--linie);
+  border-radius: 6px;
+  padding: 0.5rem 0.75rem;
+  margin-bottom: 0.5rem;
+  background: var(--hintergrund);
+}
+
+.chat-log p {
+  margin: 0.25rem 0;
+  overflow-wrap: anywhere;
+}
+
+#chat-form {
+  display: flex;
+  gap: 0.5rem;
+}
+
+#chat-form input {
+  flex: 1;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+
 @media (max-width: 480px) {
   main {
     padding: 1rem;
+  }
+
+  .aktionen {
+    flex-direction: column;
+    align-items: stretch;
   }
 }
