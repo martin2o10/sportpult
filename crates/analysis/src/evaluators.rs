@@ -21,6 +21,20 @@ fn de0(x: f64) -> String {
     format!("{:.0}", x).replace('.', ",")
 }
 
+/// Sekunden als m:ss, z. B. 300 -> "5:00".
+fn mmss(total_s: f64) -> String {
+    let s = total_s.round() as i64;
+    format!("{}:{:02}", s / 60, s % 60)
+}
+
+/// Pace in Sekunden pro km; None ohne Strecke.
+pub fn pace_s_per_km(duration_s: f64, distance_m: Option<f64>) -> Option<f64> {
+    match distance_m {
+        Some(d) if d > 0.0 => Some(duration_s / (d / 1000.0)),
+        _ => None,
+    }
+}
+
 pub struct ActivityRow {
     pub id: i64,
     pub start_time: String,
@@ -89,12 +103,15 @@ fn evaluate_run(conn: &Connection, a: &ActivityRow, now: DateTime<Utc>) -> Resul
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
     let km = a.distance_m.unwrap_or(0.0) / 1000.0;
-    let pace = if km > 0.0 { a.duration_s / 1000.0 / km } else { 0.0 };
+    // Pace = Dauer in Sekunden / km; Ausgabe als min:s pro km.
+    let pace_s = pace_s_per_km(a.duration_s, a.distance_m);
+    let pace_txt = pace_s.map(mmss).unwrap_or_else(|| "-".to_string());
     let is_longest = a.distance_m.map(|d| d >= longest_m).unwrap_or(false);
     let basis = json!({
         "distance_km": de1(km),
         "duration_s": a.duration_s,
-        "pace_min_per_km": de1(pace),
+        "pace_min_per_km": pace_txt,
+        "pace_s_per_km": pace_s.map(|p| p.round()),
         "elevation_m": a.elevation_gain_m,
         "avg_hr": a.avg_heart_rate,
         "runs_last_6_weeks": count,
@@ -105,7 +122,7 @@ fn evaluate_run(conn: &Connection, a: &ActivityRow, now: DateTime<Utc>) -> Resul
         "Lauf ueber {} km in {} min (Schnitt {} min/km), {} Hoehenmeter. In den letzten 6 Wochen {} Laeufe mit {} km gesamt.",
         de1(km),
         de0(a.duration_s / 60.0),
-        de1(pace),
+        pace_txt,
         de0(a.elevation_gain_m.unwrap_or(0.0)),
         count,
         de1(total_m / 1000.0)
@@ -185,14 +202,22 @@ fn evaluate_erg(conn: &Connection, a: &ActivityRow, _now: DateTime<Utc>) -> Resu
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?)),
         )
         .optional()?;
-    // Historie: letzte 4 Erg-Einheiten vor dieser (Split, Watt, Peak-Kraft)
+    // Historie: nur vergleichbare Erg-Einheiten (Faktencheck 20.12.2026,
+    // docs/sportwissen.md E6). Eine lockere Einheit wird nicht mit Intervallen
+    // oder Tests verglichen: Dauer +-20 %, Schlagzahl +-2/min und Drag +-10
+    // (die beiden letzten nur, wenn beide Werte vorliegen). Hoechstens 4.
+    let rate_now: Option<f64> = erg.as_ref().and_then(|e| e.4);
+    let drag_now: Option<f64> = erg.as_ref().and_then(|e| e.2);
     let mut stmt = conn.prepare(
         "SELECT e.split_500m_s, e.avg_power_w, e.peak_force_n FROM erg_detail e JOIN activity ac ON ac.id = e.activity_id
          WHERE ac.sport_type = 'rowing' AND ac.start_time < ?1 AND e.split_500m_s IS NOT NULL
+           AND ac.duration_s BETWEEN ?2 * 0.8 AND ?2 * 1.2
+           AND (?3 IS NULL OR e.stroke_rate_avg IS NULL OR ABS(e.stroke_rate_avg - ?3) <= 2)
+           AND (?4 IS NULL OR e.drag_factor IS NULL OR ABS(e.drag_factor - ?4) <= 10)
          ORDER BY ac.start_time DESC LIMIT 4",
     )?;
     let hist: Vec<(f64, Option<f64>, Option<f64>)> = stmt
-        .query_map(params![a.start_time], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .query_map(params![a.start_time, a.duration_s, rate_now, drag_now], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
         .collect::<Result<_, _>>()?;
     // Pace-Konstanz aus den Logbook-Schlagdaten (erg_pace_s500 je Schlag).
     let paces: Vec<f64> = conn
@@ -223,6 +248,7 @@ fn evaluate_erg(conn: &Connection, a: &ActivityRow, _now: DateTime<Utc>) -> Resu
         "peak_force_n": erg.as_ref().and_then(|e| e.6),
         "peak_force_position_pct": erg.as_ref().and_then(|e| e.7),
         "previous_splits_500m_s": hist.iter().map(|h| h.0).collect::<Vec<_>>(),
+        "vergleich": "aehnliche Einheiten: Dauer +-20 %, Schlagzahl +-2, Drag +-10",
     });
     let mut v = format!("Erg ueber {} km in {} min.", de1(dist_km), de0(a.duration_s / 60.0));
     if let Some((split, power, drag, strokes, rate, len_cm, force_n, pos_pct)) = &erg {
@@ -233,14 +259,16 @@ fn evaluate_erg(conn: &Connection, a: &ActivityRow, _now: DateTime<Utc>) -> Resu
                 let delta = s - prev;
                 if delta.abs() >= 0.5 {
                     v.push_str(&format!(
-                        " ({} s {} als der Schnitt der letzten {} Einheiten)",
+                        " ({} s {} als der Schnitt der letzten {} aehnlichen Einheiten)",
                         de1(delta.abs()),
                         if delta < 0.0 { "schneller" } else { "langsamer" },
                         hist.len()
                     ));
                 } else {
-                    v.push_str(&format!(" (wie der Schnitt der letzten {} Einheiten)", hist.len()));
+                    v.push_str(&format!(" (wie der Schnitt der letzten {} aehnlichen Einheiten)", hist.len()));
                 }
+            } else {
+                v.push_str(" Keine vergleichbare fruehere Einheit (Dauer +-20 %, Schlagzahl +-2, Drag +-10).");
             }
         }
         if let Some(p) = power {
@@ -253,7 +281,7 @@ fn evaluate_erg(conn: &Connection, a: &ActivityRow, _now: DateTime<Utc>) -> Resu
             v.push_str(&format!(" Leistung {} W.", de0(*p)));
             if let Some(pa) = prev_avg {
                 let delta = p - pa;
-                v.push_str(&format!(" ({} W zur mittleren Leistung der letzten {} Einheiten)", if delta >= 0.0 { format!("+{}", de0(delta)) } else { de0(delta) }, hist.len()));
+                v.push_str(&format!(" ({} W zur mittleren Leistung der letzten {} aehnlichen Einheiten)", if delta >= 0.0 { format!("+{}", de0(delta)) } else { de0(delta) }, hist.len()));
             }
         }
         if let Some(d) = drag {
@@ -266,8 +294,9 @@ fn evaluate_erg(conn: &Connection, a: &ActivityRow, _now: DateTime<Utc>) -> Resu
             v.push_str(&format!(" Schlagfrequenz {}/min.", de0(*r)));
         }
         if let Some(sd) = pace_sd {
-            let note = if sd <= 3.0 { "gleichmaessig" } else if sd <= 6.0 { "leicht schwankend" } else { "stark schwankend" };
-            v.push_str(&format!(" Pace-Streuung {} s/500 m ueber {} Schlaege, {}.", de1(sd), paces.len(), note));
+            // Nur Beobachtung, keine Wertung: fuer feste Schwellen gibt es keine
+            // Quelle, und bei Intervallen zaehlen Pausenschlaege mit.
+            v.push_str(&format!(" Pace-Streuung {} s/500 m ueber {} Schlaege.", de1(sd), paces.len()));
         }
         if let Some(hr) = a.avg_heart_rate {
             v.push_str(&format!(" Puls im Schnitt {}.", hr));
@@ -275,18 +304,14 @@ fn evaluate_erg(conn: &Connection, a: &ActivityRow, _now: DateTime<Utc>) -> Resu
         // Technikwerte kommen NICHT aus dem Concept2-Logbook (dessen
         // Schlagdaten haben nur Zeit, Strecke, Pace, Schlagzahl, Puls), sondern
         // nur aus einer spaeteren PM5-Bluetooth-Quelle. Bis dahin bleiben diese
-        // Felder leer und der Block wird uebersprungen. Referenzbereiche sind
-        // oeffentlich (Kleshnev): Peak-Position 40-45 % der Drive-Phase,
-        // Zuglaenge 135-145 cm als Entwicklungsziel.
+        // Felder leer und der Block wird uebersprungen.
+        // Keine Absolut-Zielbereiche (Faktencheck 20.12.2026): Concept2 sagt,
+        // es gibt keine perfekte Zuglaenge (abhaengig von Groesse, Beinlaenge,
+        // Beweglichkeit), und fuer die Peak-Position fand sich keine belastbare
+        // Quelle. Spitzenkraft haengt von Leistung und Schlagzahl ab. Deshalb
+        // nur Werte nennen und mit aehnlichen eigenen Einheiten vergleichen.
         if let Some(l) = len_cm {
-            let note = if (135.0..=145.0).contains(l) {
-                "im Zielbereich 135-145 cm".to_string()
-            } else if *l < 135.0 {
-                format!("unter dem Zielbereich 135-145 cm ({} cm)", de1(*l))
-            } else {
-                format!("ueber dem Zielbereich 135-145 cm ({} cm)", de1(*l))
-            };
-            v.push_str(&format!(" Zuglaenge {} cm, {}.", de1(*l), note));
+            v.push_str(&format!(" Zuglaenge {} cm.", de1(*l)));
         }
         if let Some(f) = force_n {
             let prev_force = if hist.is_empty() {
@@ -295,20 +320,14 @@ fn evaluate_erg(conn: &Connection, a: &ActivityRow, _now: DateTime<Utc>) -> Resu
                 let forces: Vec<f64> = hist.iter().filter_map(|h| h.2).collect();
                 if forces.is_empty() { None } else { Some(forces.iter().sum::<f64>() / forces.len() as f64) }
             };
-            v.push_str(&format!(" Maximalkraft {} N.", de0(*f)));
+            v.push_str(&format!(" Spitzenkraft {} N.", de0(*f)));
             if let Some(pf) = prev_force {
                 let delta = f - pf;
-                v.push_str(&format!(" ({} N zur mittleren Maximalkraft der letzten {} Einheiten)", if delta >= 0.0 { format!("+{}", de0(delta)) } else { de0(delta) }, hist.len()));
+                v.push_str(&format!(" ({} N zur mittleren Spitzenkraft der letzten {} aehnlichen Einheiten)", if delta >= 0.0 { format!("+{}", de0(delta)) } else { de0(delta) }, hist.len()));
             }
         }
         if let Some(p) = pos_pct {
-            let note = if (40.0..=45.0).contains(p) {
-                "im Referenzbereich 40-45 % (Kleshnev)".to_string()
-            } else {
-                format!("ausserhalb des Referenzbereichs 40-45 % (Kleshnev), {} %", de1(*p))
-            };
-            v.push_str(&format!(" Peak-Position {} %.", de1(*p)));
-            v.push_str(&format!(" ({})", note));
+            v.push_str(&format!(" Peak-Position {} % des Zugs.", de1(*p)));
         }
     }
     v.push_str(&ziel_hinweis(conn, "rowing"));
