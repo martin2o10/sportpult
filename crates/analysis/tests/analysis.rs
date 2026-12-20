@@ -152,12 +152,14 @@ fn erg_pace_streuung_aus_logbook_schlagdaten() {
         .unwrap();
     }
     let res = AnalysisEngine::new(&conn).analyze(a1, now()).unwrap().unwrap();
-    assert!(res.verdict.contains("Pace-Streuung 2,0 s/500 m ueber 40 Schlaege, gleichmaessig"), "Verdict: {}", res.verdict);
+    assert!(res.verdict.contains("Pace-Streuung 2,0 s/500 m ueber 40 Schlaege."), "Verdict: {}", res.verdict);
+    // keine unbelegte Wertung der Streuung
+    assert!(!res.verdict.contains("gleichmaessig"), "Verdict: {}", res.verdict);
     assert!(!res.verdict.contains("Zuglaenge"), "keine Technikwerte ohne PM5-Quelle: {}", res.verdict);
 }
 
 #[test]
-fn erg_technikwerte_werden_mit_referenzbereichen_bewertet() {
+fn erg_technikwerte_ohne_absolute_zielbereiche() {
     let conn = db::open_in_memory().unwrap();
     let a1 = insert_activity(&conn, 1, "2026-12-10T08:00:00Z", "rowing", Some(2000.0));
     let a2 = insert_activity(&conn, 2, "2026-12-14T08:00:00Z", "rowing", Some(2000.0));
@@ -180,9 +182,12 @@ fn erg_technikwerte_werden_mit_referenzbereichen_bewertet() {
     let res = engine.analyze(a2, now()).unwrap().unwrap();
 
     assert!(res.verdict.contains("Peak-Position 42,0 %"), "{}", res.verdict);
-    assert!(res.verdict.contains("40-45 %"), "{}", res.verdict);
     assert!(res.verdict.contains("Zuglaenge 140,0 cm"), "{}", res.verdict);
-    assert!(res.verdict.contains("Zielbereich 135-145 cm"), "{}", res.verdict);
+    // Faktencheck 20.12.2026: keine Zielbereiche ohne Quelle
+    assert!(!res.verdict.contains("Zielbereich"), "{}", res.verdict);
+    assert!(!res.verdict.contains("Referenzbereich"), "{}", res.verdict);
+    assert!(!res.verdict.contains("Kleshnev"), "{}", res.verdict);
+    assert!(res.verdict.contains("Spitzenkraft 430 N"), "{}", res.verdict);
     assert!(res.verdict.contains("+30 N"), "Kraft-Delta fehlt: {}", res.verdict);
     assert_eq!(res.basis["peak_force_position_pct"], 42.0);
 }
@@ -286,4 +291,48 @@ fn geloeschte_aktivitaet_wird_uebersprungen() {
     let report = engine.analyze_new(&[99], now()).unwrap();
     assert!(report.results.is_empty());
     assert_eq!(report.skipped, vec![99]);
+}
+
+#[test]
+fn lauf_pace_in_minuten_pro_km() {
+    let conn = db::open_in_memory().unwrap();
+    // 5 km in 25:00 -> 5:00 min/km (Faktencheck 20.12.2026: vorher /1000 statt /60)
+    let id = insert_activity(&conn, 1, "2026-12-14T08:00:00Z", "running", Some(5000.0));
+    conn.execute("UPDATE activity SET duration_s = 1500 WHERE id = ?1", params![id]).unwrap();
+    let res = AnalysisEngine::new(&conn).analyze(id, now()).unwrap().unwrap();
+    assert!(res.verdict.contains("Schnitt 5:00 min/km"), "Verdict: {}", res.verdict);
+    assert_eq!(res.basis["pace_min_per_km"], "5:00");
+    assert_eq!(res.basis["pace_s_per_km"], 300.0);
+
+    // 42,195 km in 4:00:00 -> 5:41 min/km
+    let id2 = insert_activity(&conn, 2, "2026-12-14T09:00:00Z", "running", Some(42195.0));
+    conn.execute("UPDATE activity SET duration_s = 14400 WHERE id = ?1", params![id2]).unwrap();
+    let res2 = AnalysisEngine::new(&conn).analyze(id2, now()).unwrap().unwrap();
+    assert_eq!(res2.basis["pace_min_per_km"], "5:41");
+}
+
+#[test]
+fn erg_vergleicht_nur_mit_aehnlichen_einheiten() {
+    let conn = db::open_in_memory().unwrap();
+    // a1: kurze Intervall-/Testeinheit (10 min, Schlagzahl 30), a2: lockere Stunde (Schlagzahl 20)
+    let a1 = insert_activity(&conn, 1, "2026-12-10T08:00:00Z", "rowing", Some(3000.0));
+    conn.execute("UPDATE activity SET duration_s = 600 WHERE id = ?1", params![a1]).unwrap();
+    let a2 = insert_activity(&conn, 2, "2026-12-14T08:00:00Z", "rowing", Some(12000.0));
+    conn.execute(
+        "INSERT INTO erg_detail (activity_id, source, external_id, distance_m, duration_s, stroke_rate_avg, drag_factor, split_500m_s, avg_power_w)
+         VALUES (1, 'concept2', 'e1', 3000, 600, 30, 125, 100, 280)",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO erg_detail (activity_id, source, external_id, distance_m, duration_s, stroke_rate_avg, drag_factor, split_500m_s, avg_power_w)
+         VALUES (2, 'concept2', 'e2', 12000, 3600, 20, 125, 150, 104)",
+        [],
+    )
+    .unwrap();
+    let res = AnalysisEngine::new(&conn).analyze(a2, now()).unwrap().unwrap();
+    assert!(res.verdict.contains("Keine vergleichbare fruehere Einheit"), "Verdict: {}", res.verdict);
+    assert!(!res.verdict.contains("langsamer"), "lockere Einheit darf nicht gegen Test verglichen werden: {}", res.verdict);
+    assert!(!res.verdict.contains("W zur mittleren Leistung"), "Verdict: {}", res.verdict);
+    assert_eq!(res.basis["previous_splits_500m_s"].as_array().unwrap().len(), 0);
 }
