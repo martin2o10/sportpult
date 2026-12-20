@@ -128,6 +128,32 @@ fn erg_fortschritt_vergleicht_mit_letzter_einheit() {
     assert!(res.verdict.contains("200 W"), "Verdict: {}", res.verdict);
     assert!(res.verdict.contains("+20 W"), "Delta zur Vorwoche fehlt: {}", res.verdict);
     assert_eq!(res.basis["previous_splits_500m_s"][0], 140.0);
+    assert!(res.verdict.contains("8,0 s schneller"), "Split-Vergleich fehlt: {}", res.verdict);
+    assert_eq!(res.basis["technik_quelle"], "nur PM5-Bluetooth");
+}
+
+#[test]
+fn erg_pace_streuung_aus_logbook_schlagdaten() {
+    let conn = db::open_in_memory().unwrap();
+    let a1 = insert_activity(&conn, 1, "2026-12-14T08:00:00Z", "rowing", Some(2000.0));
+    conn.execute(
+        "INSERT INTO erg_detail (activity_id, source, external_id, distance_m, duration_s, split_500m_s, avg_power_w)
+         VALUES (?1, 'concept2', 'erg-1', 2000, 480, 120, 203)",
+        params![a1],
+    )
+    .unwrap();
+    // 40 synthetische Schlaege abwechselnd 118/122 s/500 m -> Streuung 2,0 s
+    for i in 0..40 {
+        let p = if i % 2 == 0 { 118.0 } else { 122.0 };
+        conn.execute(
+            "INSERT INTO activity_samples (activity_id, seq, field, value, unit) VALUES (?1, ?2, 'erg_pace_s500', ?3, 's/500m')",
+            params![a1, i + 1, p],
+        )
+        .unwrap();
+    }
+    let res = AnalysisEngine::new(&conn).analyze(a1, now()).unwrap().unwrap();
+    assert!(res.verdict.contains("Pace-Streuung 2,0 s/500 m ueber 40 Schlaege, gleichmaessig"), "Verdict: {}", res.verdict);
+    assert!(!res.verdict.contains("Zuglaenge"), "keine Technikwerte ohne PM5-Quelle: {}", res.verdict);
 }
 
 #[test]
