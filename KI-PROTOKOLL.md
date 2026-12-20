@@ -1,16 +1,17 @@
 # KI-Protokoll Sportpult
 
-Dieses Protokoll ist die zentrale Uebergabe-Stelle fuer alle KI-Sessions, die an diesem Repo arbeiten. **Vibe (inkl. Vibe Code) ist die Master-Instanz dieses Projekts und alleiniger Autor dieses Protokolls.** Andere KI-Sessionen (z. B. Claude fuer Reviews und Analysen) lesen es, schreiben es aber nicht selbst.
+Dieses Protokoll ist die zentrale Uebergabe-Stelle fuer alle KI-Sessions, die an diesem Repo arbeiten. **Seit 2026-12-20 fuehrt Claude (Claude Code) die Entwicklung und pflegt dieses Protokoll (Entscheidung von Martin).** Vorher war Vibe die Master-Instanz; die aelteren Eintraege bleiben unveraendert.
 
 ## Rollen
 
-- **Vibe / Vibe Code (Master):** pflegt dieses Protokoll fort, kuratiert die Issues, fuehrt die Uebergaben und entscheidet ueber die Reihenfolge der Arbeit.
-- **Andere KI-Sessionen (z. B. Claude):** lesen dieses Protokoll vor Beginn ihrer Aufgabe vollstaendig. Ihre Erkenntnisse und Vorschlaege fliessen ueber Martin, PR-Kommentare oder Issues zurueck; der Master arbeitet sie ein.
+- **Claude / Claude Code (fuehrend, seit 2026-12-20):** pflegt dieses Protokoll fort, kuratiert die Issues, setzt um und schlaegt die Reihenfolge der Arbeit vor. Aenderungen am Repo (Branches, PRs, Issues, Kommentare) nur mit Martins ausdruecklicher Freigabe; gemergt wird von Martin.
+- **Andere KI-Sessionen (z. B. Vibe):** lesen dieses Protokoll vor Beginn ihrer Aufgabe vollstaendig und duerfen Eintraege anhaengen, wenn Martin sie beauftragt hat.
+- **Martin:** entscheidet, gibt frei und merged.
 
 ## Regeln
 
 1. **Vor Beginn jeder Arbeit:** dieses Protokoll vollstaendig lesen, inklusive dem juengsten Eintrag unten.
-2. **Eintraege:** nur der Master haengt Eintraege an (am Ende jeder Session und bei wichtigen Zwischenstaenden). Nichts aelteres umschreiben; Korrekturen als neuen Eintrag mit Begruendung.
+2. **Eintraege:** jede arbeitende Session haengt am Ende und bei wichtigen Zwischenstaenden einen Eintrag an. Nichts aelteres umschreiben; Korrekturen als neuen Eintrag mit Begruendung.
 3. **Jeder Eintrag enthaelt:** Datum mit Uhrzeit, KI-System, was getan wurde (Commits, Branch, PR, Issue), welche Funde gemacht wurden und was als naechstes zu tun ist (klare Uebergabe an die naechste Session).
 4. Offene Punkte ausserdem in den Issues verankern (Issue #3: Fix-Auftrag aus dem Code-Review, Issue #4: Feature Aktivitaets-Analyse) und dort abhaken, sobald erledigt. Dieses Protokoll ist die Erzaehlung, die Issues sind die Arbeitslisten.
 5. **Keine Secrets, keine persoenlichen Gesundheitsdaten, keine Zugangsdaten** in diesem Protokoll, in Commits oder in Logs.
@@ -69,3 +70,11 @@ Dieses Protokoll ist die zentrale Uebergabe-Stelle fuer alle KI-Sessions, die an
 - Commits Phase 3: 42a1ed6 (0007), 905e54c (sync), ea110de (concept2 strokes), 4b282f0 (evaluator/tests), 94c2e7c (tauri/digest), Merge 52ac2b4. main-Spitze: 7cf3fbc.
 - Offen: Issue #4 bleibt offen bis Martins erstem echten Lauf (schliesst Martin selbst). W4 Garmin-Login erst beim echten Lauf verifizierbar. KI-Formulierung (Mistral BYO) fuer Analysen noch nicht angebunden (regelbasiert vollstaendig). Kein Spaeter-Button fuer Analysen (insight-Status-Schema kennt nur pending/accepted/dismissed).
 - Uebergabe an Martin: (a) Concept2-API-Key im Logbook holen und in der App hinterlegen, (b) Telegram-Bot ueber BotFather anlegen, Token in die App, (c) ersten Sync starten und pruefen, dass eine echte Erg-Analyse ankommt. Naechste Session: erster echter Garmin-Lauf, dann Issue #4 schliessen.
+
+### 2026-12-20, 14:10 UTC (Claude Code)
+- Rollenwechsel nach Martins Entscheidung: Claude fuehrt die Entwicklung und pflegt dieses Protokoll (Abschnitte Rollen/Regeln angepasst).
+- Vollpruefung des Repos (nur gelesen): Default-Branch main (3ed5723), PR #1/#2/#5 gemergt, alle Feature-Branches in main enthalten, CI gruen, 96 Tests gruen, keine Secrets oder Gesundheitsdaten in der Historie. Issue #3 im Code bestaetigt.
+- **Korrektur zum Eintrag vom 14.12., 16:16 UTC:** Die Concept2-Logbook-API liefert pro Schlag nur t (Zehntelsekunden), d (Dezimeter), p (Pace in Zehntelsekunden), spm und hr (log.concept2.com/developers/documentation, geprueft 2026-12-20). strokeLength, peakForce, peakForcePosition gibt es dort nicht; diese Werte kommen nur ueber eine spaetere PM5-Bluetooth-Anbindung. Ausserdem: Ergebnis-time ist eine Ganzzahl in Zehntelsekunden, date ist das Ende der Einheit, Puls steckt in heart_rate.average/max, Einzelergebnis und Schlagdaten liegen unter /users/me/results/{id}.
+- Branch fix/sync-concept2-ci (PR folgt): (1) Concept2-Connector nach Doku: Zeiteinheiten, Start = Ende - Dauer, Paginierung der Liste, Split und Watt berechnet (2,80/(s/m)^3), Schlagdaten als Pace/Watt/Schlagzahl/Puls; Technikfelder bleiben leer (nur PM5-Bluetooth). (2) Erg-Bewertung: Split gegen Historie, Pace-Streuung aus Schlagdaten, Puls; Technikblock nur bei vorhandenen Werten. (3) Tauri: Selbst-Blockade behoben (secret_value sperrte den Verbindungs-Mutex ein zweites Mal; betraf seit P6 jeden Sync, chat_ask und garmin_health_sync), gemeinsamer sync_pipeline fuer sync_run und Zeitplaner (Analyse + Push jetzt auch automatisch, rotierte Tokens werden in allen Sync-Wegen gesichert, Erst-Sync einer Quelle wird nicht analysiert), Quellenpruefung im Zeitplaner je Quelle. (4) CI testet jetzt auch sportpult-analysis und die Zeitplaner-Unit-Tests.
+- Offen: Issue #4 Checkboxen "KI optional" und "Spaeter"-Button sind abgehakt, aber nicht umgesetzt; OAuth-Flow fuer Concept2 fehlt in der App (Tokens von Hand); Issue #6 (Mistral -> Claude) offen; Spezifikation Trainingsplaene/Video offen.
+- Naechster Schritt: Martin merged den Fix-PR, dann erster echter Lauf mit Garmin und Concept2, danach Issue #6, dann Trainingsplaene.
