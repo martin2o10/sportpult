@@ -38,11 +38,31 @@ Urteile: **belegt** (Quelle stuetzt es), **Konvention** (verbreitete Trainerprax
 ### Kraft
 - Krafttraining verbessert Ausdauerleistung moderat, Maximalkrafttraining am staerksten [Berryman 2018].
 - Paralleles Ausdauertraining mindert Maximalkraft kaum, Faser-Hypertrophie leicht, eher bei Laufen als Rad [Lundberg 2022].
-- Fortschritt ueber geschaetztes 1RM (Epley, bis etwa 10 Wdh.) und Wiederholungs-Bestwerte messen, nicht nur ueber das Hoechstgewicht (noch nicht umgesetzt).
+- Fortschritt ueber geschaetztes 1RM (Epley, nur bis 10 Wdh.; Schaetzformeln sind unter 10 Wdh. deutlich genauer [LeSuer 1997]) und Wiederholungs-Bestwerte messen, nicht nur ueber das Hoechstgewicht (umgesetzt 2026-12-20).
 
 ### Mehrere Sportarten
 - Nur Einheiten gleicher Absicht vergleichen (locker, lang, Intervall, Test); dafuer braucht die Analyse den Planbezug.
 - Keine zwei harten Tage hintereinander, schwere Beinkraft nicht vor langem Lauf (Konvention).
+
+## Regeln der Analyse nach jeder Einheit (Stand 2026-12-20)
+
+Jede Analyse sagt "Gut" und "Besser machen", jeweils mit Bezug: Allgemein, Saisonziel (zeitlich begrenzt, z. B. Marathon mit Datum und Zielzeit) oder Richtung (dauerhaft, z. B. Trailrunning). Ziele liegen nur in der lokalen DB (Tabelle goals), nie im Repo.
+
+| Regel | Bezug | Wertung | Quelle |
+|---|---|---|---|
+| Laufumfang letzte 14 Tage gegen die 14 Tage davor: ueber +30 % "besser machen", 0 bis 30 % "gut"; nur ab 5 km Vergleichsbasis (eigene Festlegung) | Allgemein | ja | [Nielsen 2014] |
+| Laengster Lauf der letzten 6 Wochen | Allgemein | Einordnung | - |
+| Erg-Split schneller als aehnliche Einheiten (E6) | Allgemein | gut; langsamer nur als Info (ohne Plan unklar, ob gewollt) | - |
+| e1RM-Bestwert je Uebung (Epley, 1-10 Wdh.), Wiederholungs-Bestwert ohne Zusatzgewicht | Allgemein | gut | [LeSuer 1997] |
+| Saetze je Muskelgruppe (7 Tage) | Allgemein | nur Info, Zielmenge haengt vom Plan ab | - |
+| Laeufe pro Woche (4-Wochen-Schnitt) gegen 3; Rad/Erg zaehlen als Cross-Training gegen 2 | Saisonziel Lauf | ja | [FIRST] |
+| Anteil Laufzeit schneller als Zielpace (4 Wochen, ab 3 Laeufen): ueber 30 % "besser machen". Schneller als Wettkampfpace ist sicher nicht locker; der Anteil ist also eine Untergrenze fuer harte Zeit | Saisonziel Lauf | ja | [Stoeggl 2015] |
+| Pace gegen Zielpace der Einheit | Saisonziel | nur Info (ohne Plan unklar, ob locker oder schnell gewollt) | Rechnung |
+| Kraft parallel zum Ausdauerziel | Saisonziel | gut | [Berryman 2018] |
+| Wochenstunden und Trainingstage gegen den eigenen Rahmen | Saisonziel | nur bei Ueberschreitung | eigene Vorgabe |
+| Hoehenmeter heute und in 6 Wochen | Richtung Trail | nur Info; waehrend eines Lauf-Saisonziels hat dieses Vorrang | - |
+
+Bewusst noch nicht bewertet, weil der Planbezug fehlt: ob eine Einheit locker, lang, Intervall oder Test sein sollte; zwei harte Tage hintereinander; schwere Beinkraft vor dem langen Lauf; Pulszonen (Definition muss erst als Einstellung gewaehlt werden).
 
 ## Quellen
 - [C2-Damper] https://concept2.com/blog/what-damper-setting-should-i-use
@@ -62,3 +82,4 @@ Urteile: **belegt** (Quelle stuetzt es), **Konvention** (verbreitete Trainerprax
 - [Stoeggl 2015] https://pmc.ncbi.nlm.nih.gov/articles/PMC4621419/
 - [Berryman 2018] https://pubmed.ncbi.nlm.nih.gov/28459360/
 - [Lundberg 2022] https://pmc.ncbi.nlm.nih.gov/articles/PMC9474354
+- [LeSuer 1997] LeSuer et al., Accuracy of prediction equations for predicting 1RM performance, J Strength Cond Res 11(4), 1997: https://www.unm.edu/~rrobergs/478PredictionAccuracy.pdf
