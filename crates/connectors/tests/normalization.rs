@@ -144,12 +144,13 @@ fn concept2_datum_ortszeit_format_wird_nach_utc_geparst() {
         "https://log.concept2.com/api/users/me/results",
         vec![(
             200,
-            r#"{"data": [{"id": 9001, "date": "2026-02-25 08:00:00", "distance": 5000, "time": "0:19:30.5"}]}"#,
+            r#"{"data": [{"id": 9001, "date": "2026-02-25 08:19:30", "distance": 5000, "time": "0:19:30.5"}]}"#,
         )],
     );
     let c = Concept2Connector::new(Box::new(mock), "cid", Secret::new("cs"), None, Some("r0".to_string()), None);
     let refs = c.list(window()).unwrap();
-    assert_eq!(refs[0].start_time, "2026-02-25T08:00:00Z");
+    // date ist das Ende der Einheit; Start = Ende - 1170,5 s (gerundet auf Sekunden)
+    assert_eq!(refs[0].start_time, "2026-02-25T07:59:59Z");
     assert_eq!(refs[0].sport_type, "rowing");
 }
 

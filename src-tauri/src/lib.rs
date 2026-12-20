@@ -28,6 +28,19 @@ fn state_conn<'a>(
     Ok(inner.conn.lock().map_err(|e| e.to_string())?)
 }
 
+/// Liest ein Secret ueber eine bereits gesperrte Verbindung. Wer schon einen
+/// Guard aus state_conn haelt, MUSS diese Funktion nehmen: secret_value
+/// sperrt den (nicht reentranten) Mutex erneut und blockiert sonst fuer immer.
+fn secret_in(conn: &rusqlite::Connection, key: &str) -> Result<String, String> {
+    let store = secrets::default_store(conn);
+    store
+        .get(key)
+        .map_err(|e| e.to_string())?
+        .map(|s| s.expose().to_string())
+        .ok_or_else(|| format!("Secret '{}' ist nicht gesetzt", key))
+}
+
+/// Secret lesen, wenn noch KEIN Verbindungs-Guard gehalten wird.
 fn secret_value(app: &AppHandle, key: &str) -> Result<String, String> {
     let conn = state_conn(app)?;
     let store = secrets::default_store(&conn);
@@ -94,84 +107,127 @@ async fn sync_run(app: AppHandle, source: String) -> Result<serde_json::Value, S
         let _ = app2.emit("sync-progress", serde_json::json!({"source": src, "phase": "start"}));
         let result = (|| -> Result<serde_json::Value, String> {
             let conn = state_conn(&app2)?;
-            let connector = build_connector(&app2, &src)?;
-            let report = sportpult_sync::SyncEngine::new(&conn)
-                .sync_source(connector.as_ref(), &Default::default())
-                .map_err(|e| e.to_string())?;
-            // Rotierte OAuth-Tokens sofort lokal sichern (P8), nie loggen.
-            if let Some(rot) = connector.rotated_tokens() {
-                let store = secrets::default_store(&conn);
-                let prefix = connector.source();
-                let _ = store.set(&format!("{}_access_token", prefix), &Secret::new(rot.access_token));
-                let _ = store.set(&format!("{}_refresh_token", prefix), &Secret::new(rot.refresh_token));
-                if let Some(exp) = rot.expires_at {
-                    let _ = store.set(
-                        &format!("{}_token_expires_at", prefix),
-                        &Secret::new(exp.to_rfc3339()),
-                    );
-                }
-            }
-            let _ = app2.emit("sync-progress", serde_json::json!({"source": src, "phase": "merge"}));
-            let merge = sportpult_sync::MergeEngine::new(&conn).run().map_err(|e| e.to_string())?;
-            // Aktivitaets-Analyse nach jeder neuen Einheit (Issue #4), nach der
-            // Vereinigung, damit durch Merge geloeschte IDs uebersprungen werden.
-            let analysis = sportpult_analysis::AnalysisEngine::new(&conn)
-                .analyze_new(&report.new_ids, chrono::Utc::now())
-                .map_err(|e| e.to_string())?;
-            let pushed = analysis.results.iter().filter(|r| r.pushed).count();
-            // Push-Benachrichtigung per Telegram, nur wenn Token gesetzt und
-            // Tages-Budget nicht erschoepft; danach eine Sammel-Meldung
-            // (Laermschutz, Issue #4 3.6). Fehler beim Versand sind nicht fatal.
-            if pushed > 0 || analysis.overflow > 0 {
-                if let (Ok(token), Ok(chat_id)) = (
-                    secret_value(&app2, "telegram_bot_token"),
-                    secret_value(&app2, "telegram_chat_id"),
-                ) {
-                    if let Ok(chat_id) = chat_id.parse::<i64>() {
-                        use sportpult_digest::telegram::TelegramApi;
-                        let api = sportpult_digest::telegram::TelegramHttpClient::new(token);
-                        for r in analysis.results.iter().filter(|r| r.pushed) {
-                            let text = format!("Neue Einheit analysiert ({}):\n{}", r.kind, r.verdict);
-                            let _ = api.send_message(chat_id, &text, None);
-                        }
-                        if analysis.overflow > 0 {
-                            let _ = api.send_message(
-                                chat_id,
-                                &format!(
-                                    "Heute schon {} Analyse-Pushs. {} weitere Einheiten wurden analysiert und sind in der App einsehbar.",
-                                    pushed, analysis.overflow
-                                ),
-                                None,
-                            );
-                        }
-                    }
-                }
-            }
-            Ok(serde_json::json!({
-                "sync": {
-                    "source": report.source, "listed": report.listed, "new": report.new,
-                    "changed": report.changed, "unchanged": report.unchanged,
-                    "details_fetched": report.details_fetched, "upserted": report.upserted,
-                    "invalid": report.invalid, "failed": report.failed,
-                    "window_from": report.window_from, "window_to": report.window_to,
-                },
-                "merge": {
-                    "groups": merge.groups, "merged": merge.merged,
-                    "master_changed": merge.master_changed, "reviews": merge.reviews,
-                },
-                "analysis": {
-                    "analyzed": analysis.results.len(),
-                    "skipped": analysis.skipped,
-                    "pushed": pushed,
-                    "overflow": analysis.overflow,
-                }
-            }))
+            sync_pipeline(&app2, &conn, &src, false)
         })();
         let _ = app2.emit("sync-progress", serde_json::json!({"source": src, "phase": "done"}));
         result
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+
+/// Gemeinsamer Ablauf fuer manuellen Sync (sync_run) und Zeitplaner:
+/// Sync (30 oder 90 Tage), rotierte OAuth-Tokens sichern, Vereinigung,
+/// Aktivitaets-Analyse der neuen Einheiten und Telegram-Push (Issue #4).
+/// Beim allerersten erfolgreichen Sync einer Quelle wird nicht analysiert:
+/// das ist Altbestand und landet nur im Wochen-Digest (Laermschutz).
+fn sync_pipeline(
+    app: &AppHandle,
+    conn: &rusqlite::Connection,
+    src: &str,
+    extended: bool,
+) -> Result<serde_json::Value, String> {
+    let first_sync: bool = conn
+        .query_row(
+            "SELECT last_success_at FROM sync_state WHERE source = ?1",
+            rusqlite::params![src],
+            |r| r.get::<_, Option<String>>(0),
+        )
+        .ok()
+        .flatten()
+        .is_none();
+    let connector = build_connector(conn, src)?;
+    let engine = sportpult_sync::SyncEngine::new(conn);
+    let opts = sportpult_sync::SyncOptions::default();
+    let sync_result = if extended {
+        engine.sync_source_extended(connector.as_ref(), &opts)
+    } else {
+        engine.sync_source(connector.as_ref(), &opts)
+    };
+    // Rotierte Tokens auch dann sichern, wenn der Lauf danach scheitert:
+    // das alte Refresh-Token ist nach der Rotation ungueltig.
+    persist_rotated(conn, connector.as_ref());
+    let report = sync_result.map_err(|e| e.to_string())?;
+    let _ = app.emit("sync-progress", serde_json::json!({"source": src, "phase": "merge"}));
+    let merge = sportpult_sync::MergeEngine::new(conn).run().map_err(|e| e.to_string())?;
+    // Analyse nach der Vereinigung, damit durch Merge geloeschte IDs
+    // uebersprungen werden.
+    let (analysis_json, backlog) = if first_sync {
+        (serde_json::json!({"analyzed": 0, "skipped": [], "pushed": 0, "overflow": 0}), report.new_ids.len())
+    } else {
+        let analysis = sportpult_analysis::AnalysisEngine::new(conn)
+            .analyze_new(&report.new_ids, chrono::Utc::now())
+            .map_err(|e| e.to_string())?;
+        let pushed = push_analyses(conn, &analysis);
+        (
+            serde_json::json!({
+                "analyzed": analysis.results.len(),
+                "skipped": analysis.skipped,
+                "pushed": pushed,
+                "overflow": analysis.overflow,
+            }),
+            0,
+        )
+    };
+    Ok(serde_json::json!({
+        "sync": {
+            "source": report.source, "listed": report.listed, "new": report.new,
+            "changed": report.changed, "unchanged": report.unchanged,
+            "details_fetched": report.details_fetched, "upserted": report.upserted,
+            "invalid": report.invalid, "failed": report.failed,
+            "window_from": report.window_from, "window_to": report.window_to,
+        },
+        "merge": {
+            "groups": merge.groups, "merged": merge.merged,
+            "master_changed": merge.master_changed, "reviews": merge.reviews,
+        },
+        "analysis": analysis_json,
+        "backlog_not_analyzed": backlog,
+    }))
+}
+
+/// Rotierte OAuth-Tokens sofort lokal sichern (P8), nie loggen.
+fn persist_rotated(conn: &rusqlite::Connection, connector: &dyn sportpult_sync::Connector) {
+    if let Some(rot) = connector.rotated_tokens() {
+        let store = secrets::default_store(conn);
+        let prefix = connector.source();
+        let _ = store.set(&format!("{}_access_token", prefix), &Secret::new(rot.access_token));
+        let _ = store.set(&format!("{}_refresh_token", prefix), &Secret::new(rot.refresh_token));
+        if let Some(exp) = rot.expires_at {
+            let _ = store.set(&format!("{}_token_expires_at", prefix), &Secret::new(exp.to_rfc3339()));
+        }
+    }
+}
+
+/// Analysen per Telegram pushen, solange das Tages-Budget reicht; danach eine
+/// Sammel-Meldung (Issue #4 3.6). Versandfehler sind nicht fatal.
+fn push_analyses(conn: &rusqlite::Connection, analysis: &sportpult_analysis::AnalysisRunReport) -> usize {
+    let pushed = analysis.results.iter().filter(|r| r.pushed).count();
+    if pushed == 0 && analysis.overflow == 0 {
+        return 0;
+    }
+    if let (Ok(token), Ok(chat_id)) = (secret_in(conn, "telegram_bot_token"), secret_in(conn, "telegram_chat_id")) {
+        if let Ok(chat_id) = chat_id.parse::<i64>() {
+            use sportpult_digest::telegram::TelegramApi;
+            let api = sportpult_digest::telegram::TelegramHttpClient::new(token);
+            for r in analysis.results.iter().filter(|r| r.pushed) {
+                let text = format!("Neue Einheit analysiert ({}):\n{}", r.kind, r.verdict);
+                let _ = api.send_message(chat_id, &text, None);
+            }
+            if analysis.overflow > 0 {
+                let _ = api.send_message(
+                    chat_id,
+                    &format!(
+                        "Heute schon {} Analyse-Pushs. {} weitere Einheiten wurden analysiert und sind in der App einsehbar.",
+                        pushed, analysis.overflow
+                    ),
+                    None,
+                );
+            }
+        }
+    }
+    pushed
 }
 
 /// Woechentlicher Erweiterungslauf (90 Tage) fuer eine Quelle.
@@ -181,10 +237,11 @@ async fn sync_extended(app: AppHandle, source: String) -> Result<serde_json::Val
     let src = source.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let conn = state_conn(&app2)?;
-        let connector = build_connector(&app2, &src)?;
-        let report = sportpult_sync::SyncEngine::new(&conn)
-            .sync_source_extended(connector.as_ref(), &Default::default())
-            .map_err(|e| e.to_string())?;
+        let connector = build_connector(&conn, &src)?;
+        let result = sportpult_sync::SyncEngine::new(&conn)
+            .sync_source_extended(connector.as_ref(), &Default::default());
+        persist_rotated(&conn, connector.as_ref());
+        let report = result.map_err(|e| e.to_string())?;
         Ok(serde_json::json!({
             "source": report.source, "listed": report.listed, "new": report.new,
             "changed": report.changed, "unchanged": report.unchanged,
@@ -205,7 +262,7 @@ async fn resync_range(app: AppHandle, source: String, from: String, to: String) 
     let (src, from, to) = (source.clone(), from.clone(), to.clone());
     tauri::async_runtime::spawn_blocking(move || {
         let conn = state_conn(&app2)?;
-        let connector = build_connector(&app2, &src)?;
+        let connector = build_connector(&conn, &src)?;
         let from = chrono::DateTime::parse_from_rfc3339(&from)
             .map_err(|e| format!("from ungueltig: {}", e))?
             .with_timezone(&chrono::Utc);
@@ -213,9 +270,10 @@ async fn resync_range(app: AppHandle, source: String, from: String, to: String) 
             .map_err(|e| format!("to ungueltig: {}", e))?
             .with_timezone(&chrono::Utc);
         let opts = sportpult_sync::SyncOptions::default();
-        let report = sportpult_sync::SyncEngine::new(&conn)
-            .resync_range(connector.as_ref(), from, to, &opts)
-            .map_err(|e| e.to_string())?;
+        let result = sportpult_sync::SyncEngine::new(&conn)
+            .resync_range(connector.as_ref(), from, to, &opts);
+        persist_rotated(&conn, connector.as_ref());
+        let report = result.map_err(|e| e.to_string())?;
         Ok(serde_json::json!({
             "source": report.source, "listed": report.listed, "new": report.new,
             "changed": report.changed, "unchanged": report.unchanged,
@@ -235,8 +293,8 @@ async fn garmin_health_sync(app: AppHandle) -> Result<serde_json::Value, String>
         let conn = state_conn(&app)?;
         let c = sportpult_connectors::garmin::GarminConnector::new(
             Box::new(sportpult_connectors::http::UreqClient::new()),
-            secret_value(&app, "garmin_email")?,
-            Secret::new(secret_value(&app, "garmin_password")?),
+            secret_in(&conn, "garmin_email")?,
+            Secret::new(secret_in(&conn, "garmin_password")?),
         );
         let now = chrono::Utc::now();
         let from = now - chrono::Duration::days(30);
@@ -251,7 +309,7 @@ async fn garmin_health_sync(app: AppHandle) -> Result<serde_json::Value, String>
 }
 
 /// Baut den Connector zur Quelle inkl. Credentials aus dem SecretStore.
-fn build_connector(app: &AppHandle, source: &str) -> Result<Box<dyn sportpult_sync::Connector>, String> {
+fn build_connector(conn: &rusqlite::Connection, source: &str) -> Result<Box<dyn sportpult_sync::Connector>, String> {
     use sportpult_connectors::concept2::Concept2Connector;
     use sportpult_connectors::garmin::GarminConnector;
     use sportpult_connectors::http::UreqClient;
@@ -259,27 +317,27 @@ fn build_connector(app: &AppHandle, source: &str) -> Result<Box<dyn sportpult_sy
     match source {
         "garmin" => Ok(Box::new(GarminConnector::new(
             Box::new(UreqClient::new()),
-            secret_value(app, "garmin_email")?,
-            Secret::new(secret_value(app, "garmin_password")?),
+            secret_in(conn, "garmin_email")?,
+            Secret::new(secret_in(conn, "garmin_password")?),
         ))),
         "strava" => Ok(Box::new(StravaConnector::new(
             Box::new(UreqClient::new()),
-            secret_value(app, "strava_client_id")?,
-            Secret::new(secret_value(app, "strava_client_secret")?),
-            secret_value(app, "strava_access_token").ok(),
-            Some(secret_value(app, "strava_refresh_token")?),
-            secret_value(app, "strava_token_expires_at")
+            secret_in(conn, "strava_client_id")?,
+            Secret::new(secret_in(conn, "strava_client_secret")?),
+            secret_in(conn, "strava_access_token").ok(),
+            Some(secret_in(conn, "strava_refresh_token")?),
+            secret_in(conn, "strava_token_expires_at")
                 .ok()
                 .and_then(|s| chrono::DateTime::parse_from_rfc3339(&s).ok())
                 .map(|d| d.with_timezone(&chrono::Utc)),
         ))),
         "concept2" => Ok(Box::new(Concept2Connector::new(
             Box::new(UreqClient::new()),
-            secret_value(app, "concept2_client_id")?,
-            Secret::new(secret_value(app, "concept2_client_secret")?),
-            secret_value(app, "concept2_access_token").ok(),
-            Some(secret_value(app, "concept2_refresh_token")?),
-            secret_value(app, "concept2_token_expires_at")
+            secret_in(conn, "concept2_client_id")?,
+            Secret::new(secret_in(conn, "concept2_client_secret")?),
+            secret_in(conn, "concept2_access_token").ok(),
+            Some(secret_in(conn, "concept2_refresh_token")?),
+            secret_in(conn, "concept2_token_expires_at")
                 .ok()
                 .and_then(|s| chrono::DateTime::parse_from_rfc3339(&s).ok())
                 .map(|d| d.with_timezone(&chrono::Utc)),
@@ -363,7 +421,7 @@ async fn digest_render(app: AppHandle) -> Result<String, String> {
 async fn chat_ask(app: AppHandle, input: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let conn = state_conn(&app)?;
-        let mistral = match secret_value(&app, "mistral_api_key") {
+        let mistral = match secret_in(&conn, "mistral_api_key") {
             Ok(key) => Some(Box::new(sportpult_chat::MistralHttpClient::new(
                 Secret::new(key),
                 "mistral-small-latest",
@@ -551,9 +609,7 @@ fn run_scheduler_tick(app: &AppHandle) {
     let weekly = jobs.contains(&scheduler::Job::WeeklyExtended);
     if daily || weekly {
         for source in ["garmin", "strava", "concept2"] {
-            if secret_value(app, &format!("{}_refresh_token", source)).is_ok()
-                || secret_value(app, "garmin_password").is_ok()
-            {
+            if source_configured(app, source) {
                 let app2 = app.clone();
                 let src = source.to_string();
                 let _ = std::thread::spawn(move || {
@@ -592,18 +648,20 @@ fn run_scheduler_tick(app: &AppHandle) {
     }
 }
 
+/// Ist eine Quelle eingerichtet? Garmin ueber Passwort, Strava/Concept2
+/// ueber ihr Refresh-Token (vorher galt "Garmin-Passwort gesetzt" fuer alle).
+fn source_configured(app: &AppHandle, source: &str) -> bool {
+    match source {
+        "garmin" => secret_value(app, "garmin_password").is_ok(),
+        other => secret_value(app, &format!("{}_refresh_token", other)).is_ok(),
+    }
+}
+
+/// Zeitplaner-Lauf einer Quelle: derselbe Ablauf wie sync_run (Tokens
+/// sichern, Vereinigung, Analyse, Push).
 fn run_sync(app: &AppHandle, source: &str, extended: bool) -> Result<(), String> {
     let conn = state_conn(app)?;
-    let connector = build_connector(app, source)?;
-    let engine = sportpult_sync::SyncEngine::new(&conn);
-    let opts = sportpult_sync::SyncOptions::default();
-    if extended {
-        engine.sync_source_extended(connector.as_ref(), &opts).map_err(|e| e.to_string())?;
-    } else {
-        engine.sync_source(connector.as_ref(), &opts).map_err(|e| e.to_string())?;
-    }
-    sportpult_sync::MergeEngine::new(&conn).run().map_err(|e| e.to_string())?;
-    Ok(())
+    sync_pipeline(app, &conn, source, extended).map(|_| ())
 }
 
 /// Startet den Telegram-Bot (Long-Polling) im Hintergrund.

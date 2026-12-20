@@ -194,8 +194,25 @@ fn evaluate_erg(conn: &Connection, a: &ActivityRow, _now: DateTime<Utc>) -> Resu
     let hist: Vec<(f64, Option<f64>, Option<f64>)> = stmt
         .query_map(params![a.start_time], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
         .collect::<Result<_, _>>()?;
+    // Pace-Konstanz aus den Logbook-Schlagdaten (erg_pace_s500 je Schlag).
+    let paces: Vec<f64> = conn
+        .prepare("SELECT value FROM activity_samples WHERE activity_id = ?1 AND field = 'erg_pace_s500' ORDER BY seq")?
+        .query_map(params![a.id], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    let pace_sd = if paces.len() >= 20 {
+        let m = paces.iter().sum::<f64>() / paces.len() as f64;
+        Some((paces.iter().map(|p| (p - m) * (p - m)).sum::<f64>() / paces.len() as f64).sqrt())
+    } else {
+        None
+    };
     let dist_km = a.distance_m.unwrap_or(0.0) / 1000.0;
     let basis = json!({
+        "avg_heart_rate": a.avg_heart_rate,
+        "stroke_paces_n": paces.len(),
+        "pace_sd_s500": pace_sd,
+        // Zuglaenge/Kraft/Peak-Position liefert das Concept2-Logbook nicht;
+        // Quelle ist erst eine spaetere PM5-Bluetooth-Anbindung.
+        "technik_quelle": "nur PM5-Bluetooth",
         "distance_km": de1(dist_km),
         "duration_s": a.duration_s,
         "split_500m_s": erg.as_ref().and_then(|e| e.0),
@@ -211,6 +228,20 @@ fn evaluate_erg(conn: &Connection, a: &ActivityRow, _now: DateTime<Utc>) -> Resu
     if let Some((split, power, drag, strokes, rate, len_cm, force_n, pos_pct)) = &erg {
         if let Some(s) = split {
             v.push_str(&format!(" 500-m-Split {} s.", de1(*s)));
+            if !hist.is_empty() {
+                let prev = hist.iter().map(|h| h.0).sum::<f64>() / hist.len() as f64;
+                let delta = s - prev;
+                if delta.abs() >= 0.5 {
+                    v.push_str(&format!(
+                        " ({} s {} als der Schnitt der letzten {} Einheiten)",
+                        de1(delta.abs()),
+                        if delta < 0.0 { "schneller" } else { "langsamer" },
+                        hist.len()
+                    ));
+                } else {
+                    v.push_str(&format!(" (wie der Schnitt der letzten {} Einheiten)", hist.len()));
+                }
+            }
         }
         if let Some(p) = power {
             let prev_avg = if hist.is_empty() {
@@ -234,7 +265,17 @@ fn evaluate_erg(conn: &Connection, a: &ActivityRow, _now: DateTime<Utc>) -> Resu
         if let Some(r) = rate {
             v.push_str(&format!(" Schlagfrequenz {}/min.", de0(*r)));
         }
-        // Technikwerte (nur wenn Schlagdaten vorliegen). Referenzbereiche sind
+        if let Some(sd) = pace_sd {
+            let note = if sd <= 3.0 { "gleichmaessig" } else if sd <= 6.0 { "leicht schwankend" } else { "stark schwankend" };
+            v.push_str(&format!(" Pace-Streuung {} s/500 m ueber {} Schlaege, {}.", de1(sd), paces.len(), note));
+        }
+        if let Some(hr) = a.avg_heart_rate {
+            v.push_str(&format!(" Puls im Schnitt {}.", hr));
+        }
+        // Technikwerte kommen NICHT aus dem Concept2-Logbook (dessen
+        // Schlagdaten haben nur Zeit, Strecke, Pace, Schlagzahl, Puls), sondern
+        // nur aus einer spaeteren PM5-Bluetooth-Quelle. Bis dahin bleiben diese
+        // Felder leer und der Block wird uebersprungen. Referenzbereiche sind
         // oeffentlich (Kleshnev): Peak-Position 40-45 % der Drive-Phase,
         // Zuglaenge 135-145 cm als Entwicklungsziel.
         if let Some(l) = len_cm {
