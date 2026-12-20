@@ -109,23 +109,28 @@ fn strava_refresh_then_list_and_detail() {
 
 #[test]
 fn concept2_refresh_then_results_and_erg_detail() {
+    // Fixture nach log.concept2.com/developers/documentation (geprueft
+    // 2026-12-20): time in Zehntelsekunden, date = Ende der Einheit,
+    // heart_rate als Objekt, keine Pace/Watt auf Ergebnisebene.
     let mock = MockHttp::new();
     mock.route(
         "https://log.concept2.com/oauth/token",
         vec![(200, "{\"access_token\":\"c2-at\",\"refresh_token\":\"c2-rt\",\"expires_in\":604800}")],
     );
+    // spezifischere Routen zuerst: starts_with-Matching in Reihenfolge
+    mock.route("https://log.concept2.com/api/users/me/results/9001/strokes", vec![(404, "")]);
     mock.route(
-        "https://log.concept2.com/api/users/me/results",
+        "https://log.concept2.com/api/users/me/results/9001",
         vec![(
             200,
-            r#"{"data": [{"id": 9001, "date": "2026-02-25T08:00:00.000Z", "distance": 5000, "time": "0:19:30.5"}]}"#,
+            r#"{"data": {"id": 9001, "type": "rower", "date": "2026-02-25 08:19:30", "date_utc": "2026-02-25 07:19:30", "timezone": "Europe/Berlin", "distance": 5000, "time": 11700, "time_formatted": "19:30.0", "workout_type": "FixedDistanceSplits", "stroke_data": true, "stroke_rate": 20, "stroke_count": 390, "drag_factor": 125, "calories_total": 300, "heart_rate": {"average": 140, "max": 158}}}"#,
         )],
     );
     mock.route(
-        "https://log.concept2.com/api/results/9001",
+        "https://log.concept2.com/api/users/me/results?",
         vec![(
             200,
-            r#"{"id": 9001, "date": "2026-02-25T08:00:00.000Z", "distance": 5000, "time": "0:19:30.5", "calories": 95, "stroke_count": 234, "stroke_rate": 20, "drag_factor": 130, "average_power": 210, "pace": "0:01:57.6"}"#,
+            r#"{"data": [{"id": 9001, "type": "rower", "date": "2026-02-25 08:19:30", "date_utc": "2026-02-25 07:19:30", "distance": 5000, "time": 11700}], "meta": {"pagination": {"total": 1, "count": 1, "per_page": 250, "current_page": 1, "total_pages": 1}}}"#,
         )],
     );
     let c = Concept2Connector::new(
@@ -139,43 +144,66 @@ fn concept2_refresh_then_results_and_erg_detail() {
     let refs = c.list(window()).unwrap();
     assert_eq!(refs.len(), 1);
     assert_eq!(refs[0].sport_type, "rowing");
-    assert!((refs[0].duration_s - 1170.5).abs() < 0.01, "0:19:30.5 = 1170.5s");
+    assert!((refs[0].duration_s - 1170.0).abs() < 0.01, "11700 Zehntelsekunden = 1170 s");
+    assert_eq!(refs[0].start_time, "2026-02-25T07:00:00Z", "Start = date_utc (Ende) - Dauer");
     let d = c.fetch_detail("9001").unwrap();
     assert_eq!(d.activity.sport_type, "rowing");
+    assert_eq!(d.activity.start_time, "2026-02-25T07:00:00Z");
+    assert!((d.activity.duration_s - 1170.0).abs() < 0.01);
+    assert_eq!(d.activity.avg_heart_rate, Some(140));
+    assert_eq!(d.activity.max_heart_rate, Some(158));
+    assert_eq!(d.activity.calories_kcal, Some(300.0));
     let erg = d.erg.unwrap();
-    assert_eq!(erg.stroke_count, Some(234));
+    assert_eq!(erg.stroke_count, Some(390));
     assert_eq!(erg.stroke_rate_avg, Some(20.0));
-    assert_eq!(erg.drag_factor, Some(130.0));
-    assert_eq!(erg.avg_power_w, Some(210.0));
-    assert!((erg.split_500m_s.unwrap() - 117.6).abs() < 0.01);
+    assert_eq!(erg.drag_factor, Some(125.0));
+    // 1170 s / 10 x 500 m = 117,0 s pro 500 m; Watt = 2,80 / (0,234 s/m)^3
+    assert!((erg.split_500m_s.unwrap() - 117.0).abs() < 0.01);
+    assert!((erg.avg_power_w.unwrap() - 218.5).abs() < 0.5);
+    assert!(erg.stroke_length_cm.is_none() && erg.peak_force_n.is_none() && erg.peak_force_position_pct.is_none(),
+        "Kraftwerte liefert das Logbook nicht");
+    assert!(d.samples.is_empty(), "404 auf /strokes = keine Schlagdaten, kein Fehler");
 }
 
 #[test]
-fn concept2_stroke_data_fliesst_in_erg_detail_und_samples() {
-    // Issue #4 3.4: /results/{id}/strokes liefert strokeLength, peakForce,
-    // peakForcePosition pro Schlag. Aggregat landet in erg_detail, die
-    // Einzelwerte als activity_samples (Feldpraefix erg_).
+fn concept2_liste_blaettert_ueber_alle_seiten() {
     let mock = MockHttp::new();
     mock.route(
         "https://log.concept2.com/oauth/token",
-        vec![(200, "{\"access_token\":\"c2-at\",\"refresh_token\":\"c2-rt\",\"expires_in\":604800}")],
+        vec![(200, "{\"access_token\":\"a\",\"refresh_token\":\"r\",\"expires_in\":604800}")],
     );
-    // spezifischere Route zuerst: starts_with-Matching in Reihenfolge
     mock.route(
-        "https://log.concept2.com/api/results/9002/strokes",
+        "https://log.concept2.com/api/users/me/results?",
+        vec![
+            (200, r#"{"data": [{"id": 1, "date": "2026-02-24 10:00:00", "distance": 2000, "time": 4800}], "meta": {"pagination": {"total_pages": 2}}}"#),
+            (200, r#"{"data": [{"id": 2, "date": "2026-02-25 10:00:00", "distance": 2000, "time": 4700}], "meta": {"pagination": {"total_pages": 2}}}"#),
+        ],
+    );
+    let c = Concept2Connector::new(Box::new(mock), "cid", Secret::new("cs"), None, Some("r0".to_string()), None);
+    let refs = c.list(window()).unwrap();
+    assert_eq!(refs.len(), 2, "beide Seiten gelesen");
+}
+
+#[test]
+fn concept2_schlagdaten_nach_doku_ergeben_pace_spm_puls() {
+    // Logbook-Schlagdaten: t (Zehntelsek.), d (dm), p (Zehntelsek./500 m),
+    // spm, hr. Keine Kraftwerte.
+    let mock = MockHttp::new();
+    mock.route(
+        "https://log.concept2.com/api/users/me/results/9002/strokes",
         vec![(
             200,
             r#"{"data": [
-                {"ts": 1771891200000, "p": 148000, "watts": 195, "spm": 19, "hr": 140, "strokeLength": 1.40, "peakForce": 430, "peakForcePosition": 42},
-                {"ts": 1771891203000, "p": 150000, "watts": 190, "spm": 20, "hr": 142, "strokeLength": 1.42, "peakForce": 440, "peakForcePosition": 44}
+                {"t": 23, "d": 85, "p": 1480, "spm": 19, "hr": 140},
+                {"t": 54, "d": 170, "p": 1500, "spm": 20, "hr": 142}
             ]}"#,
         )],
     );
     mock.route(
-        "https://log.concept2.com/api/results/9002",
+        "https://log.concept2.com/api/users/me/results/9002",
         vec![(
             200,
-            r#"{"id": 9002, "date": "2026-02-25T08:00:00.000Z", "distance": 2000, "time": "0:09:49.7", "stroke_count": 40, "stroke_rate": 20, "drag_factor": 130, "average_power": 192, "stroke_data": true}"#,
+            r#"{"id": 9002, "type": "rower", "date": "2026-02-25 08:09:49", "distance": 2000, "time": 4890, "stroke_count": 40, "stroke_rate": 20, "drag_factor": 130, "stroke_data": true}"#,
         )],
     );
     let c = Concept2Connector::new(
@@ -188,12 +216,13 @@ fn concept2_stroke_data_fliesst_in_erg_detail_und_samples() {
     );
     let d = c.fetch_detail("9002").unwrap();
     let erg = d.erg.unwrap();
-    assert!((erg.stroke_length_cm.unwrap() - 141.0).abs() < 0.01, "avg 1,40/1,42 m = 141 cm");
-    assert!((erg.peak_force_n.unwrap() - 435.0).abs() < 0.01, "avg 430/440 N");
-    assert!((erg.peak_force_position_pct.unwrap() - 43.0).abs() < 0.01, "avg 42/44 %");
-    // 2 Schlaege x 7 Felder = 14 Samples
-    assert_eq!(d.samples.len(), 14);
+    assert!(erg.stroke_length_cm.is_none() && erg.peak_force_n.is_none(), "nur per PM5-Bluetooth");
+    // 2 Schlaege x 4 Felder (Pace, Watt, Schlagzahl, Puls)
+    assert_eq!(d.samples.len(), 8);
     assert!(d.samples.iter().all(|s| s.field.starts_with("erg_")));
     let pace = d.samples.iter().find(|s| s.field == "erg_pace_s500").unwrap();
-    assert!((pace.value - 148.0).abs() < 0.01, "p in ms/500m -> s/500m");
+    assert!((pace.value - 148.0).abs() < 0.01, "p=1480 Zehntelsekunden = 2:28,0 pro 500 m");
+    let watt = d.samples.iter().find(|s| s.field == "erg_power_w").unwrap();
+    assert!((watt.value - 107.9).abs() < 0.5, "2,80 / (148/500)^3");
+    assert_eq!(pace.ts.as_deref(), Some("2026-02-25T08:01:42.300+00:00"), "Start + t");
 }
