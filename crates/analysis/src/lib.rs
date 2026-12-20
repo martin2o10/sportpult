@@ -1,11 +1,17 @@
 //! Aktivitaets-Analyse nach jeder Einheit (Issue #4).
 //!
-//! Bewertung mit Zielbezug und Zahlenbasis, nie reine Datenaufzaehlung.
-//! Regelbasiert immer vollstaendig funktionsfaehig; KI (Mistral BYO) nur optional
-//! zur Formulierung, alle Zahlen kommen aus der DB.
+//! Sagt nach jeder Einheit, was gut war und was besser geht, allgemein und mit
+//! Blick auf die Ziele (zeitlich begrenztes Saisonziel und dauerhafte
+//! Richtung). Jede Wertung hat eine Zahlenbasis und, wo es eine Sportregel
+//! ist, eine Quelle aus docs/sportwissen.md. Regelbasiert immer vollstaendig;
+//! KI darf spaeter nur formulieren (Issue #6), alle Zahlen kommen aus der DB.
 
+pub mod bewertung;
 pub mod engine;
 pub mod evaluators;
+pub mod ziele;
 
+pub use bewertung::{Bewertung, Bezug, Punkt};
 pub use engine::{AnalysisEngine, AnalysisResult, AnalysisRunReport, PushBudget};
 pub use evaluators::{Verdict, evaluate};
+pub use ziele::{Budget, Ziele, ZielEingabe};

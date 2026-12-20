@@ -48,6 +48,49 @@
         </thead><tbody></tbody></table></div>
       </section>
 
+      <section aria-labelledby="analysen-h">
+        <h2 id="analysen-h">Analysen nach jeder Einheit</h2>
+        <p class="hinweis">Was gut war und was besser geht, allgemein und mit Blick auf deine Ziele. Quellen in eckigen Klammern stehen in docs/sportwissen.md.</p>
+        <ul id="analysen" class="analysen"></ul>
+      </section>
+
+      <section aria-labelledby="ziele-h">
+        <h2 id="ziele-h">Ziele</h2>
+        <p class="hinweis">Saisonziel: zeitlich begrenzt mit Datum (z. B. ein Marathon). Richtung: dauerhaft (z. B. Trailrunning). Beides bleibt nur lokal gespeichert.</p>
+        <ul id="ziele" class="insights"></ul>
+        <form id="ziel-form" class="ziel-form">
+          <label for="ziel-art">Art</label>
+          <select id="ziel-art">
+            <option value="event">Saisonziel (mit Datum)</option>
+            <option value="direction">Richtung (dauerhaft)</option>
+          </select>
+          <label for="ziel-titel">Titel</label>
+          <input id="ziel-titel" type="text" required placeholder="z. B. Marathon" />
+          <label for="ziel-sport">Sportart</label>
+          <select id="ziel-sport">
+            <option value="running">Laufen</option>
+            <option value="cycling">Rad</option>
+            <option value="rowing">Rudern (Erg)</option>
+            <option value="strength">Kraft</option>
+            <option value="">alle</option>
+          </select>
+          <label for="ziel-datum" class="nur-event">Datum</label>
+          <input id="ziel-datum" class="nur-event" type="date" />
+          <label for="ziel-km" class="nur-event">Strecke (km)</label>
+          <input id="ziel-km" class="nur-event" type="number" step="0.001" min="0" placeholder="42.195" />
+          <label for="ziel-zeit" class="nur-event">Zielzeit (h:mm:ss)</label>
+          <input id="ziel-zeit" class="nur-event" type="text" placeholder="3:59:59" pattern="\d{1,2}:\d{2}(:\d{2})?" />
+          <label for="ziel-tage" class="nur-event">Trainingstage pro Woche</label>
+          <input id="ziel-tage" class="nur-event" type="number" min="1" max="7" />
+          <label for="ziel-hmin" class="nur-event">Stunden pro Woche von</label>
+          <input id="ziel-hmin" class="nur-event" type="number" step="0.5" min="0" />
+          <label for="ziel-hmax" class="nur-event">bis</label>
+          <input id="ziel-hmax" class="nur-event" type="number" step="0.5" min="0" />
+          <button type="submit">Ziel speichern</button>
+        </form>
+        <p id="ziel-status" role="status" aria-live="polite"></p>
+      </section>
+
       <section aria-labelledby="insights-h">
         <h2 id="insights-h">Insights</h2>
         <ul id="insights" class="insights"></ul>

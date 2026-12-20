@@ -212,7 +212,13 @@ fn push_analyses(conn: &rusqlite::Connection, analysis: &sportpult_analysis::Ana
             use sportpult_digest::telegram::TelegramApi;
             let api = sportpult_digest::telegram::TelegramHttpClient::new(token);
             for r in analysis.results.iter().filter(|r| r.pushed) {
-                let text = format!("Neue Einheit analysiert ({}):\n{}", r.kind, r.verdict);
+                let art = match r.kind.as_str() {
+                    "run" => "Lauf",
+                    "strength" => "Kraft",
+                    "erg" => "Erg",
+                    _ => "Einheit",
+                };
+                let text = format!("Analyse {}:\n{}", art, r.verdict);
                 let _ = api.send_message(chat_id, &text, None);
             }
             if analysis.overflow > 0 {
@@ -764,6 +770,29 @@ async fn analysis_regenerate(app: AppHandle, activity_id: i64) -> Result<serde_j
     .map_err(|e| e.to_string())?
 }
 
+/// Alle Ziele (Saisonziele und dauerhafte Richtungen) fuer die UI.
+#[tauri::command]
+fn goals_list(app: AppHandle) -> Result<serde_json::Value, String> {
+    let conn = state_conn(&app)?;
+    sportpult_analysis::ziele::list(&conn)
+        .map(|v| serde_json::json!(v))
+        .map_err(|e| e.to_string())
+}
+
+/// Ziel anlegen oder aendern. Persoenliche Ziele bleiben in der lokalen DB.
+#[tauri::command]
+fn goal_save(app: AppHandle, goal: sportpult_analysis::ZielEingabe) -> Result<i64, String> {
+    let conn = state_conn(&app)?;
+    sportpult_analysis::ziele::save(&conn, &goal).map_err(|e| e.to_string())
+}
+
+/// Ziel-Status setzen: active, reached oder abandoned.
+#[tauri::command]
+fn goal_set_status(app: AppHandle, id: i64, status: String) -> Result<bool, String> {
+    let conn = state_conn(&app)?;
+    sportpult_analysis::ziele::set_status(&conn, id, &status).map_err(|e| e.to_string())
+}
+
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
@@ -801,7 +830,10 @@ pub fn run() {
             telegram_start,
             telegram_stop,
             activities_analyses_list,
-            analysis_regenerate
+            analysis_regenerate,
+            goals_list,
+            goal_save,
+            goal_set_status
         ])
         .run(tauri::generate_context!())
         .expect("Fehler beim Start von Sportpult");

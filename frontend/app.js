@@ -23,7 +23,7 @@ function setStatus(text) {
 }
 
 async function laden() {
-  await Promise.all([loadStatus(), loadActivities(), loadInsights(), loadReviews()]);
+  await Promise.all([loadStatus(), loadActivities(), loadAnalysen(), loadZiele(), loadInsights(), loadReviews()]);
 }
 
 async function loadStatus() {
@@ -56,6 +56,134 @@ async function loadActivities() {
     }
     tbody.appendChild(tr);
   }
+}
+
+async function loadAnalysen() {
+  const data = await invoke('activities_analyses_list');
+  const ul = document.getElementById('analysen');
+  ul.textContent = '';
+  for (const a of (data.analyses || []).slice(0, 30)) {
+    const li = document.createElement('li');
+    const kopf = document.createElement('strong');
+    kopf.textContent = fmtTime(a.start_time) + ' · ' + a.sport_type;
+    li.appendChild(kopf);
+    const pre = document.createElement('pre');
+    pre.textContent = a.verdict;
+    li.appendChild(pre);
+    const neu = document.createElement('button');
+    neu.textContent = 'Neu bewerten';
+    neu.onclick = async () => { await invoke('analysis_regenerate', { activityId: a.activity_id }); await loadAnalysen(); };
+    li.appendChild(neu);
+    ul.appendChild(li);
+  }
+  if (!ul.children.length) {
+    const li = document.createElement('li');
+    li.textContent = 'Noch keine Analysen. Sie entstehen beim nächsten Sync für neue Einheiten.';
+    ul.appendChild(li);
+  }
+}
+
+function fmtZielzeit(s) {
+  if (s == null) return '';
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sek = Math.round(s % 60);
+  return `${h}:${String(m).padStart(2, '0')}:${String(sek).padStart(2, '0')}`;
+}
+
+function parseZielzeit(text) {
+  const t = text.trim();
+  if (!t) return null;
+  const teile = t.split(':').map(Number);
+  if (teile.some(Number.isNaN)) return null;
+  const [h, m, s = 0] = teile;
+  return h * 3600 + m * 60 + s;
+}
+
+function zahlOderNull(id) {
+  const v = document.getElementById(id).value;
+  return v === '' ? null : Number(v);
+}
+
+async function loadZiele() {
+  const ziele = await invoke('goals_list');
+  const ul = document.getElementById('ziele');
+  ul.textContent = '';
+  for (const z of ziele) {
+    const li = document.createElement('li');
+    const span = document.createElement('span');
+    let text = (z.kind === 'event' ? 'Saisonziel: ' : 'Richtung: ') + z.title;
+    if (z.sport_type) text += ' (' + z.sport_type + ')';
+    if (z.target_date) text += ', ' + z.target_date;
+    if (z.target_time_s) text += ', Zielzeit ' + fmtZielzeit(z.target_time_s);
+    const b = z.config && z.config.budget;
+    if (b) {
+      const teile = [];
+      if (b.days_per_week) teile.push(b.days_per_week + ' Tage');
+      if (b.hours_min != null || b.hours_max != null) teile.push((b.hours_min ?? '?') + '-' + (b.hours_max ?? '?') + ' h');
+      if (teile.length) text += ', Rahmen ' + teile.join(' / ') + ' pro Woche';
+    }
+    text += z.status === 'active' ? ' ' : ' [' + z.status + '] ';
+    span.textContent = text;
+    li.appendChild(span);
+    if (z.status === 'active') {
+      const ok = document.createElement('button');
+      ok.textContent = 'Erreicht';
+      ok.onclick = async () => { await invoke('goal_set_status', { id: z.id, status: 'reached' }); await loadZiele(); };
+      const weg = document.createElement('button');
+      weg.textContent = 'Aufgeben';
+      weg.onclick = async () => { await invoke('goal_set_status', { id: z.id, status: 'abandoned' }); await loadZiele(); };
+      li.appendChild(ok);
+      li.appendChild(weg);
+    } else {
+      const wieder = document.createElement('button');
+      wieder.textContent = 'Wieder aktiv';
+      wieder.onclick = async () => { await invoke('goal_set_status', { id: z.id, status: 'active' }); await loadZiele(); };
+      li.appendChild(wieder);
+    }
+    ul.appendChild(li);
+  }
+  if (!ul.children.length) {
+    const li = document.createElement('li');
+    li.textContent = 'Noch keine Ziele. Ohne Ziel bewertet die Analyse nur allgemein.';
+    ul.appendChild(li);
+  }
+}
+
+function wireZielForm() {
+  const form = document.getElementById('ziel-form');
+  const art = document.getElementById('ziel-art');
+  const sync = () => form.classList.toggle('richtung', art.value === 'direction');
+  art.onchange = sync;
+  sync();
+  form.onsubmit = async (ev) => {
+    ev.preventDefault();
+    const istEvent = art.value === 'event';
+    const km = zahlOderNull('ziel-km');
+    const goal = {
+      id: null,
+      kind: art.value,
+      title: document.getElementById('ziel-titel').value,
+      sport_type: document.getElementById('ziel-sport').value || null,
+      target_date: istEvent ? document.getElementById('ziel-datum').value || null : null,
+      target_time_s: istEvent ? parseZielzeit(document.getElementById('ziel-zeit').value) : null,
+      distance_m: istEvent && km != null ? km * 1000 : null,
+      budget: istEvent ? {
+        days_per_week: zahlOderNull('ziel-tage'),
+        hours_min: zahlOderNull('ziel-hmin'),
+        hours_max: zahlOderNull('ziel-hmax'),
+      } : null,
+    };
+    try {
+      await invoke('goal_save', { goal });
+      document.getElementById('ziel-status').textContent = 'Ziel gespeichert.';
+      form.reset();
+      sync();
+      await loadZiele();
+    } catch (e) {
+      document.getElementById('ziel-status').textContent = 'Nicht gespeichert: ' + e;
+    }
+  };
 }
 
 async function loadInsights() {
@@ -165,5 +293,6 @@ function wireButtons() {
 
 window.addEventListener('DOMContentLoaded', async () => {
   wireButtons();
+  wireZielForm();
   await laden();
 });

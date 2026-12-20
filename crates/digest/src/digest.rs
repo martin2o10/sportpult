@@ -127,7 +127,19 @@ pub fn render_week(
         .unwrap_or(0);
     lines.push(format!("Analysen dieser Woche: {}", analyses));
 
-    // Aktive Richtungsziele
+    // Aktives Saisonziel (naechstes Datum, noch nicht vorbei) und Richtungen
+    let saison: Option<(String, String)> = conn
+        .query_row(
+            "SELECT title, target_date FROM goals WHERE type = 'event' AND status = 'active'
+             AND target_date IS NOT NULL AND substr(target_date, 1, 10) >= substr(?1, 1, 10)
+             ORDER BY target_date LIMIT 1",
+            params![to],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    if let Some((title, date)) = saison {
+        lines.push(format!("Saisonziel: {} am {}", title, date));
+    }
     let mut stmt = conn.prepare(
         "SELECT title, metric, target_value FROM goals WHERE type = 'direction' AND status = 'active'",
     )?;

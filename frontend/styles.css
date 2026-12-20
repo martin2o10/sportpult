@@ -159,3 +159,41 @@ td {
     align-items: stretch;
   }
 }
+
+.hinweis {
+  font-size: 0.9rem;
+  opacity: 0.8;
+}
+
+.analysen {
+  list-style: none;
+  padding: 0;
+}
+
+.analysen li {
+  border-left: 3px solid currentColor;
+  padding: 0.25rem 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.analysen pre {
+  white-space: pre-wrap;
+  font-family: inherit;
+  margin: 0.25rem 0;
+}
+
+.ziel-form {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.4rem 0.75rem;
+  max-width: 32rem;
+}
+
+.ziel-form button {
+  grid-column: 2;
+  justify-self: start;
+}
+
+.ziel-form.richtung .nur-event {
+  display: none;
+}
