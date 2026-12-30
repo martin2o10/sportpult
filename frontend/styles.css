@@ -233,7 +233,7 @@ main a {
   outline-offset: 2px;
 }
 
-input:not([type="radio"]),
+input:not([type="radio"], [type="checkbox"]),
 select,
 textarea {
   font: inherit;
@@ -609,6 +609,64 @@ td:first-child {
   font-size: 0.92rem;
 }
 
+/* Bilder teilen */
+.teilen {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 24rem);
+  gap: 1rem;
+  align-items: start;
+}
+
+.teilen legend,
+.teilen label[for="t-titel"] {
+  padding: 0;
+  color: var(--leise);
+  font-size: 0.92rem;
+}
+
+.teilen .wahl {
+  margin: 1rem 0;
+}
+
+.teilen .wahl:first-child {
+  margin-top: 0;
+}
+
+#t-optionen {
+  margin-top: 1rem;
+}
+
+.teilen select,
+#t-titel {
+  width: 100%;
+}
+
+#t-zeitraum {
+  min-width: 11rem;
+  text-align: center;
+}
+
+.haken {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+  gap: 0.35rem 1rem;
+  width: 100%;
+  margin-top: 0.25rem;
+}
+
+.ausgabe {
+  margin-top: 1.25rem;
+}
+
+#t-bild {
+  display: block;
+  max-width: 100%;
+  max-height: calc(100vh - 8rem);
+  margin: 0 auto;
+  border: 1px solid var(--linie);
+  border-radius: 8px;
+}
+
 /* Plan */
 .plantext {
   margin: 1rem 0 1.5rem;
@@ -705,7 +763,8 @@ progress {
     padding-top: 1.25rem;
   }
 
-  .start {
+  .start,
+  .teilen {
     grid-template-columns: minmax(0, 1fr);
   }
 

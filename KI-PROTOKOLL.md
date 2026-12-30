@@ -108,3 +108,8 @@ Dieses Protokoll ist die zentrale Uebergabe-Stelle fuer alle KI-Sessions, die an
 
 ### 2026-12-30, 15:39 UTC (Claude Code)
 - Neues Design nach Martins Auswahl, Branch feature/dunkles-design: immer dunkel (unabhaengig von Windows), Grundton Anthrazit, Akzent Limette, eine Schrift. Startseite zeigt zuerst die letzte Einheit mit Bewertung, daneben "Bis zum Ziel" und "Diese Woche", darunter das Wochendiagramm. Sportart-Farben unveraendert. Fenster-Theme dunkel. Version 0.1.1.
+
+### 2026-12-30, 16:45 UTC (Claude Code)
+- Martins Wunsch: Bilder mit Statistiken fuer Instagram und Strava, je Aktivitaet, Woche, Monat und Jahr. Branch feature/bilder-teilen, Version 0.1.2.
+- Neue Ansicht "Bilder teilen" (frontend/teilen.js, zeichnet auf ein Canvas), Zahlen aus crates/analysis/src/teilen.rs. Speichern per Dialog oder Kopieren, kein Hochladen: die App schreibt weiter nie in die Quellen. Puls und Kalorien nur nach Anhaken.
+- Zeit und Tempo auf den Bildern sind ohne Pausen (Garmin `duration`). activity.duration_s ist die Gesamtzeit mit Pausen; Startseite, Aktivitaeten und Analyse rechnen damit weiter.

@@ -12,6 +12,7 @@
       <a href="#uebersicht">Übersicht</a>
       <a href="#aktivitaeten">Aktivitäten</a>
       <a href="#bestleistungen">Bestleistungen</a>
+      <a href="#teilen">Bilder teilen</a>
       <a href="#plan">Trainingsplan</a>
       <a href="#ziele">Ziele &amp; Profil</a>
       <a href="#verbindungen">Verbindungen</a>
@@ -78,6 +79,57 @@
         <h1 id="h-pb">Bestleistungen</h1>
         <p class="hinweis">Berechnet aus allen geladenen Aktivitäten. Änderst du etwas in Garmin, stimmt der Wert nach dem nächsten Abgleich wieder.</p>
         <div id="pb"></div>
+      </section>
+
+      <section id="teilen" aria-labelledby="h-teilen" hidden>
+        <h1 id="h-teilen">Bilder teilen</h1>
+        <div class="teilen">
+          <div class="karte">
+            <fieldset class="wahl">
+              <legend>Inhalt</legend>
+              <label><input type="radio" name="t-inhalt" value="aktivitaet" checked /> Aktivität</label>
+              <label><input type="radio" name="t-inhalt" value="woche" /> Woche</label>
+              <label><input type="radio" name="t-inhalt" value="monat" /> Monat</label>
+              <label><input type="radio" name="t-inhalt" value="jahr" /> Jahr</label>
+            </fieldset>
+            <div id="t-akt-zeile">
+              <label for="t-akt" class="nur-vorlesen">Aktivität</label>
+              <select id="t-akt"></select>
+            </div>
+            <div id="t-zeit-zeile" class="zeile links" hidden>
+              <button id="t-frueher" class="leise" aria-label="Früher">‹</button>
+              <span id="t-zeitraum" role="status"></span>
+              <button id="t-spaeter" class="leise" aria-label="Später">›</button>
+            </div>
+            <div id="t-optionen">
+              <fieldset class="wahl">
+                <legend>Format</legend>
+                <label><input type="radio" name="t-format" value="beitrag" checked /> Beitrag (4:5)</label>
+                <label><input type="radio" name="t-format" value="story" /> Story (9:16)</label>
+              </fieldset>
+              <label for="t-titel">Überschrift</label>
+              <input id="t-titel" maxlength="80" />
+              <fieldset class="wahl">
+                <legend>Auf dem Bild</legend>
+                <div id="t-teile" class="haken"></div>
+              </fieldset>
+              <div class="zeile links">
+                <button id="btn-t-foto" class="leise">Eigenes Foto als Hintergrund</button>
+                <button id="btn-t-foto-weg" class="leise" hidden>Foto entfernen</button>
+                <input id="t-foto" type="file" accept="image/*" hidden />
+              </div>
+            </div>
+            <div class="zeile links ausgabe">
+              <button id="btn-t-speichern">Bild speichern</button>
+              <button id="btn-t-kopieren" class="leise">Kopieren</button>
+            </div>
+            <p class="hinweis">Sportpult lädt nichts hoch. Du teilst das Bild selbst in Instagram oder Strava. Zeit und Tempo sind ohne Pausen gerechnet.</p>
+          </div>
+          <div>
+            <canvas id="t-bild" role="img" aria-label="Vorschau des Bildes"></canvas>
+            <p id="t-leer" class="karte" hidden>Hier gibt es noch keine Aktivitäten.</p>
+          </div>
+        </div>
       </section>
 
       <section id="plan" aria-labelledby="h-plan" hidden>
@@ -242,6 +294,7 @@
       </section>
     </main>
     <div id="tooltip" role="tooltip" hidden></div>
+    <script src="teilen.js"></script>
     <script src="app.js"></script>
   </body>
 </html>

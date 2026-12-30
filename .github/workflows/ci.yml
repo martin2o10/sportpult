@@ -35,8 +35,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - name: app.js Syntax pruefen
-        run: node --check frontend/app.js
+      - name: Syntax pruefen
+        run: node --check frontend/app.js && node --check frontend/teilen.js
+      - name: Zeitraeume der teilbaren Bilder pruefen
+        run: TZ=Europe/Berlin node tests/teilen_check.mjs
 
   tauri-check:
     name: Tauri-App kompilieren (cargo check)
