@@ -575,10 +575,10 @@ function zeichneBild(canvas, W, H, p, d) {
 
   let rechts = 0;
   if (d.logo) {
-    const h = 62;
+    const h = 48;
     const b = (h * d.logo.width) / d.logo.height;
     // Schriftlinie des Logos und der Fusszeile auf gleicher Hoehe.
-    c.drawImage(d.logo, W - M - b, u - h * 0.8, b, h);
+    c.drawImage(d.logo, W - M - b, u - h * 0.78, b, h);
     rechts = b + 30;
   }
   if (d.fuss) {
