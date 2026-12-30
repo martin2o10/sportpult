@@ -16,7 +16,7 @@
       <a href="#ziele">Ziele &amp; Profil</a>
       <a href="#verbindungen">Verbindungen</a>
       <div class="abgleich">
-        <button id="btn-abgleich" class="leise">Abgleichen</button>
+        <button id="btn-abgleich">Abgleichen</button>
         <p id="abgleich-text" role="status" aria-live="polite"></p>
       </div>
     </nav>
@@ -25,19 +25,30 @@
       <p id="meldung" role="status" aria-live="polite" hidden></p>
 
       <section id="uebersicht" aria-labelledby="h-uebersicht">
-        <h1 id="h-uebersicht">Übersicht</h1>
+        <h1 id="h-uebersicht" class="nur-vorlesen">Übersicht</h1>
         <div id="start-schritte" class="karte" hidden></div>
-        <div id="countdown" class="countdown"></div>
+        <div class="start">
+          <div class="karte">
+            <h2>Letzte Einheit</h2>
+            <div id="letzte"></div>
+          </div>
+          <div class="kennzahlen">
+            <div class="karte">
+              <h2>Bis zum Ziel</h2>
+              <div id="countdown"></div>
+            </div>
+            <div class="karte">
+              <h2>Diese Woche</h2>
+              <div id="diese-woche"></div>
+            </div>
+          </div>
+        </div>
         <div class="karte">
           <div class="zeile">
             <h2>Trainingszeit pro Woche</h2>
             <button id="btn-wochen-tabelle" class="text" aria-expanded="false">Als Tabelle</button>
           </div>
           <div id="wochen"></div>
-        </div>
-        <div class="karte">
-          <h2>Letzte Einheit</h2>
-          <div id="letzte"></div>
         </div>
       </section>
 

@@ -105,3 +105,6 @@ Dieses Protokoll ist die zentrale Uebergabe-Stelle fuer alle KI-Sessions, die an
 - Aus der UI genommen, Commands bleiben: Strava, Insights, Review, Wochen-Digest, Telegram, Chat (noch Mistral, Issue #6).
 - Bekannte Luecken: Die Endpunkte in GarminConnector::sync_health sind veraltet und werden nicht mehr aufgerufen. review_resolve 'merged' setzt nur den Status. Windows-Installer ist nicht signiert.
 - Naechster Schritt: erster echter Lauf mit Garmin und Concept2 durch Martin. Danach zweiter Meilenstein: Strava-Historie, Import von FIT-Dateien und Garmin-Export, Schlaf und Ruhepuls im Plan, Schuh-Kilometer, Chat auf Claude (#6).
+
+### 2026-12-30, 15:39 UTC (Claude Code)
+- Neues Design nach Martins Auswahl, Branch feature/dunkles-design: immer dunkel (unabhaengig von Windows), Grundton Anthrazit, Akzent Limette, eine Schrift. Startseite zeigt zuerst die letzte Einheit mit Bewertung, daneben "Bis zum Ziel" und "Diese Woche", darunter das Wochendiagramm. Sportart-Farben unveraendert. Fenster-Theme dunkel. Version 0.1.1.
