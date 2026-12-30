@@ -147,7 +147,7 @@ fn ausdauer(conn: &Connection, jetzt: DateTime<Utc>, hfmax: Option<f64>, out: &m
         out.push(Aussage {
             thema: "Ausdauer",
             ton: "neutral",
-            text: "Für die Ausdauer fehlt deine maximale Herzfrequenz. Trag sie unter „Ziele & Profil“ ein, oder warte, bis zehn Einheiten mit Puls da sind.".into(),
+            text: "Für die Ausdauer fehlt deine maximale Herzfrequenz. Trag sie unter „Mein Plan“ ein, oder warte, bis zehn Einheiten mit Puls da sind.".into(),
             begriffe: &["hfmax"],
             quelle: None,
         });
@@ -181,9 +181,12 @@ fn ausdauer(conn: &Connection, jetzt: DateTime<Utc>, hfmax: Option<f64>, out: &m
         laeufe.iter().filter(|(d, _)| *d > heute - Duration::days(von) && *d <= heute - Duration::days(bis)).map(|x| x.1).collect()
     };
     let (neu, alt) = (im(42, 0), im(126, 42));
+    let mut vergleich = Value::Null;
     if neu.len() >= 4 && alt.len() >= 4 {
         let (n, a) = (median(&neu).unwrap(), median(&alt).unwrap());
         let d = n / a - 1.0;
+        let tendenz = if d >= AUSDAUER_SCHWELLE { "steigt" } else if d <= -AUSDAUER_SCHWELLE { "sinkt" } else { "stabil" };
+        vergleich = json!({"tendenz": tendenz, "neu": tempo(n), "alt": tempo(a)});
         let zahlen = format!("bei Puls {bezug:.0} auf ebener Strecke {} pro km, in den drei Monaten davor {}", mmss(tempo(n)), mmss(tempo(a)));
         let (ton, text) = if d >= AUSDAUER_SCHWELLE {
             ("gut", format!("Deine Ausdauer beim Laufen wird besser: In den letzten sechs Wochen läufst du {zahlen}."))
@@ -206,7 +209,8 @@ fn ausdauer(conn: &Connection, jetzt: DateTime<Utc>, hfmax: Option<f64>, out: &m
             quelle: None,
         });
     }
-    Ok(json!({"puls": bezug, "monate": reihe}))
+    let punkte: Vec<Value> = laeufe.iter().filter(|(d, _)| *d > heute - Duration::days(126)).map(|(d, e)| json!([d, tempo(*e)])).collect();
+    Ok(json!({"puls": bezug, "monate": reihe, "punkte": punkte, "vergleich": vergleich}))
 }
 
 fn verteilung(tage: &[Tag], heute: NaiveDate, out: &mut Vec<Aussage>) -> Value {
@@ -294,12 +298,18 @@ fn kraft(conn: &Connection, jetzt: DateTime<Utc>, out: &mut Vec<Aussage>) -> Res
         }
         if u.reihe.len() >= 2 {
             liste.push(json!({
-                "name": u.name, "anzahl": u.reihe.len(), "veraenderung": trend, "zuletzt": u.reihe.last().map(|r| r.0),
+                "name": u.name, "anzahl": u.reihe.len(), "veraenderung": trend, "neu": trend.map(|_| neu), "alt": trend.map(|_| alt), "zuletzt": u.reihe.last().map(|r| r.0),
                 "reihe": u.reihe.iter().map(|r| json!({"datum": r.0, "kraft_kg": r.1, "kg": r.2, "wdh": r.3})).collect::<Vec<_>>(),
             }));
         }
     }
     liste.sort_by_key(|u| std::cmp::Reverse(u["anzahl"].as_u64()));
+    let tendenz = match (staerker.is_empty(), schwaecher.is_empty()) {
+        (false, true) => Some("steigt"),
+        (true, false) => Some("sinkt"),
+        (false, false) => Some("gemischt"),
+        _ => liste.iter().any(|u| !u["veraenderung"].is_null()).then_some("stabil"),
+    };
     if !staerker.is_empty() {
         out.push(Aussage {
             thema: "Kraft",
@@ -330,7 +340,7 @@ fn kraft(conn: &Connection, jetzt: DateTime<Utc>, out: &mut Vec<Aussage>) -> Res
         .iter()
         .map(|(g, n)| json!({"gruppe": g, "saetze_pro_woche": *n as f64 / 4.0}))
         .collect();
-    Ok(json!({"uebungen": liste, "gruppen": gruppen}))
+    Ok(json!({"uebungen": liste, "gruppen": gruppen, "tendenz": tendenz}))
 }
 
 fn ziel(conn: &Connection, jetzt: DateTime<Utc>, out: &mut Vec<Aussage>) -> Result<Value, Error> {

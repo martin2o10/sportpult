@@ -1,12 +1,13 @@
 //! Kalender: geplante Einheiten aus dem Trainingsplan oder von Hand, neben den
-//! erledigten. Erledigt ist, was am selben Tag in derselben Sportart
-//! aufgezeichnet wurde.
+//! erledigten. Erledigt ist, was am selben Tag oder kurz davor oder danach in
+//! derselben Sportart aufgezeichnet wurde.
 
 use chrono::{DateTime, Datelike, Duration, Local, NaiveDate};
 use serde::{Deserialize, Serialize};
 use sportpult_core::rusqlite::{params, Connection};
 use sportpult_core::sportart::bezeichnung;
 
+use crate::struktur::Einheit;
 use crate::wochen::montag;
 use crate::PlanFehler;
 
@@ -28,6 +29,50 @@ pub struct Eintrag {
     pub herkunft: String,
     /// Aufgezeichnete Einheit, die dazu passt.
     pub activity_id: Option<i64>,
+    /// Aufbau, Uebungen und Grund, falls der Plan sie enthaelt.
+    pub einheit: Option<Einheit>,
+    /// Urspruenglicher Tag einer verschobenen Einheit.
+    pub plan_datum: Option<NaiveDate>,
+    /// "auto", "fest" oder "keine", siehe Migration 0012
+    pub zuordnung: String,
+}
+
+impl Eintrag {
+    /// Als Einheit des Plans, mit den Angaben, die im Kalender gelten.
+    pub fn als_einheit(&self) -> Einheit {
+        Einheit {
+            datum: self.datum,
+            sport: self.sport.clone(),
+            titel: self.titel.clone(),
+            dauer_min: self.dauer_s.map(|s| s / 60.0),
+            strecke_km: self.distanz_m.map(|m| m / 1000.0),
+            ..self.einheit.clone().unwrap_or_else(|| Einheit { zweck: self.beschreibung.clone().unwrap_or_default(), ..Default::default() })
+        }
+    }
+}
+
+impl From<&Einheit> for Eintrag {
+    fn from(e: &Einheit) -> Self {
+        Eintrag {
+            datum: e.datum,
+            sport: e.sport.clone(),
+            titel: e.titel.clone(),
+            beschreibung: Some(e.zweck.clone()).filter(|z| !z.is_empty()),
+            dauer_s: e.dauer_min.map(|m| m * 60.0),
+            distanz_m: e.strecke_km.map(|k| k * 1000.0),
+            status: "planned".into(),
+            herkunft: "plan".into(),
+            // Reine Textzeilen haben keinen Aufbau, dann reicht der Eintrag.
+            einheit: (!e.aufbau.is_empty() || !e.uebungen.is_empty() || !e.intensitaet.is_empty() || !e.warum.is_empty()).then(|| e.clone()),
+            ..Default::default()
+        }
+    }
+}
+
+/// "Mo 05.01."
+pub fn datum_kurz(d: NaiveDate) -> String {
+    const TAGE: [&str; 7] = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
+    format!("{} {}", TAGE[d.weekday().num_days_from_monday() as usize], d.format("%d.%m."))
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -38,6 +83,7 @@ pub struct Erledigt {
     pub art: String,
     pub zeit_s: f64,
     pub distanz_m: Option<f64>,
+    pub puls: Option<i64>,
     pub geplant: bool,
 }
 
@@ -133,7 +179,7 @@ fn spaltenzeile(zeile: &str, heute: NaiveDate) -> Option<Eintrag> {
     Some(e)
 }
 
-fn datum(s: &str, heute: NaiveDate) -> Option<NaiveDate> {
+pub(crate) fn datum(s: &str, heute: NaiveDate) -> Option<NaiveDate> {
     let s = s.trim_matches(|c: char| !(c.is_ascii_digit() || c == '.'));
     if let Ok(d) = s.parse::<NaiveDate>() {
         return Some(d);
@@ -164,7 +210,7 @@ fn wochentag(z: &str) -> (Option<i64>, &str) {
 }
 
 /// Grobe Sportart aus einem Text, None bei Ruhetagen und Unbekanntem.
-fn sportart(text: &str) -> Option<&'static str> {
+pub(crate) fn sportart(text: &str) -> Option<&'static str> {
     let klein = text.to_lowercase();
     klein.split(|c: char| !c.is_alphanumeric()).find_map(|w| {
         let beginnt = |l: &[&str]| l.iter().any(|x| w.starts_with(x));
@@ -217,19 +263,128 @@ fn minuten(text: &str) -> Option<f64> {
 
 // --- Datenbank ---------------------------------------------------------------
 
-/// Ersetzt die kuenftigen Eintraege aus dem alten Plan durch die des neuen.
-/// Von Hand Eingetragenes und Vergangenes bleibt. Liefert die Zahl der neuen
-/// Eintraege; ohne lesbare Einheiten bleibt alles, wie es ist.
-pub fn uebernehmen(conn: &Connection, plan: &str, heute: NaiveDate) -> Result<usize, PlanFehler> {
-    let neue: Vec<Eintrag> = lesen(plan, heute).into_iter().filter(|e| e.datum >= heute).collect();
-    let Some(ab) = neue.iter().map(|e| e.datum).min() else { return Ok(0) };
-    let tx = conn.unchecked_transaction()?;
-    tx.execute("DELETE FROM planned_workouts WHERE herkunft = 'plan' AND substr(planned_at, 1, 10) >= ?1", [ab.to_string()])?;
-    for e in &neue {
-        speichern(&tx, e)?;
+/// Eine Aenderung am Kalender durch eine neue Planfassung.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Aenderung {
+    /// "neu", "entfallen", "verschoben" oder "geaendert"
+    pub art: String,
+    pub datum: NaiveDate,
+    pub sport: String,
+    pub titel: String,
+    /// Was genau anders ist, z. B. "45 min statt 60 min".
+    pub text: String,
+}
+
+/// Traegt die Einheiten eines Plans ein und liefert, was sich dadurch aendert.
+/// Mit `wochen` (Montage) aendert sich nur in diesen Wochen etwas, egal was die
+/// KI sonst noch schickt. Vergangenes, schon Erledigtes und von Hand
+/// Eingetragenes bleibt. Der Aufrufer fasst alles in eine Transaktion.
+pub fn uebernehmen(conn: &Connection, neue: &[Einheit], wochen: &[NaiveDate], heute: NaiveDate) -> Result<Vec<Aenderung>, PlanFehler> {
+    let gilt = |d: NaiveDate| d >= heute && (wochen.is_empty() || wochen.contains(&montag(d)));
+    let neue: Vec<&Einheit> = neue.iter().filter(|e| gilt(e.datum)).collect();
+    // Ersetzt werden ganze Wochen, ein Gesamtplan ab der Woche seiner ersten
+    // Einheit. Sonst bliebe ein alter Dienstag vor einem neuen Mittwoch stehen.
+    let ab = match neue.iter().map(|e| e.datum).min() {
+        _ if !wochen.is_empty() => heute,
+        Some(d) => montag(d).max(heute),
+        None => return Ok(Vec::new()),
+    };
+    let (alle, _) = zeitraum(conn, ab, heute + Duration::days(800))?;
+    let (bleibt, weg): (Vec<Eintrag>, Vec<Eintrag>) =
+        alle.into_iter().filter(|e| e.herkunft == "plan" && e.datum >= ab && gilt(e.datum)).partition(|e| e.status == "done");
+    for e in &weg {
+        loeschen(conn, e.id.unwrap_or_default())?;
     }
-    tx.commit()?;
-    Ok(neue.len())
+    let mut dazu = Vec::new();
+    for e in neue {
+        // Heute schon erledigt: nicht noch einmal eintragen.
+        if !bleibt.iter().any(|b| b.datum == e.datum && b.sport == e.sport) {
+            speichern(conn, &e.into())?;
+            dazu.push(e.clone());
+        }
+    }
+    Ok(vergleichen(&weg.iter().filter(|e| e.status == "planned").map(Eintrag::als_einheit).collect::<Vec<_>>(), &dazu))
+}
+
+fn vergleichen(alt: &[Einheit], neu: &[Einheit]) -> Vec<Aenderung> {
+    let zeile = |art: &str, e: &Einheit, text: String| Aenderung { art: art.into(), datum: e.datum, sport: e.sport.clone(), titel: e.titel.clone(), text };
+    let mut offen: Vec<&Einheit> = alt.iter().collect();
+    let mut rest = Vec::new();
+    let mut out = Vec::new();
+    for n in neu {
+        let Some(i) = offen.iter().position(|a| a.datum == n.datum && a.sport == n.sport) else {
+            rest.push(n);
+            continue;
+        };
+        let a = offen.remove(i);
+        let mut was = Vec::new();
+        let (vor, nach) = (crate::struktur::umfang(a.dauer_min, a.strecke_km), crate::struktur::umfang(n.dauer_min, n.strecke_km));
+        if vor != nach {
+            was.push(format!("{nach} statt {vor}"));
+        }
+        if a.titel != n.titel {
+            was.push(format!("vorher „{}“", a.titel));
+        }
+        if a.intensitaet != n.intensitaet && !a.intensitaet.is_empty() && !n.intensitaet.is_empty() {
+            was.push(format!("{} statt {}", n.intensitaet, a.intensitaet));
+        }
+        if a.uebungen != n.uebungen && !a.uebungen.is_empty() {
+            was.push("andere Übungen oder Sätze".into());
+        } else if was.is_empty() && a.aufbau != n.aufbau && !a.aufbau.is_empty() {
+            was.push("anderer Aufbau".into());
+        }
+        if !was.is_empty() {
+            out.push(zeile("geaendert", n, was.join(", ")));
+        }
+    }
+    // Gleiche Titel zuerst, damit bei zwei Laeufen der richtige als verschoben gilt.
+    rest.sort_by_key(|n| !alt.iter().any(|a| a.titel == n.titel && a.sport == n.sport));
+    for n in rest {
+        let woanders = |a: &&Einheit| a.sport == n.sport && montag(a.datum) == montag(n.datum);
+        let i = offen.iter().position(|a| woanders(a) && a.titel == n.titel).or_else(|| offen.iter().position(woanders));
+        match i {
+            Some(i) => {
+                let a = offen.remove(i);
+                out.push(zeile("verschoben", n, format!("vorher am {}{}", datum_kurz(a.datum), if a.titel == n.titel { String::new() } else { format!(" als „{}“", a.titel) })));
+            }
+            None => out.push(zeile("neu", n, crate::struktur::umfang(n.dauer_min, n.strecke_km))),
+        }
+    }
+    out.extend(offen.into_iter().map(|a| zeile("entfallen", a, String::new())));
+    out.sort_by_key(|a| a.datum);
+    out
+}
+
+/// Verschiebt eine geplante Einheit, ohne den Plan neu zu schreiben.
+pub fn verschieben(conn: &Connection, id: i64, auf: NaiveDate) -> Result<(), PlanFehler> {
+    let n = conn.execute(
+        "UPDATE planned_workouts SET plan_datum = NULLIF(COALESCE(plan_datum, substr(planned_at, 1, 10)), ?2), planned_at = ?2, status = 'planned' WHERE id = ?1",
+        params![id, auf.to_string()],
+    )?;
+    gefunden(n)
+}
+
+/// Laesst eine Einheit ausfallen oder nimmt sie wieder auf.
+pub fn ausfallen(conn: &Connection, id: i64, aus: bool) -> Result<(), PlanFehler> {
+    gefunden(conn.execute("UPDATE planned_workouts SET status = ?2 WHERE id = ?1", params![id, if aus { "skipped" } else { "planned" }])?)
+}
+
+/// Legt fest, welche Aktivitaet zu einer Einheit gehoert. `None` heisst keine,
+/// `auto` ueberlaesst es wieder der App.
+pub fn zuordnen(conn: &Connection, id: i64, activity_id: Option<i64>, auto: bool) -> Result<(), PlanFehler> {
+    let art = if auto { "auto" } else if activity_id.is_some() { "fest" } else { "keine" };
+    gefunden(conn.execute(
+        "UPDATE planned_workouts SET zuordnung = ?2, activity_id = ?3, status = CASE WHEN ?2 = 'fest' THEN 'planned' ELSE status END WHERE id = ?1",
+        params![id, art, activity_id.filter(|_| !auto)],
+    )?)
+}
+
+fn gefunden(n: usize) -> Result<(), PlanFehler> {
+    if n == 0 {
+        return Err(PlanFehler::Eingabe("Den Eintrag gibt es nicht mehr".into()));
+    }
+    Ok(())
 }
 
 pub fn speichern(conn: &Connection, e: &Eintrag) -> Result<i64, PlanFehler> {
@@ -242,20 +397,18 @@ pub fn speichern(conn: &Connection, e: &Eintrag) -> Result<i64, PlanFehler> {
         _ => "planned",
     };
     let herkunft = if e.herkunft == "plan" { "plan" } else { "hand" };
-    let werte = params![e.datum.to_string(), e.sport.trim(), titel, e.beschreibung, e.dauer_s, e.distanz_m, status, herkunft, e.id];
+    let einheit = e.einheit.as_ref().and_then(|x| serde_json::to_string(x).ok());
+    let werte = params![e.datum.to_string(), e.sport.trim(), titel, e.beschreibung, e.dauer_s, e.distanz_m, status, herkunft, e.id, einheit];
     if e.id.is_some() {
         // Ein von Hand geaenderter Eintrag soll den naechsten Plan ueberstehen.
-        let n = conn.execute(
-            "UPDATE planned_workouts SET planned_at = ?1, sport_type = ?2, title = ?3, description = ?4, duration_s = ?5, distance_m = ?6, status = ?7, herkunft = ?8 WHERE id = ?9",
+        gefunden(conn.execute(
+            "UPDATE planned_workouts SET planned_at = ?1, sport_type = ?2, title = ?3, description = ?4, duration_s = ?5, distance_m = ?6, status = ?7, herkunft = ?8, einheit = ?10 WHERE id = ?9",
             werte,
-        )?;
-        if n == 0 {
-            return Err(PlanFehler::Eingabe("Den Eintrag gibt es nicht mehr".into()));
-        }
+        )?)?;
         return Ok(e.id.unwrap_or_default());
     }
     conn.execute(
-        "INSERT INTO planned_workouts (planned_at, sport_type, title, description, duration_s, distance_m, status, herkunft, id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        "INSERT INTO planned_workouts (planned_at, sport_type, title, description, duration_s, distance_m, status, herkunft, id, einheit) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         werte,
     )?;
     Ok(conn.last_insert_rowid())
@@ -270,7 +423,8 @@ pub fn loeschen(conn: &Connection, id: i64) -> Result<(), PlanFehler> {
 pub fn zeitraum(conn: &Connection, von: NaiveDate, bis: NaiveDate) -> Result<(Vec<Eintrag>, Vec<Erledigt>), PlanFehler> {
     let mut geplant: Vec<Eintrag> = conn
         .prepare(
-            "SELECT id, substr(planned_at, 1, 10), sport_type, COALESCE(title, ''), description, duration_s, distance_m, status, herkunft
+            "SELECT id, substr(planned_at, 1, 10), sport_type, COALESCE(title, ''), description, duration_s, distance_m, status, herkunft,
+                    einheit, plan_datum, zuordnung, activity_id
              FROM planned_workouts WHERE substr(planned_at, 1, 10) BETWEEN ?1 AND ?2 ORDER BY 2, id",
         )?
         .query_map([von.to_string(), bis.to_string()], |r| {
@@ -284,14 +438,17 @@ pub fn zeitraum(conn: &Connection, von: NaiveDate, bis: NaiveDate) -> Result<(Ve
                 distanz_m: r.get(6)?,
                 status: r.get(7)?,
                 herkunft: r.get(8)?,
-                activity_id: None,
+                einheit: r.get::<_, Option<String>>(9)?.and_then(|j| serde_json::from_str(&j).ok()),
+                plan_datum: r.get::<_, Option<String>>(10)?.and_then(|d| d.parse().ok()),
+                zuordnung: r.get(11)?,
+                activity_id: r.get(12)?,
             })
         })?
         .collect::<Result<_, _>>()?;
     // Ein Tag Reserve, weil start_time UTC ist, der Kalender aber Ortszeit.
     let grenze = |d: NaiveDate| d.to_string();
     let mut erledigt: Vec<Erledigt> = conn
-        .prepare("SELECT id, start_time, sport_type, source_sport, zeit_s, distance_m FROM einheit WHERE start_time >= ?1 AND start_time < ?2 ORDER BY start_time")?
+        .prepare("SELECT id, start_time, sport_type, source_sport, zeit_s, distance_m, avg_heart_rate FROM einheit WHERE start_time >= ?1 AND start_time < ?2 ORDER BY start_time")?
         .query_map([grenze(von - Duration::days(1)), grenze(bis + Duration::days(2))], |r| {
             let sport: String = r.get(2)?;
             Ok((
@@ -303,6 +460,7 @@ pub fn zeitraum(conn: &Connection, von: NaiveDate, bis: NaiveDate) -> Result<(Ve
                     sport,
                     zeit_s: r.get(4)?,
                     distanz_m: r.get(5)?,
+                    puls: r.get(6)?,
                     geplant: false,
                 },
             ))
@@ -314,14 +472,45 @@ pub fn zeitraum(conn: &Connection, von: NaiveDate, bis: NaiveDate) -> Result<(Ve
             (e.datum >= von && e.datum <= bis).then_some(e)
         })
         .collect();
-    for g in geplant.iter_mut().filter(|g| g.status != "skipped") {
-        if let Some(e) = erledigt.iter_mut().find(|e| !e.geplant && e.datum == g.datum && e.sport == g.sport) {
-            e.geplant = true;
+    paaren(&mut geplant, &mut erledigt);
+    Ok((geplant, erledigt))
+}
+
+/// Ordnet Aufgezeichnetes dem Geplanten zu: erst was der Nutzer festgelegt
+/// hat, dann derselbe Tag, dann bis zu zwei Tage daneben in derselben Woche.
+fn paaren(geplant: &mut [Eintrag], erledigt: &mut [Erledigt]) {
+    for g in geplant.iter_mut() {
+        let fest = g.activity_id.take().filter(|_| g.zuordnung == "fest");
+        if let Some(id) = fest {
+            // Die Aktivitaet kann ausserhalb des Zeitraums liegen, sie gilt trotzdem.
+            g.activity_id = Some(id);
             g.status = "done".into();
-            g.activity_id = Some(e.id);
+            if let Some(e) = erledigt.iter_mut().find(|e| e.id == id) {
+                e.geplant = true;
+            }
         }
     }
-    Ok((geplant, erledigt))
+    for abstand in 0..=2 {
+        for g in geplant.iter_mut().filter(|g| g.status != "skipped" && g.zuordnung != "keine" && g.activity_id.is_none()) {
+            let soll = g.dauer_s;
+            let passt = |e: &Erledigt| {
+                !e.geplant
+                    && e.sport == g.sport
+                    && (e.datum - g.datum).num_days().abs() == abstand
+                    // An einem anderen Tag muss auch die Dauer ungefaehr stimmen.
+                    && (abstand == 0 || (montag(e.datum) == montag(g.datum) && soll.is_some_and(|s| (0.5..=1.5).contains(&(e.zeit_s / s)))))
+            };
+            let naechste = erledigt
+                .iter_mut()
+                .filter(|e| passt(e))
+                .min_by(|a, b| (a.zeit_s - soll.unwrap_or(0.0)).abs().total_cmp(&(b.zeit_s - soll.unwrap_or(0.0)).abs()));
+            if let Some(e) = naechste {
+                e.geplant = true;
+                g.status = "done".into();
+                g.activity_id = Some(e.id);
+            }
+        }
+    }
 }
 
 #[cfg(test)]

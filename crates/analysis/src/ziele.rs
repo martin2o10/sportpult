@@ -241,6 +241,12 @@ pub fn set_status(conn: &Connection, id: i64, status: &str) -> Result<bool, Ziel
     Ok(n > 0)
 }
 
+/// Entfernt ein Ziel samt hinterlegter Strecke. Aktivitaeten bleiben.
+pub fn loeschen(conn: &Connection, id: i64) -> Result<(), ZielFehler> {
+    conn.execute("DELETE FROM goals WHERE id = ?1", [id])?;
+    Ok(())
+}
+
 /// Alle Ziele fuer die UI.
 pub fn list(conn: &Connection) -> Result<Vec<Value>, ZielFehler> {
     let mut stmt = conn.prepare(

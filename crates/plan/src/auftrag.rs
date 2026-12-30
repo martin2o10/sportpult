@@ -1,12 +1,18 @@
 //! Baut den Auftrag fuer den Trainingsplan aus Zielen, Profil und Daten.
 //! Derselbe Text geht an die Claude-API und in die Zwischenablage.
 
-use chrono::{DateTime, Local, NaiveDate};
-use serde_json::Value;
+use chrono::{DateTime, Duration, Local, NaiveDate};
+use serde_json::{json, Value};
 use sportpult_core::rusqlite::Connection;
 use sportpult_core::sportart::bezeichnung;
 
+use crate::feedback::{self, Art, Feedback, Offen};
+use crate::kalender::{self, Eintrag};
+use crate::struktur::{self, Einheit};
 use crate::{fassungen, profil, wochen, PlanFehler};
+
+/// So viele Wochen stehen als genaue Einheiten im Plan, fernere nur als Phase.
+pub const GENAUE_WOCHEN: i64 = 4;
 
 /// Regeln fuer den Plan. Fachliche Grundlage: docs/sportwissen.md.
 pub const REGELN: &str = "\
@@ -18,6 +24,11 @@ So arbeitest du:
 - Maßstab ist die aktuelle Form aus den letzten Wochen. Frühere Rekorde sind nicht aufgeführt. Nennt sie der Nutzer selbst, leite daraus keine Tempovorgaben ab.
 - Beachte die Angaben zu Gefühl und Anstrengung bei den letzten Einheiten. Wirkten mehrere davon ungewöhnlich schwer, plane vorsichtiger.
 - Ist zu einem Ziel ein Höhenprofil angegeben, bereite gezielt darauf vor, etwa mit Bergläufen, Bergab-Läufen und langen Läufen in ähnlichem Gelände.
+- Lass keinen Lauf mehr als etwa 10 % länger werden als den längsten der 30 Tage davor. Gibt es keinen aktuellen Lauf, beginne mit kurzen, lockeren Läufen, bei Bedarf mit Gehpausen.
+- Verringere vor einem Wettkampf über zwei bis drei Wochen den Umfang schrittweise um etwa 40 bis 60 %, behalte Intensität und Zahl der Einheiten aber weitgehend bei.
+- Gib jeder Einheit genau einen Zweck. Tempovorgaben nur, wenn die aktuelle Form sie hergibt, sonst über Puls oder Sprechen, zum Beispiel „du kannst in ganzen Sätzen reden“.
+- Verteile die Einheiten so auf die Wochentage, wie es die bisherigen Aufzeichnungen und die Wünsche nahelegen.
+- Vergleiche, was geplant und was gemacht wurde. Fielen Einheiten oft aus oder waren sie kürzer, plane realistischer statt mehr.
 - Halte den größten Teil der Ausdauerzeit locker. Lege keine zwei harten Tage hintereinander und keine schwere Beinkraft direkt vor den langen Lauf.
 - Rudern auf dem Ergometer und Radfahren zählen als Ausdauertraining und können Laufeinheiten ergänzen. SUP zählt als lockere Ausdauer. Yoga zählt als Beweglichkeit und Erholung und ersetzt keine Krafteinheit; plane es ein, wenn es in den Aufzeichnungen oder Wünschen vorkommt.
 - Ganzheitliches Krafttraining deckt über die Woche Beine, Hüfte, Drücken, Ziehen und Rumpf ab. Nenne Übung, Sätze, Wiederholungen und Anstrengung (Wiederholungen in Reserve).
@@ -25,15 +36,62 @@ So arbeitest du:
 - Nimm die Einschränkungen ernst: Plane Übungen, die als problematisch genannt sind, nicht ein, sondern nenne eine passende Alternative und begründe sie in einem Satz. Stelle keine Diagnose. Weise einmal kurz darauf hin, bei anhaltenden oder zunehmenden Schmerzen ärztlichen oder physiotherapeutischen Rat zu holen.
 - Erfinde keine Daten. Wenn etwas Wichtiges fehlt, triff eine vorsichtige Annahme und schreibe sie unter „Annahmen“.
 
-Aufbau:
-1. Kurzfassung in höchstens fünf Sätzen, mit den Annahmen.
-2. Weg zum Ziel: die Phasen bis zum Zieltermin mit Zeitraum und Schwerpunkt, je ein bis zwei Sätze.
-3. Die nächsten vier Wochen, Woche für Woche ab dem genannten Startmontag. Je Einheit eine Zeile mit Wochentag, Art, Dauer, Intensität und Inhalt.
-4. Die Krafteinheiten im Detail, einmal ausgeschrieben.
-5. Woran man merkt, dass angepasst werden sollte.
-6. Zum Schluss eine Zeile, in der nur KALENDER steht. Danach je Einheit der nächsten vier Wochen genau eine Zeile in der Form: JJJJ-MM-TT | Sportart | Minuten | Kurzbeschreibung. Als Sportart nur Laufen, Radfahren, Rudern, Krafttraining, Yoga, SUP oder Schwimmen. Keine Ruhetage. Die App trägt diese Zeilen in den Kalender ein.
+- Schreibe für jemanden ohne Fachwissen: ganze, kurze Sätze, keine Abkürzungen ohne Erklärung.";
 
-Schreibe reinen Text ohne Markdown-Zeichen und ohne Tabellen. Überschriften stehen allein in einer Zeile. Gib nur den Plan aus, keine Einleitung und keine Rückfragen.";
+/// Vereinbartes Antwortformat, gelesen von struktur.rs.
+const FORMAT: &str = r#"SO ANTWORTEST DU
+Die App Sportpult liest deine Antwort und trägt sie in einen Kalender ein. Antworte darum mit genau einem JSON-Block im Chat, nicht als Datei und nicht als Artefakt, ohne Rückfragen und ohne Text davor oder danach. So sieht er aus, die Werte sind nur Beispiele:
+
+```json
+{
+  "sportpult_plan": 1,
+  "kurzfassung": "Höchstens vier Sätze: Worauf der Plan zielt und was die nächsten Wochen wichtig ist.",
+  "annahmen": ["Was du mangels Angaben angenommen hast."],
+  "aenderungen": ["Was sich gegenüber dem bisherigen Plan ändert und warum."],
+  "feedback": [{"nr": 1, "antwort": "Wie du Feedback Nummer 1 umgesetzt hast, ein bis zwei Sätze."}],
+  "phasen": [
+    {"name": "Grundlage", "von": "2026-01-05", "bis": "2026-03-29", "schwerpunkt": "Ein bis zwei Sätze.", "stunden_pro_woche": 4, "typische_woche": ["2 lockere Läufe", "1 langer Lauf", "1 Krafttraining"]}
+  ],
+  "wochen": [{"montag": "2026-01-05", "motto": "Ruhig einsteigen", "leichter": false}],
+  "einheiten": [
+    {
+      "datum": "2026-01-06",
+      "sportart": "Laufen",
+      "titel": "Lockerer Lauf mit Steigerungen",
+      "zweck": "Grundlage aufbauen",
+      "dauer_min": 45,
+      "strecke_km": 6.5,
+      "intensitaet": "locker",
+      "aufbau": [
+        {"teil": "Einlaufen", "dauer_min": 10, "intensitaet": "locker", "vorgabe": "Ganz ruhig beginnen."},
+        {"teil": "Steigerungen", "mal": 5, "dauer_min": 1, "pause_min": 2, "intensitaet": "mittel", "vorgabe": "Zügig, aber entspannt."},
+        {"teil": "Auslaufen", "dauer_min": 20, "intensitaet": "locker", "vorgabe": "Du kannst in ganzen Sätzen reden."}
+      ],
+      "warum": "Ein Satz, warum diese Einheit jetzt dran ist."
+    },
+    {
+      "datum": "2026-01-08",
+      "sportart": "Krafttraining",
+      "titel": "Ganzkörper A",
+      "zweck": "Kraft aufbauen",
+      "dauer_min": 50,
+      "intensitaet": "mittel",
+      "uebungen": [
+        {"name": "Kniebeuge mit Langhantel", "saetze": 3, "wiederholungen": "8", "reserve": 2, "pause_s": 120, "hinweis": "Gewicht so wählen, dass zwei Wiederholungen übrig bleiben."}
+      ],
+      "warum": "Ein Satz."
+    }
+  ],
+  "anpassen_wenn": ["Woran man merkt, dass der Plan angepasst werden sollte."]
+}
+```
+
+Regeln für das Format:
+- Ein Objekt in „einheiten“ je Einheit, keine Ruhetage. Jede hat datum (JJJJ-MM-TT), sportart, titel, zweck, dauer_min, intensitaet, warum.
+- sportart ist Laufen, Radfahren, Rudern, Krafttraining, Yoga, SUP, Schwimmen, Wandern oder Gehen. intensitaet ist locker, mittel oder hart.
+- Ausdauereinheiten haben einen „aufbau“, Krafteinheiten „uebungen“, jeweils vollständig und ohne Verweis auf andere Tage. Läufe haben wenn möglich strecke_km.
+- „mal“ und „pause_min“ nur bei Wiederholungen. „reserve“ heißt: So viele Wiederholungen wären am Ende des Satzes noch möglich.
+- Titel höchstens 40 Zeichen, ohne Dauer und Wochentag. Keine Anführungszeichen innerhalb von Texten."#;
 
 fn text(v: &Value, k: &str) -> Option<String> {
     v[k].as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
@@ -182,22 +240,139 @@ fn strecke(conn: &Connection, ziel: &Value) -> Result<String, PlanFehler> {
     Ok(format!("  Strecke: {:.1} km, {:.0} Höhenmeter bergauf, {:.0} bergab. Profil in Metern: {}\n", s.distanz_m / 1000.0, s.auf_m, s.ab_m, teile.join("; ")))
 }
 
-/// Kennzeichnet eine Rueckmeldung, die nur fuer eine Woche gilt.
-const NUR_WOCHE: &str = "Nur für die Woche ab ";
-
-/// Text einer Ausnahme, so wie er mit der Planfassung gespeichert wird.
-pub fn nur_woche(montag: NaiveDate, text: &str) -> String {
-    format!("{NUR_WOCHE}{montag}: {}", text.trim())
+/// Ein fertiger Auftrag. `regeln` geht bei der API als Systemtext mit.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Auftrag {
+    pub regeln: String,
+    pub text: String,
+    pub offen: Offen,
 }
 
-/// Montag der Ausnahme, falls die Rueckmeldung eine ist.
-fn ausnahme_montag(f: &str) -> Option<NaiveDate> {
-    f.strip_prefix(NUR_WOCHE)?.get(..10)?.parse().ok()
+impl Auftrag {
+    /// Alles in einem Text, zum Kopieren.
+    pub fn zum_kopieren(&self) -> String {
+        format!("{}\n\n{}", self.regeln, self.text)
+    }
 }
 
-/// Auftrag ohne die Regeln. Mit `feedback` wird der aktuelle Plan angepasst,
-/// ohne entsteht ein neuer.
-pub fn bauen(conn: &Connection, heute: NaiveDate, feedback: Option<&str>) -> Result<String, PlanFehler> {
+fn tag(d: NaiveDate) -> String {
+    const TAGE: [&str; 7] = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"];
+    format!("{}, {d}", TAGE[chrono::Datelike::weekday(&d).num_days_from_monday() as usize])
+}
+
+/// Erster Tag eines neuen Plans: heute, wenn Montag ist, sonst der naechste.
+pub fn startmontag(heute: NaiveDate) -> NaiveDate {
+    let m = wochen::montag(heute);
+    if m == heute { m } else { m + Duration::weeks(1) }
+}
+
+/// Letzter Tag mit einer Einheit aus dem Plan.
+pub fn letzter_plantag(conn: &Connection) -> Result<Option<NaiveDate>, PlanFehler> {
+    let d: Option<String> = conn.query_row("SELECT MAX(substr(planned_at, 1, 10)) FROM planned_workouts WHERE herkunft = 'plan'", [], |r| r.get(0))?;
+    Ok(d.and_then(|d| d.parse().ok()))
+}
+
+/// Einheit so, wie die KI sie schreiben soll, damit sie sie unveraendert
+/// zurueckgeben kann.
+fn einheit_json(e: &Einheit) -> Value {
+    let mut v = json!({
+        "datum": e.datum, "sportart": bezeichnung(&e.sport, None), "titel": e.titel, "zweck": e.zweck, "dauer_min": e.dauer_min, "strecke_km": e.strecke_km,
+        "intensitaet": e.intensitaet, "aufbau": e.aufbau, "uebungen": e.uebungen, "warum": e.warum,
+    });
+    aufraeumen(&mut v);
+    v
+}
+
+/// Laesst leere Felder weg, der Auftrag bleibt so kuerzer.
+fn aufraeumen(v: &mut Value) {
+    match v {
+        Value::Object(o) => {
+            o.values_mut().for_each(aufraeumen);
+            o.retain(|_, x| !(x.is_null() || x.as_str() == Some("") || x.as_array().is_some_and(Vec::is_empty)));
+        }
+        Value::Array(a) => a.iter_mut().for_each(aufraeumen),
+        _ => {}
+    }
+}
+
+fn eintrag_zeile(e: &Eintrag) -> String {
+    let mut t = format!("{}: {} ({})", tag(e.datum), e.titel, bezeichnung(&e.sport, None));
+    let u = struktur::umfang(e.dauer_s.map(|s| s / 60.0), e.distanz_m.map(|m| m / 1000.0));
+    if !u.is_empty() {
+        t += &format!(", {u}");
+    }
+    t
+}
+
+/// Was in den letzten vier Wochen geplant war und was daraus wurde.
+fn geplant_und_gemacht(conn: &Connection, heute: NaiveDate) -> Result<String, PlanFehler> {
+    let (geplant, erledigt) = kalender::zeitraum(conn, wochen::montag(heute) - Duration::weeks(3), heute)?;
+    let strava: Vec<i64> = conn.prepare("SELECT id FROM activity WHERE source_master = 'strava'")?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
+    let mut t = String::new();
+    for g in &geplant {
+        let ist = match (&g.activity_id, g.status.as_str()) {
+            // Strava-Daten duerfen nicht an KI-Modelle gehen.
+            (Some(id), _) if strava.contains(id) => "gemacht".to_string(),
+            (Some(id), _) => erledigt.iter().find(|e| e.id == *id).map_or("gemacht".into(), |e| format!("gemacht, {}", struktur::umfang(Some(e.zeit_s / 60.0), e.distanz_m.map(|m| m / 1000.0)))),
+            (None, "skipped") => "vom Nutzer gestrichen".into(),
+            (None, _) if g.datum == heute => "heute, noch offen".into(),
+            _ => "nicht gemacht".into(),
+        };
+        t += &format!("- {} -> {ist}\n", eintrag_zeile(g));
+    }
+    Ok(if t.is_empty() { t } else { format!("\nGEPLANT UND GEMACHT (letzte Wochen)\n{t}") })
+}
+
+fn feedback_zeile(f: &Feedback) -> String {
+    let gilt = f.woche.map(|w| format!(" (gilt nur für die Woche ab {w})")).unwrap_or_default();
+    format!("vom {}{gilt}: {}", f.created_at.get(..10).unwrap_or(&f.created_at), f.text.replace('\n', " "))
+}
+
+/// Der geltende Plan ab heute, mit allem, was der Nutzer verschoben hat.
+fn aktueller_plan(conn: &Connection, heute: NaiveDate) -> Result<String, PlanFehler> {
+    let mut t = String::new();
+    let fassung = fassungen::aktuelle(conn)?;
+    let (kommend, _) = kalender::zeitraum(conn, heute, heute + Duration::days(800))?;
+    match fassung.as_ref().map(|f| (f, f.plan())) {
+        Some((_, Some(p))) => {
+            let mut phasen = json!(p.phasen);
+            aufraeumen(&mut phasen);
+            t += &format!("\nAKTUELLER PLAN\nPhasen: {phasen}\n");
+        }
+        // Reiner Text: die KI bekommt ihn, wie er ist.
+        Some((f, None)) => t += &format!("\nAKTUELLER PLAN\n{}\n", f.content),
+        None => {}
+    }
+    let (plan, hand): (Vec<&Eintrag>, Vec<&Eintrag>) = kommend.iter().partition(|e| e.herkunft == "plan");
+    if !plan.is_empty() {
+        t += "\nGEPLANTE EINHEITEN AB HEUTE\n";
+        for e in plan {
+            t += &einheit_json(&e.als_einheit()).to_string();
+            if let Some(alt) = e.plan_datum {
+                t += &format!(" (vom Nutzer verschoben, vorher {alt})");
+            }
+            match e.status.as_str() {
+                "skipped" => t += " (vom Nutzer gestrichen)",
+                "done" => t += " (schon gemacht)",
+                _ => {}
+            }
+            t.push('\n');
+        }
+    }
+    if !hand.is_empty() {
+        t += "\nVON HAND EINGETRAGEN (bleibt im Kalender stehen, einrechnen, aber nicht noch einmal ausgeben)\n";
+        for e in hand {
+            t += &format!("- {}\n", eintrag_zeile(e));
+        }
+    }
+    Ok(t)
+}
+
+/// Baut den Auftrag. Die Art bestimmt, was die KI damit tun soll.
+pub fn bauen(conn: &Connection, heute: NaiveDate, art: Art) -> Result<Auftrag, PlanFehler> {
+    if art == Art::Umwandeln {
+        return umwandeln(conn, heute);
+    }
     let ziele: Vec<Value> = sportpult_analysis::ziele::list(conn)
         .map_err(|e| PlanFehler::Eingabe(e.to_string()))?
         .into_iter()
@@ -206,8 +381,14 @@ pub fn bauen(conn: &Connection, heute: NaiveDate, feedback: Option<&str>) -> Res
     if ziele.is_empty() {
         return Err(PlanFehler::Eingabe("Bitte zuerst mindestens ein Ziel eintragen".into()));
     }
-    let start = wochen::montag(heute) + chrono::Duration::weeks(1);
-    let mut t = format!("Heute ist {heute}. Der Plan beginnt am Montag, {start}.\n\nZIELE\n");
+    let neu = feedback::neue(conn, heute)?;
+    if art != Art::Neu && fassungen::aktuelle(conn)?.is_none() {
+        return Err(PlanFehler::Eingabe("Es gibt noch keinen Plan, der angepasst werden kann".into()));
+    }
+    if art == Art::Anpassen && neu.is_empty() {
+        return Err(PlanFehler::Eingabe("Bitte gib zuerst Feedback, das in den Plan soll".into()));
+    }
+    let mut t = format!("Heute ist {}.\n\nZIELE\n", tag(heute));
     for z in &ziele {
         t += &ziel_zeile(z);
         t.push('\n');
@@ -223,15 +404,8 @@ pub fn bauen(conn: &Connection, heute: NaiveDate, feedback: Option<&str>) -> Res
         (None, None) => "nicht angegeben".into(),
     };
     t += &format!("- Zeit pro Woche: {zeit}\n");
-    t += &format!(
-        "- Einheiten pro Woche: {}\n",
-        p.einheiten.map(|e| e.to_string()).unwrap_or_else(|| "nicht angegeben".into())
-    );
-    for (name, wert) in [
-        ("Einschränkungen", &p.einschraenkungen),
-        ("Ausrüstung", &p.ausruestung),
-        ("Weitere Wünsche", &p.sonstiges),
-    ] {
+    t += &format!("- Einheiten pro Woche: {}\n", p.einheiten.map(|e| e.to_string()).unwrap_or_else(|| "nicht angegeben".into()));
+    for (name, wert) in [("Einschränkungen", &p.einschraenkungen), ("Ausrüstung", &p.ausruestung), ("Weitere Wünsche", &p.sonstiges)] {
         let wert = wert.trim();
         t += &format!("- {name}: {}\n", if wert.is_empty() { "nicht angegeben" } else { wert });
     }
@@ -239,32 +413,68 @@ pub fn bauen(conn: &Connection, heute: NaiveDate, feedback: Option<&str>) -> Res
     t.push('\n');
     t += &daten(conn, heute)?;
     t += &sportpult_analysis::gesundheit::fuer_plan(conn, heute)?.unwrap_or_default();
+    t += &geplant_und_gemacht(conn, heute)?;
+    t += &aktueller_plan(conn, heute)?;
 
-    // Ausnahmen vergangener Wochen gelten nicht weiter.
-    let mut frueher = fassungen::rueckmeldungen(conn, 5)?;
-    frueher.retain(|f| ausnahme_montag(f).map_or(true, |m| m >= wochen::montag(heute)));
+    let frueher = feedback::dauerhaft(conn, heute, 8)?;
     if !frueher.is_empty() {
-        t += "\nFRÜHERE RÜCKMELDUNGEN (gelten weiter, sofern unten nichts anderes steht)\n";
+        t += "\nFRÜHERES FEEDBACK (gilt weiter, sofern unten nichts anderes steht)\n";
         for f in &frueher {
-            t += &format!("- {f}\n");
+            t += &format!("- {}\n", feedback_zeile(f));
         }
     }
-    if let Some(f) = feedback.map(str::trim).filter(|f| !f.is_empty()) {
-        let plan = fassungen::aktuelle(conn)?
-            .ok_or_else(|| PlanFehler::Eingabe("Es gibt noch keinen Plan, der angepasst werden kann".into()))?;
-        t += &format!("\nAKTUELLER PLAN\n{}\n\nNEUE RÜCKMELDUNG\n{f}\n\n", plan.content);
-        if let Some(m) = ausnahme_montag(f) {
-            t += &format!("Ändere nur die Woche ab {m} und lass alle anderen Wochen wörtlich unverändert, es sei denn, die Belastung direkt danach wäre sonst zu hoch. Dränge ausgefallene Einheiten nicht in andere Wochen. Bei Krankheit plane Ruhe und einen vorsichtigen Wiedereinstieg. Der Rahmen oben gilt danach wieder. Fehlt diese Woche im Plan, stelle sie voran. Gib den vollständigen Plan aus und nenne in der Kurzfassung, was sich geändert hat.");
-            return Ok(t);
+    if !neu.is_empty() {
+        t += "\nNEUES FEEDBACK (beantworte jeden Punkt unter „feedback“)\n";
+        for (i, f) in neu.iter().enumerate() {
+            t += &format!("{}. {}\n", i + 1, feedback_zeile(f));
         }
-        t += "Passe den aktuellen Plan an die neue Rückmeldung an. Lass unverändert, was davon nicht betroffen ist, und gib den vollständigen Plan aus. Nenne in der Kurzfassung, was sich geändert hat.";
-    } else {
-        t += "\nErstelle den Trainingsplan.";
     }
-    Ok(t)
+
+    // Gilt alles neue Feedback nur fuer bestimmte Wochen, bleibt der Rest stehen.
+    let mut nur: Vec<NaiveDate> = neu.iter().filter_map(|f| f.woche).collect();
+    nur.sort();
+    nur.dedup();
+    if art != Art::Anpassen || neu.iter().any(|f| f.woche.is_none()) {
+        nur.clear();
+    }
+    t += "\nDEINE AUFGABE\n";
+    let ende = |start: NaiveDate| start + Duration::weeks(GENAUE_WOCHEN) - Duration::days(1);
+    t += &match art {
+        Art::Neu => {
+            let s = startmontag(heute);
+            format!("Erstelle den Trainingsplan. Die Einheiten beschreiben die vier Wochen von {} bis {}. Die Phasen reichen von dort lückenlos bis zum letzten Zieltermin, ohne Termin zwölf Wochen weit.", tag(s), tag(ende(s)))
+        }
+        Art::Weiter => {
+            let s = letzter_plantag(conn)?.map_or(startmontag(heute), |d| wochen::montag(d) + Duration::weeks(1)).max(startmontag(heute));
+            format!("Führe den Plan fort. Die Einheiten beschreiben genau die vier Wochen von {} bis {}. Gib frühere Einheiten nicht noch einmal aus. Richte dich danach, was zuletzt gemacht wurde, und passe die Phasen an, falls nötig.", tag(s), tag(ende(s)))
+        }
+        Art::Anpassen if !nur.is_empty() => format!(
+            "Ändere nur {}. Gib unter „einheiten“ alle Einheiten dieser Woche ab heute aus, auch unveränderte, aber keine anderen Wochen und keine „phasen“. Dränge ausgefallene Einheiten nicht in andere Wochen. Bei Krankheit plane Ruhe und einen vorsichtigen Wiedereinstieg. Fällt alles aus, bleibt „einheiten“ leer.",
+            nur.iter().map(|m| format!("die Woche ab {m}")).collect::<Vec<_>>().join(" und ")
+        ),
+        _ => {
+            let bis = letzter_plantag(conn)?.map(|d| wochen::montag(d) + Duration::days(6)).unwrap_or(heute).max(ende(startmontag(heute)));
+            format!("Passe den Plan an das neue Feedback an. Gib unter „einheiten“ alle Einheiten von {} bis {} aus, auch unveränderte, und alle Phasen. Lass unverändert, was das Feedback nicht betrifft, und behalte vom Nutzer verschobene Tage bei. Feedback, das nur für eine Woche gilt, ändert nur diese Woche.", tag(heute), tag(bis))
+        }
+    };
+    Ok(Auftrag {
+        regeln: format!("{REGELN}\n\n{FORMAT}"),
+        text: t,
+        offen: Offen { art, seit: String::new(), feedback: neu.iter().map(|f| f.id).collect(), wochen: nur },
+    })
 }
 
-/// Kompletter Text zum Kopieren nach claude.ai.
-pub fn zum_kopieren(auftrag: &str) -> String {
-    format!("{REGELN}\n\n{auftrag}")
+/// Vorhandenen Textplan in Einheiten uebertragen, ohne ihn zu aendern.
+fn umwandeln(conn: &Connection, heute: NaiveDate) -> Result<Auftrag, PlanFehler> {
+    let plan = fassungen::aktuelle(conn)?.ok_or_else(|| PlanFehler::Eingabe("Es gibt noch keinen Plan, der umgewandelt werden kann".into()))?;
+    Ok(Auftrag {
+        regeln: format!("Du überträgst einen vorhandenen Trainingsplan in ein festes Format. Ändere ihn inhaltlich nicht: Tage, Dauer, Übungen und Reihenfolge bleiben. Erfinde nichts dazu. Fehlt eine Dauer, schätze sie vorsichtig und nenne das unter „annahmen“. Verweist ein Tag auf eine an anderer Stelle beschriebene Krafteinheit, trage deren Übungen bei jedem dieser Tage vollständig ein.\n\n{FORMAT}"),
+        text: format!(
+            "Heute ist {}. Der Plan wurde am {} erstellt, Datumsangaben ohne Jahr beziehen sich darauf.\n\nDER PLAN\n{}\n\nDEINE AUFGABE\nÜbertrage alle Einheiten ab heute und alle Phasen in das Format. „aenderungen“ und „feedback“ bleiben leer.",
+            tag(heute),
+            plan.created_at.get(..10).unwrap_or(&plan.created_at),
+            plan.content
+        ),
+        offen: Offen { art: Art::Umwandeln, ..Default::default() },
+    })
 }

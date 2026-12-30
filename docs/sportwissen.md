@@ -68,6 +68,17 @@ Jede Analyse sagt "Gut" und "Besser machen", jeweils mit Bezug: Allgemein, Saiso
 
 Bewusst noch nicht bewertet, weil der Planbezug fehlt: ob eine Einheit locker, lang, Intervall oder Test sein sollte; zwei harte Tage hintereinander; schwere Beinkraft vor dem langen Lauf.
 
+## Regeln fuer den Plan (Stand 2026-12-30)
+
+| Regel | Quelle |
+|---|---|
+| Hinweis, wenn ein geplanter Lauf mehr als 10 % laenger ist als der laengste der 30 Tage davor. Bei 5.205 Laeufern gab es darueber mehr Ueberlastungsverletzungen, das Verhaeltnis von Woche zu Woche sagte dagegen nichts aus. Beobachtungsstudie, kein Beweis fuer den Einzelnen | [Frandsen 2025]; erst ab 5 km und mit 0,2 km Spielraum: eigene Festlegung |
+| Vor dem Wettkampf hoechstens 21 Tage weniger Umfang, etwa 41 bis 60 % weniger; Haeufigkeit und Intensitaet bleiben | [Wang 2023] |
+| Etwa jede vierte Woche leichter, laengster Lauf vor dem Marathon hoechstens 30 bis 32 km | Uebliche Praxis in Trainingsplaenen, nicht durch Studien belegt |
+| Keine zwei harten Tage hintereinander | Konvention, siehe oben |
+| "Wie geplant" heisst: Dauer hoechstens 20 % daneben | Eigene Festlegung, wie bei TrainingPeaks |
+| Eine Aktivitaet gilt als geplante Einheit bei gleicher Sportart am selben Tag, sonst bis zwei Tage daneben in derselben Woche und mit 50 bis 150 % der Dauer | Eigene Festlegung, von Hand aenderbar |
+
 ## Regeln der Seite "Analyse", der Tipps und der Wettkampfstrecke (Stand 2026-12-30)
 
 | Regel | Quelle |
@@ -123,3 +134,5 @@ Garmins eigene Werte (Body Battery, Stress, Trainingsbereitschaft) stehen unvera
 - [Foster 2017] https://doi.org/10.3389/fnins.2017.00612
 - [Impellizzeri 2020] https://pmc.ncbi.nlm.nih.gov/articles/PMC7534938/
 - [C2-Einstieg] https://concept2.co.uk/node/109
+- [Frandsen 2025] https://pmc.ncbi.nlm.nih.gov/articles/PMC12421110/
+- [Wang 2023] https://pubmed.ncbi.nlm.nih.gov/37163550/

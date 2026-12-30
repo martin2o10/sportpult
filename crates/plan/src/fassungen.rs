@@ -3,6 +3,7 @@
 use serde::Serialize;
 use sportpult_core::rusqlite::{params, Connection, OptionalExtension};
 
+use crate::struktur::Plan;
 use crate::PlanFehler;
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -12,9 +13,23 @@ pub struct Fassung {
     pub origin: String,
     pub feedback: Option<String>,
     pub created_at: String,
+    /// JSON des geltenden Plans, None bei reinem Text.
+    pub struktur: Option<String>,
+    pub aenderungen: Option<String>,
 }
 
-const FELDER: &str = "id, content, origin, feedback, created_at";
+impl Fassung {
+    pub fn plan(&self) -> Option<Plan> {
+        serde_json::from_str(self.struktur.as_deref()?).ok()
+    }
+
+    /// Fuer Menschen lesbar, auch wenn die KI JSON geliefert hat.
+    pub fn als_text(&self) -> String {
+        self.plan().map_or_else(|| crate::kalender::trennen(&self.content).0.to_string(), |p| crate::struktur::als_text(&p))
+    }
+}
+
+const FELDER: &str = "id, content, origin, feedback, created_at, struktur, aenderungen";
 
 fn zeile(r: &sportpult_core::rusqlite::Row) -> sportpult_core::rusqlite::Result<Fassung> {
     Ok(Fassung {
@@ -23,6 +38,8 @@ fn zeile(r: &sportpult_core::rusqlite::Row) -> sportpult_core::rusqlite::Result<
         origin: r.get(2)?,
         feedback: r.get(3)?,
         created_at: r.get(4)?,
+        struktur: r.get(5)?,
+        aenderungen: r.get(6)?,
     })
 }
 
@@ -44,6 +61,20 @@ pub fn speichern(
     Ok(conn.last_insert_rowid())
 }
 
+/// Ergaenzt eine Fassung um den Plan in Einheiten und das, was sich aendert.
+pub fn struktur_setzen(conn: &Connection, id: i64, plan: &Plan, aenderungen: &[crate::kalender::Aenderung]) -> Result<(), PlanFehler> {
+    let json = |r: serde_json::Result<String>| r.map_err(|e| PlanFehler::Eingabe(e.to_string()));
+    conn.execute(
+        "UPDATE training_plan_text SET struktur = ?2, aenderungen = ?3 WHERE id = ?1",
+        params![id, json(serde_json::to_string(plan))?, json(serde_json::to_string(aenderungen))?],
+    )?;
+    Ok(())
+}
+
+pub fn eine(conn: &Connection, id: i64) -> Result<Option<Fassung>, PlanFehler> {
+    Ok(conn.query_row(&format!("SELECT {FELDER} FROM training_plan_text WHERE id = ?1 AND deleted_at IS NULL"), [id], zeile).optional()?)
+}
+
 pub fn aktuelle(conn: &Connection) -> Result<Option<Fassung>, PlanFehler> {
     Ok(conn
         .query_row(
@@ -60,17 +91,5 @@ pub fn alle(conn: &Connection) -> Result<Vec<Fassung>, PlanFehler> {
         "SELECT {FELDER} FROM training_plan_text WHERE deleted_at IS NULL ORDER BY id DESC"
     ))?;
     let v = stmt.query_map([], zeile)?.collect::<Result<_, _>>()?;
-    Ok(v)
-}
-
-/// Letzte Rueckmeldungen, aelteste zuerst. Sie gelten weiter, damit ein Wunsch
-/// nicht bei der naechsten Anpassung verloren geht.
-pub fn rueckmeldungen(conn: &Connection, limit: i64) -> Result<Vec<String>, PlanFehler> {
-    let mut stmt = conn.prepare(
-        "SELECT feedback FROM training_plan_text
-         WHERE deleted_at IS NULL AND feedback IS NOT NULL ORDER BY id DESC LIMIT ?1",
-    )?;
-    let mut v: Vec<String> = stmt.query_map([limit], |r| r.get(0))?.collect::<Result<_, _>>()?;
-    v.reverse();
     Ok(v)
 }

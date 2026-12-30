@@ -27,7 +27,7 @@ const expected = [
   'raw_payload_history', 'sync_state', 'erg_detail', 'strength_set',
   'exercise', 'exercise_alias', 'daily_health', 'activity_samples',
   'goals', 'guidelines', 'planned_workouts', 'insight', 'chat_message',
-  'secret_store', 'source_priority', 'merge_review', 'app_meta', 'activity_analysis', 'training_plan_text', 'original_file',
+  'secret_store', 'source_priority', 'merge_review', 'app_meta', 'activity_analysis', 'training_plan_text', 'plan_feedback', 'original_file',
   'datei_auswertung', 'original_fehler', 'aktivitaet_eigen', 'ziel_strecke',
   'gesundheit_tag', 'gesundheit_verlauf', 'gesundheit_abruf',
 ];
