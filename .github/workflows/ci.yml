@@ -75,3 +75,13 @@ jobs:
           name: Sportpult-Windows-Installer
           path: target/release/bundle/nsis/*-setup.exe
           if-no-files-found: error
+
+  windows-schluesselbund:
+    name: Zugaenge im Windows-Schluesselbund
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Speichern und gleichzeitiges Lesen pruefen
+        run: cargo test -p sportpult-core --test schluesselbund
