@@ -1009,71 +1009,91 @@ fn weeks_overview(app: AppHandle, weeks: i64) -> Result<Vec<sportpult_plan::woch
         .map_err(|e| e.to_string())
 }
 
-/// Alle Planfassungen, neueste zuerst.
+/// Alles zum Plan: geltende Fassung, Feedback, offener Schritt, Hinweise.
 #[tauri::command]
-fn plan_list(app: AppHandle) -> Result<Vec<sportpult_plan::fassungen::Fassung>, String> {
-    sportpult_plan::fassungen::alle(&*state_conn(&app)?).map_err(|e| e.to_string())
+fn plan_state(app: AppHandle) -> Result<serde_json::Value, String> {
+    sportpult_plan::ablauf::stand(&*state_conn(&app)?, heute()).map_err(|e| e.to_string())
 }
 
-/// Rueckmeldung, auf Wunsch nur fuer eine Woche ("diese" oder "naechste").
-fn rueckmeldung(feedback: Option<String>, woche: Option<String>) -> Result<Option<String>, String> {
-    let Some(text) = feedback.filter(|f| !f.trim().is_empty()) else { return Ok(None) };
-    let montag = sportpult_plan::wochen::montag(chrono::Local::now().date_naive());
-    match woche.as_deref() {
-        None => Ok(Some(text)),
-        Some("diese") => Ok(Some(sportpult_plan::auftrag::nur_woche(montag, &text))),
-        Some("naechste") => Ok(Some(sportpult_plan::auftrag::nur_woche(montag + chrono::Duration::weeks(1), &text))),
-        Some(_) => Err("unbekannte Woche".into()),
-    }
+fn heute() -> chrono::NaiveDate {
+    chrono::Local::now().date_naive()
 }
 
-/// Auftrag zum Kopieren nach claude.ai (ohne API-Key nutzbar).
+/// Feedback merken, auf Wunsch nur fuer eine Woche ("diese" oder "naechste").
 #[tauri::command]
-fn plan_prompt(app: AppHandle, feedback: Option<String>, week: Option<String>) -> Result<String, String> {
-    let feedback = rueckmeldung(feedback, week)?;
-    let heute = chrono::Local::now().date_naive();
-    sportpult_plan::auftrag::bauen(&*state_conn(&app)?, heute, feedback.as_deref())
-        .map(|a| sportpult_plan::auftrag::zum_kopieren(&a))
+fn feedback_add(app: AppHandle, text: String, week: Option<String>) -> Result<i64, String> {
+    let woche = match week.as_deref() {
+        None => None,
+        Some("diese") => Some(heute()),
+        Some("naechste") => Some(heute() + chrono::Duration::weeks(1)),
+        Some(_) => return Err("unbekannte Woche".into()),
+    };
+    sportpult_plan::feedback::speichern(&*state_conn(&app)?, &text, woche).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn feedback_remove(app: AppHandle, id: i64) -> Result<(), String> {
+    sportpult_plan::feedback::entfernen(&*state_conn(&app)?, id).map_err(|e| e.to_string())
+}
+
+/// Auftrag zum Kopieren nach claude.ai (ohne API-Key nutzbar). Er bleibt offen,
+/// bis die Antwort eingefuegt oder der Auftrag verworfen ist.
+#[tauri::command]
+fn plan_prompt(app: AppHandle, kind: sportpult_plan::feedback::Art) -> Result<String, String> {
+    sportpult_plan::ablauf::beginnen(&*state_conn(&app)?, heute(), kind)
+        .map(|a| a.zum_kopieren())
         .map_err(|e| e.to_string())
 }
 
-/// Speichert den Plan und traegt seine Einheiten in den Kalender ein.
-fn plan_ablegen(conn: &rusqlite::Connection, text: &str, origin: &str, feedback: Option<&str>) -> Result<serde_json::Value, String> {
-    let id = sportpult_plan::fassungen::speichern(conn, text, origin, feedback).map_err(|e| e.to_string())?;
-    let n = sportpult_plan::kalender::uebernehmen(conn, text, chrono::Local::now().date_naive()).map_err(|e| e.to_string())?;
-    Ok(serde_json::json!({"id": id, "calendar": n}))
+#[tauri::command]
+fn plan_request_cancel(app: AppHandle) -> Result<(), String> {
+    sportpult_plan::feedback::offen_merken(&*state_conn(&app)?, None).map_err(|e| e.to_string())
 }
 
-/// Speichert eine eingefuegte oder von Hand geaenderte Fassung.
+type Ergebnis = sportpult_plan::ablauf::Ergebnis;
+
+/// Prueft die eingefuegte Antwort und traegt sie in den Kalender ein.
 #[tauri::command]
-fn plan_save(app: AppHandle, content: String, origin: String, feedback: Option<String>, week: Option<String>) -> Result<serde_json::Value, String> {
-    let feedback = rueckmeldung(feedback, week)?;
-    if origin != "eingefuegt" && origin != "bearbeitet" {
-        return Err("Herkunft unbekannt".into());
-    }
-    plan_ablegen(&*state_conn(&app)?, &content, &origin, feedback.as_deref())
+fn plan_answer(app: AppHandle, content: String, partial: bool) -> Result<Ergebnis, String> {
+    sportpult_plan::ablauf::antwort(&*state_conn(&app)?, &content, "eingefuegt", partial, heute()).map_err(|e| e.to_string())
 }
 
-/// Erstellt den Plan direkt mit Claude oder passt ihn an die Rueckmeldung an.
+/// Ein fertiger Plan von anderswo.
 #[tauri::command]
-async fn plan_generate(app: AppHandle, feedback: Option<String>, week: Option<String>) -> Result<serde_json::Value, String> {
-    let feedback = rueckmeldung(feedback, week)?;
+fn plan_own(app: AppHandle, content: String) -> Result<Ergebnis, String> {
+    sportpult_plan::ablauf::eigener(&*state_conn(&app)?, &content, heute()).map_err(|e| e.to_string())
+}
+
+/// Macht eine fruehere Fassung wieder zur geltenden.
+#[tauri::command]
+fn plan_reuse(app: AppHandle, id: i64) -> Result<Ergebnis, String> {
+    sportpult_plan::ablauf::wiederverwenden(&*state_conn(&app)?, id, heute()).map_err(|e| e.to_string())
+}
+
+/// Erstellt den Plan direkt mit Claude oder passt ihn an das Feedback an.
+/// Liefert zusaetzlich die Antwort, falls sie nicht ganz lesbar war.
+#[tauri::command]
+async fn plan_generate(app: AppHandle, kind: sportpult_plan::feedback::Art) -> Result<(Ergebnis, Option<String>), String> {
     // Verbindung vor dem Warten auf Claude wieder freigeben.
     let (key, auftrag) = {
         let conn = state_conn(&app)?;
-        let key = secret_in(&conn, "anthropic_api_key")
-            .map_err(|_| "Kein API-Key für die KI hinterlegt".to_string())?;
-        let heute = chrono::Local::now().date_naive();
-        let auftrag = sportpult_plan::auftrag::bauen(&conn, heute, feedback.as_deref())
-            .map_err(|e| e.to_string())?;
-        (key, auftrag)
+        let key = secret_in(&conn, "anthropic_api_key").map_err(|_| "Kein API-Key für die KI hinterlegt".to_string())?;
+        (key, sportpult_plan::ablauf::beginnen(&conn, heute(), kind).map_err(|e| e.to_string())?)
     };
     let client = anthropic::Client::new(key).map_err(|e| e.to_string())?;
-    let plan = sportpult_plan::claude::plan_erstellen(&client, &auftrag)
-        .await
-        .map_err(|e| e.to_string())?;
+    let plan = sportpult_plan::claude::plan_erstellen(&client, &auftrag).await;
     let conn = state_conn(&app)?;
-    plan_ablegen(&conn, &plan, "claude", feedback.as_deref())
+    let plan = match plan {
+        Ok(p) => p,
+        Err(e) => {
+            // Ohne Antwort gibt es nichts, worauf die Seite warten koennte.
+            let _ = sportpult_plan::feedback::offen_merken(&conn, None);
+            return Err(e.to_string());
+        }
+    };
+    let r = sportpult_plan::ablauf::antwort(&conn, &plan, "claude", false, heute()).map_err(|e| e.to_string())?;
+    let text = (!r.gespeichert).then_some(plan);
+    Ok((r, text))
 }
 
 /// Legt den aktuellen Plan als Textdatei im Download-Ordner ab.
@@ -1085,7 +1105,7 @@ fn plan_export(app: AppHandle) -> Result<String, String> {
     let dir = app.path().download_dir().map_err(|e| e.to_string())?;
     let datei = dir.join(format!("Trainingsplan-Fassung-{}.txt", plan.id));
     // BOM und CRLF, damit auch aeltere Windows-Programme Umlaute richtig zeigen.
-    std::fs::write(&datei, format!("\u{feff}{}\r\n", plan.content.replace('\n', "\r\n")))
+    std::fs::write(&datei, format!("\u{feff}{}\r\n", plan.als_text().replace("**", "").replace('\n', "\r\n")))
         .map_err(|e| e.to_string())?;
     Ok(datei.display().to_string())
 }
@@ -1213,6 +1233,11 @@ fn goal_set_status(app: AppHandle, id: i64, status: String) -> Result<bool, Stri
     sportpult_analysis::ziele::set_status(&conn, id, &status).map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn goal_delete(app: AppHandle, id: i64) -> Result<(), String> {
+    sportpult_analysis::ziele::loeschen(&*state_conn(&app)?, id).map_err(|e| e.to_string())
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
@@ -1253,9 +1278,14 @@ pub fn run() {
             profile_get,
             profile_save,
             weeks_overview,
-            plan_list,
+            plan_state,
+            feedback_add,
+            feedback_remove,
             plan_prompt,
-            plan_save,
+            plan_request_cancel,
+            plan_answer,
+            plan_own,
+            plan_reuse,
             plan_generate,
             plan_export,
             originals_status,
@@ -1288,6 +1318,7 @@ pub fn run() {
             goals_list,
             goal_save,
             goal_set_status,
+            goal_delete,
             ansichten::activity_detail,
             ansichten::activity_own_save,
             ansichten::analysis_overview,
@@ -1297,6 +1328,9 @@ pub fn run() {
             ansichten::calendar_range,
             ansichten::calendar_save,
             ansichten::calendar_delete,
+            ansichten::calendar_move,
+            ansichten::calendar_skip,
+            ansichten::calendar_match,
             ansichten::app_info,
             ansichten::update_check,
             ansichten::update_install

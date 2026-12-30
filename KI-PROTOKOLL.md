@@ -152,3 +152,12 @@ Dieses Protokoll ist die zentrale Uebergabe-Stelle fuer alle KI-Sessions, die an
 - "Verbindungen" heisst "Einstellungen" (Anker bleibt #verbindungen) und enthaelt auch Aussehen, Version und Sicherung. "Abgleichen" heisst "Neue Daten holen".
 - Fehler aus dem Kern uebersetzt verstaendlich() in frontend/app.js in das, was zu tun ist. Meldungen lassen sich schliessen.
 - Bewertung: Lob fuer ruhiges Lauftraining gibt es nur noch, wenn der Puls das belegt (zonen::anteil_locker). Vorher widersprach es der Analyse. FASSUNG 3, gespeicherte Bewertungen werden neu geschrieben.
+
+### 2026-12-30, 21:45 UTC (Claude Code)
+- "Mein Plan" ersetzt Trainingsplan, Kalender und Ziele & Profil (Martins Wunsch), Branch feature/plan-kalender, Version 0.3.2. #kalender fuehrt in die Monatsansicht, #ziele ist die Unterseite "Ziel und Rahmen".
+- Die KI antwortet in einem festen JSON-Format ("sportpult_plan": 1, crates/plan/src/struktur.rs). Unlesbares wird in Saetzen erklaert, der alte Plan bleibt. Je Einheit gibt es Aufbau, Uebungen und Begruendung.
+- Kalender: verschieben, ausfallen lassen, Plan und Ist nebeneinander, Aktivitaet von Hand zuordnen. Ein neuer Plan ersetzt ganze Wochen; eigene Eintraege bleiben.
+- Feedback hat eine eigene Tabelle (Migration 0012) mit Zeitstempel und der Fassung, in der es gelandet ist. Ein offener Auftrag steht in app_meta (plan_auftrag) und ueberlebt den Neustart.
+- Uebersicht (frontend/uebersicht.js): heute, naechste fuenf Einheiten, Leistungstendenz aus der Analyse. #tagesform ist fuer "Gesundheit" frei gehalten.
+- Eine Zielzeit wie "45:00" wurde als 45 Stunden gelesen; jetzt entscheidet die Strecke. Ziele lassen sich aendern und loeschen.
+- tests/beispielplan.py druckt eine erfundene KI-Antwort zum Ausprobieren.

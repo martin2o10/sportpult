@@ -6,15 +6,15 @@ use anthropic::types::beta::messages::{
 };
 use anthropic::{ApiErrorKind, CallError, Client};
 
-use crate::{auftrag::REGELN, PlanFehler};
+use crate::{auftrag::Auftrag, PlanFehler};
 
 pub const MODELL: &str = "claude-opus-5-6";
 
 /// Schickt den Auftrag und liefert den Plantext. Gestreamt, damit lange
 /// Antworten nicht an einem Timeout scheitern.
-pub async fn plan_erstellen(client: &Client, auftrag: &str) -> Result<String, PlanFehler> {
-    let params = MessageCreateParams::new(MODELL, [BetaMessageParam::user(auftrag)], 32000)
-        .system(REGELN)
+pub async fn plan_erstellen(client: &Client, auftrag: &Auftrag) -> Result<String, PlanFehler> {
+    let params = MessageCreateParams::new(MODELL, [BetaMessageParam::user(auftrag.text.as_str())], 32000)
+        .system(auftrag.regeln.as_str())
         .output_config(BetaOutputConfig::new().effort(BetaEffortLevel::High))
         .add_beta("server-side-fallback-2026-07-01")
         .fallbacks(BetaFallbacksParam::Default);

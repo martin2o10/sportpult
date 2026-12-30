@@ -21,7 +21,7 @@ const BEGRIFFE = {
   locker: ['Lockeres Training', 'Locker heißt: Du kannst dich dabei in ganzen Sätzen unterhalten.',
     'In Sportpult zählen die beiden unteren Pulszonen als locker. Bei Ausdauersportlern sind meist 70 bis 90 % der Ausdauerzeit locker. Das macht dich ausdauernder und lässt Kraft für die wenigen harten Einheiten.', null, 'Stöggl und Sperlich 2015'],
   hfmax: ['Maximale Herzfrequenz', 'Der höchste Puls, den dein Herz bei voller Anstrengung erreicht.',
-    'Sie ist bei jedem Menschen anders und sagt nichts über deine Form. Faustformeln nach dem Alter passen im Einzelfall oft nicht. Sportpult nimmt den zweithöchsten gemessenen Wert der letzten zwei Jahre. Kennst du deinen Wert, trag ihn unter „Ziele & Profil“ ein.', null, null],
+    'Sie ist bei jedem Menschen anders und sagt nichts über deine Form. Faustformeln nach dem Alter passen im Einzelfall oft nicht. Sportpult nimmt den zweithöchsten gemessenen Wert der letzten zwei Jahre. Kennst du deinen Wert, trag ihn unter „Mein Plan“, „Ziel und Rahmen“ ein.', null, null],
   tempo_bei_puls: ['Tempo bei gleichem Puls', 'Sportpult rechnet aus, wie schnell du bei einem festen, lockeren Puls läufst.',
     'Wirst du bei gleichem Puls schneller, ist deine Ausdauer besser geworden. Hitze, Müdigkeit oder ein weicher Boden machen dich vorübergehend langsamer. Deshalb zählt der mittlere Wert mehrerer ruhiger Läufe.', null, 'Rechnung von Sportpult'],
   ebenes_tempo: ['Tempo auf der Ebene', 'Bergauf kostet jeder Meter mehr Energie. Sportpult rechnet dein Tempo so um, als wäre die Strecke flach.',

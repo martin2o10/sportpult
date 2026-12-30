@@ -95,7 +95,7 @@ function ablesen(bild, titel, xs, lies, zeige, ende) {
 }
 
 /// Linie(n) ueber einer gemeinsamen x-Achse.
-/// reihen: [{name, farbe, y: [Zahl|null], punkte?}], y: {text, striche?, umgekehrt?, null?},
+/// reihen: [{name, farbe, y: [Zahl|null], punkte?, ohneLinie?}], y: {text, striche?, umgekehrt?, null?},
 /// x: [Zahl], xText(i), xStriche: [[x, Text]], ziel?: [Wert, Text], flaeche?, faden?: Set
 function liniendiagramm({ titel, x, xText, xStriche, reihen, y, hoehe = 170, flaeche, ziel, faden, zusatz }) {
   return breitbild((B) => {
@@ -142,7 +142,7 @@ function liniendiagramm({ titel, x, xText, xStriche, reihen, y, hoehe = 170, fla
           bild.append(svg('path', { class: `flaeche f-${r.farbe}`, d: `M${px(x[st[0]])},${unten}` + st.map((i) => `L${px(x[i]).toFixed(1)},${py(r.y[i]).toFixed(1)}`).join('') + `L${px(x[st.at(-1)])},${unten}Z` }));
         }
       }
-      bild.append(svg('path', { class: `linie s-${r.farbe}`, d }));
+      if (!r.ohneLinie) bild.append(svg('path', { class: `linie s-${r.farbe}`, d }));
       if (r.punkte) r.y.forEach((v, i) => v != null && bild.append(svg('circle', { cx: px(x[i]), cy: py(v), r: 4, class: `marke-punkt f-${r.farbe}` })));
     }
     const lot = svg('line', { y1: O, y2: hoehe - U, class: 'lot', visibility: 'hidden' });

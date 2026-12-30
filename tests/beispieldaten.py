@@ -112,7 +112,7 @@ for tag in range(420, -1, -1):
     datei = tag < 100
     if wt == 0:
         km = 10 + (tag // 7) % 3 * 2
-        einheit(start, "running", "Hausrunde am Fluss" if km == 10 else "Lauf im Gelände", km * (365 - 25 * fort), km, 148, 90 if km == 10 else 260,
+        einheit(start, "running", "Hausrunde am Fluss" if km == 10 else "Lauf im Gelände", km * (375 - 35 * fort), km, 136, 90 if km == 10 else 260,
                 "running" if km == 10 else "trail_running", datei=(1 if km == 10 else 2, 84) if datei else None)
     elif wt == 1:
         aid = einheit(start, "strength", "Krafttraining", 3300, puls=112, art="strength_training")
@@ -156,9 +156,7 @@ db.execute("INSERT INTO app_meta (key, value) VALUES ('training_profile', ?), ('
            (json.dumps({"stunden_von": 6, "stunden_bis": 8, "einheiten": 4, "ausruestung": "Langhantel, Bank, Rudergerät"}), iso(JETZT)))
 einfuegen("training_plan_text", content="## Woche 1\n\n- **Montag:** 10 km locker\n- **Mittwoch:** Krafttraining\n- **Sonntag:** 16 km ruhig", origin="eingefuegt")
 montag = (JETZT - dt.timedelta(days=JETZT.weekday())).date()
-for tage, sport, titel, km in [(7, "running", "Lockerer Lauf", 10), (9, "strength", "Krafttraining", None), (11, "rowing", "Ruhig rudern", 6), (13, "running", "Langer Lauf", 18)]:
-    einfuegen("planned_workouts", planned_at=(montag + dt.timedelta(days=tage)).isoformat(), sport_type=sport, title=titel,
-              distance_m=km * 1000 if km else None, duration_s=3600)
+einfuegen("planned_workouts", planned_at=(montag + dt.timedelta(days=12)).isoformat(), sport_type="yoga", title="Yoga mit Freunden", duration_s=3600)
 for q in ("garmin", "concept2"):
     einfuegen("sync_state", source=q, last_sync_at=iso(JETZT), last_success_at=iso(JETZT))
 db.commit()

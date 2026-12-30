@@ -185,6 +185,23 @@ pub fn calendar_delete(app: AppHandle, id: i64) -> Result<(), String> {
     kalender::loeschen(&*state_conn(&app)?, id).map_err(e2s)
 }
 
+#[tauri::command]
+pub fn calendar_move(app: AppHandle, id: i64, to: chrono::NaiveDate) -> Result<(), String> {
+    kalender::verschieben(&*state_conn(&app)?, id, to).map_err(e2s)
+}
+
+#[tauri::command]
+pub fn calendar_skip(app: AppHandle, id: i64, skip: bool) -> Result<(), String> {
+    kalender::ausfallen(&*state_conn(&app)?, id, skip).map_err(e2s)
+}
+
+/// Welche Aktivitaet gehoert zur Einheit: "auto", "keine" oder ihre Nummer.
+#[tauri::command]
+pub fn calendar_match(app: AppHandle, id: i64, activity: String) -> Result<(), String> {
+    let auto = activity == "auto";
+    kalender::zuordnen(&*state_conn(&app)?, id, activity.parse().ok(), auto).map_err(e2s)
+}
+
 // --- Version und Updates -----------------------------------------------------------
 
 /// Oeffentlicher Schluessel, mit dem Updates geprueft werden. Er kommt beim Bauen

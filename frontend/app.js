@@ -107,7 +107,6 @@ async function tue(knopf, fn) {
 
 const ansichten = {
   uebersicht: ladeUebersicht,
-  kalender: ladeKalender,
   aktivitaet: () => ladeAktivitaet(parameter()),
   analyse: ladeAnalyse,
   lexikon: ladeLexikon,
@@ -115,7 +114,7 @@ const ansichten = {
   bestleistungen: ladeBestleistungen,
   teilen: ladeTeilen,
   plan: ladePlan,
-  ziele: () => Promise.all([ladeZiele(), ladeProfil(), zeigeWeiter()]),
+  ziele: ladeZielUndRahmen,
   verbindungen: ladeVerbindungen,
 };
 
@@ -131,13 +130,16 @@ let vorigeAnsicht = null;
 const rollorte = {};
 
 async function zeigeAnsicht() {
+  // Der Kalender war einmal eine eigene Seite.
+  if (location.hash === '#kalender') { kalAnsicht = 'monat'; history.replaceState(null, '', '#plan'); }
   const name = aktuelleAnsicht();
   const erste = vorigeAnsicht === null;
   // Zurueck aus einer Aktivitaet: Liste an derselben Stelle, ohne neu zu laden.
   const zurueck = name === 'aktivitaeten' && vorigeAnsicht === 'aktivitaet' && $('#akt-liste').children.length > 0;
+  if (vorigeAnsicht === 'ziele' && name !== 'ziele') await tue(null, verlasseZiele);
   vorigeAnsicht = name;
   for (const s of document.querySelectorAll('main > section')) s.hidden = s.id !== name;
-  const menue = name === 'aktivitaet' ? 'aktivitaeten' : name;
+  const menue = { aktivitaet: 'aktivitaeten', ziele: 'plan' }[name] || name;
   for (const a of document.querySelectorAll('.leiste > a')) {
     if (a.hash === '#' + menue) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
@@ -154,7 +156,8 @@ async function zeigeAnsicht() {
   window.scrollTo(0, 0);
   await tue(null, ansichten[name]);
   // Fokus an den Anfang der neuen Seite, damit Tastatur und Vorleser folgen.
-  if (!erste && aktuelleAnsicht() === name) {
+  // Eine Seite darf selbst ein Feld anspringen.
+  if (!erste && aktuelleAnsicht() === name && !$('#' + name).contains(document.activeElement)) {
     const h = $('#' + name + ' h1');
     if (h) { h.tabIndex = -1; h.focus({ preventScroll: true }); }
   }
@@ -205,7 +208,7 @@ async function abgleichen(quellen) {
   await ladeStand();
 }
 
-// --- Uebersicht ------------------------------------------------------------
+// --- Sportarten ------------------------------------------------------------
 
 // Feste Reihenfolge und Farbe je Sportart, damit sich beim Wechsel der Daten
 // nichts umfaerbt. Alles Weitere ist "Andere".
@@ -218,76 +221,8 @@ const SPORT = [
   ['sup', 'SUP'],
   ['other', 'Andere'],
 ];
+const SPORTNAME = { ...Object.fromEntries(SPORT), swimming: 'Schwimmen', walking: 'Gehen', hiking: 'Wandern' };
 const farbgruppe = (sport) => (SPORT.some(([s]) => s === sport) ? sport : 'other');
-
-async function ladeUebersicht() {
-  const heute = new Date();
-  const [wochen, ziele, letzte, profil, plaene, termine] = await Promise.all([
-    invoke('weeks_overview', { weeks: 16 }),
-    invoke('goals_list'),
-    invoke('activities_list', { filter: { limit: 1 } }).then((r) => r.items),
-    invoke('profile_get'),
-    invoke('plan_list'),
-    invoke('calendar_range', { from: tagText(heute), to: tagText(plusTage(heute, 14)) }),
-  ]);
-  zeigeSchritte(ziele, plaene, letzte.length > 0);
-  zeigeCountdown(ziele);
-  zeigeDieseWoche(wochen[wochen.length - 1], profil);
-  zeigeWochen(wochen);
-  zeigeNaechste(termine.planned.filter((p) => p.status === 'planned'), plaene);
-  // Die Seite steht, die Rechnungen kommen nach.
-  const [a, stand] = await Promise.all([letzte.length ? invoke('activity_detail', { id: letzte[0].id }) : null, letzte.length ? invoke('analysis_overview') : null]);
-  $('#letzte').replaceChildren();
-  $('#uebersicht-raster').hidden = !a && !ziele.length && !plaene.length;
-  $('#uebersicht-raster').classList.toggle('schmal', !a);
-  $('#wochen').hidden = !a;
-  $('#letzte-analyse').hidden = !a;
-  $('#stand-heute').hidden = !stand;
-  if (!a) return;
-  $('#letzte').append(kopfbild(a, a.id, [
-    el('p', { className: 'art' }, sportzeichen(a.sport_type), `Letzte Einheit: ${a.art}`),
-    el('h2', { className: 'titel' }, el('a', { href: '#aktivitaet/' + a.id }, hatName(a) ? a.name : a.art)),
-    el('p', { className: 'wann' }, datumLang(a.start_time)), messwerte(hauptwerte(a).slice(0, 4))]));
-  const b = a.bewertung;
-  const teile = [punkte('Das war gut', b.gut.slice(0, 2), 'gut'), punkte('Das geht besser', b.besser.slice(0, 2), 'besser')].filter(Boolean);
-  if (!teile.length && b.hinweise.length) teile.push(punkte('Zur Einordnung', b.hinweise.slice(0, 2), 'einordnung'));
-  $('#letzte-analyse').className = 'karte analyse';
-  $('#letzte-analyse').replaceChildren(el('h2', {}, 'So war deine letzte Einheit'), ...(teile.length ? teile : [el('p', { className: 'hinweis' }, 'Für eine Bewertung fehlen noch ähnliche Einheiten oder ein Ziel.')]),
-    a.zielzeile ? el('p', { className: 'zielbezug' }, 'Darauf trainierst du hin: ' + ohneVorspann(a.zielzeile)) : '', el('p', {}, el('a', { href: '#aktivitaet/' + a.id }, 'Ganze Auswertung ansehen')));
-  const wichtig = [...stand.aussagen].sort((x, y) => ({ achtung: 0, gut: 1, neutral: 2 })[x.ton] - { achtung: 0, gut: 1, neutral: 2 }[y.ton]).slice(0, 3);
-  $('#stand-heute').replaceChildren(el('h2', {}, 'Dein Stand heute'), ...wichtig.map(aussageKarte), el('p', {}, el('a', { href: '#analyse' }, 'Zur Analyse')));
-}
-
-function zeigeNaechste(liste, plaene) {
-  $('#naechste').replaceChildren(el('h2', {}, 'Als Nächstes geplant'), liste.length
-    ? el('ul', { className: 'termine' }, ...liste.slice(0, 4).map((p) => el('li', {}, sportzeichen(p.sport), el('span', {}, el('b', {}, p.titel),
-      el('small', {}, [new Date(p.datum + 'T00:00').toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' }), p.dauer_s ? dauer(p.dauer_s) : ''].filter(Boolean).join(', '))))))
-    : el('p', { className: 'hinweis' }, plaene.length ? 'In den nächsten zwei Wochen steht nichts im Kalender.' : 'Noch kein Plan. Mit einem Trainingsplan stehen hier deine nächsten Einheiten.'),
-  el('p', {}, liste.length || plaene.length ? el('a', { href: '#kalender' }, 'Zum Kalender') : el('a', { href: '#plan' }, 'Trainingsplan erstellen')));
-}
-
-/// Der Weg vom ersten Start bis zum Plan. Nur der naechste Schritt hat einen
-/// Knopf. Garmin oder Concept2 genuegt, nicht jeder hat beides.
-function zeigeSchritte(ziele, plaene, hatDaten) {
-  const schritte = [
-    [hatDaten || Object.keys(QUELLEN).some((q) => verbindungen[q]?.connected), '#verbindungen', 'Garmin oder Concept2 verbinden', 'Sportpult holt dann deine Trainings der letzten Jahre.'],
-    [ziele.some((z) => z.status === 'active'), '#ziele', 'Ziel eintragen', 'Zum Beispiel ein Lauf mit Termin oder einfach „kräftiger werden“. Dazu, wie viel Zeit du hast.'],
-    [plaene.length > 0, '#plan', 'Trainingsplan erstellen', 'Er richtet sich nach deinem Ziel, deiner Zeit und deinem bisherigen Training.'],
-  ];
-  const box = $('#start-schritte');
-  box.hidden = schritte.every(([fertig]) => fertig);
-  // Wer schon Trainings hat, sieht zuerst die letzte Einheit.
-  $(hatDaten ? '#uebersicht-raster' : '#letzte').before(box);
-  const dran = schritte.findIndex(([fertig]) => !fertig);
-  box.replaceChildren(
-    el('h2', {}, hatDaten ? 'Noch zu tun' : 'Willkommen bei Sportpult'),
-    ...(hatDaten ? [] : [el('p', {}, 'Sportpult sammelt deine Trainings, erklärt dir, was gut lief und was besser geht, und hilft dir mit einem Trainingsplan. In drei Schritten geht es los.')]),
-    el('ol', { className: 'schritte' }, ...schritte.map(([fertig, ziel, name, text], i) => el('li', { className: fertig ? 'fertig' : i === dran ? 'dran' : '' },
-      el('div', {}, el('b', {}, name), fertig ? el('span', { className: 'erledigt' }, symbol('haken'), 'Erledigt') : el('small', {}, text)),
-      fertig ? null : el('a', { href: ziel, className: i === dran ? 'knopf' : '', 'aria-label': `${name}: los geht’s` }, i === dran ? 'Los geht’s' : 'Öffnen')))),
-    ...(laufend.size ? [el('p', { className: 'hinweis' }, 'Deine Trainings werden gerade geladen. Beim ersten Mal dauert das einige Minuten.')] : []),
-  );
-}
 
 /// Leere Seite: wofuer sie da ist und was als Naechstes zu tun ist.
 function nochNichts(wofuer) {
@@ -295,60 +230,6 @@ function nochNichts(wofuer) {
   return el('div', { className: 'karte leerseite' }, el('p', {}, wofuer),
     el('p', {}, laufend.size ? 'Deine Trainings werden gerade geladen. Beim ersten Mal dauert das einige Minuten.' : verbunden ? 'Bisher ist noch keine Einheit geladen. Klicke im Menü auf „Neue Daten holen“.' : 'Dafür braucht Sportpult zuerst deine Trainings.'),
     laufend.size || verbunden ? null : el('a', { className: 'knopf', href: '#verbindungen' }, 'Garmin oder Concept2 verbinden'));
-}
-
-const ohneVorspann = (zielzeile) => zielzeile.replace(/^Deine Ziele: /, '');
-
-function zeigeCountdown(ziele) {
-  const box = $('#countdown');
-  box.textContent = '';
-  const heute = new Date().setHours(0, 0, 0, 0);
-  const nachDatum = [...ziele].sort((a, b) => (a.target_date || '').localeCompare(b.target_date || ''));
-  for (const z of nachDatum) {
-    if (z.status !== 'active' || !z.target_date) continue;
-    const tage = Math.round((new Date(z.target_date + 'T00:00') - heute) / 864e5);
-    if (tage < 0) continue;
-    const wert = tage >= 21 ? [Math.floor(tage / 7), 'Wochen'] : [tage, tage === 1 ? 'Tag' : 'Tage'];
-    box.append(el('strong', {}, wert.join(' ')), el('p', { className: 'hinweis' }, `${z.title}, ${datum(z.target_date + 'T00:00')}`));
-  }
-  if (!box.children.length) box.append(el('p', { className: 'hinweis' }, 'Kein Ziel mit Datum. ', el('a', { href: '#ziele' }, 'Ziel eintragen')));
-}
-
-function zeigeDieseWoche(woche, profil) {
-  const { stunden_von: von, stunden_bis: bis } = profil;
-  const h = (n) => zahl(n, n % 1 ? 1 : 0);
-  const ziel = von && bis && von !== bis ? `${h(von)} bis ${h(bis)}` : von || bis ? h(von || bis) : '';
-  $('#diese-woche').replaceChildren(
-    el('strong', {}, woche?.dauer_s ? dauer(woche.dauer_s) : '0 h'),
-    ...(ziel ? [el('p', { className: 'hinweis' }, `Ziel ${ziel} h`)] : []),
-  );
-}
-
-function zeigeWochen(wochen) {
-  const box = $('#wochen');
-  if (wochen.every((w) => w.dauer_s === 0)) {
-    box.replaceChildren(el('h2', {}, 'Trainingszeit pro Woche'), el('p', { className: 'hinweis' }, 'In den letzten 16 Wochen ist nichts aufgezeichnet.'));
-    return;
-  }
-  const gruppen = wochen.map((w) => {
-    const g = {};
-    for (const u of Object.values(w.je_sportart)) g[farbgruppe(u.sport)] = (g[farbgruppe(u.sport)] || 0) + u.dauer_s / 3600;
-    return g;
-  });
-  const benutzt = SPORT.filter(([s]) => gruppen.some((g) => g[s]));
-  box.replaceChildren(figur('Trainingszeit pro Woche', '', balkendiagramm({
-    titel: 'Trainingszeit pro Woche', beschriftung: (i) => ((wochen.length - 1 - i) % 2 === 0 ? tagKurz(wochen[i].montag) : ''), lang: (i) => wochenText(wochen[i]),
-    werte: gruppen, reihen: benutzt, text: stunden, hoehe: 220,
-  }), { legende: benutzt, tabelle: [['Woche ab', ...benutzt.map(([, n]) => n), 'Gesamt'],
-    () => wochen.map((w, i) => [datum(w.montag + 'T00:00'), ...benutzt.map(([s]) => (gruppen[i][s] ? dauer(gruppen[i][s] * 3600) : '–')), dauer(w.dauer_s)]).reverse()] }));
-}
-
-function wochenText(w) {
-  const zeilen = [`Woche ab ${datum(w.montag + 'T00:00')}: ${dauer(w.dauer_s)}`];
-  for (const [name, u] of Object.entries(w.je_sportart)) {
-    zeilen.push([`${name} ${u.anzahl}×`, dauer(u.dauer_s), km(u.distanz_m), u.hoehenmeter >= 1 ? zahl(u.hoehenmeter) + ' m bergauf' : ''].filter(Boolean).join(', '));
-  }
-  return zeilen;
 }
 
 /// `x`: Ort im Ziel in Pixeln, sonst die Mitte.
@@ -553,348 +434,6 @@ async function ladeBestleistungen() {
   box.append(raster, el('p', { className: 'hinweis' }, 'Berechnet aus allen geladenen Aktivitäten. Offizielle Wettkampfzeiten kannst du auf der Seite einer Aktivität eintragen, sie zählen dann hier.'));
 }
 
-// --- Trainingsplan ---------------------------------------------------------
-
-let plaene = [];
-let planErstelltSeit = null;
-const HERKUNFT = { claude: 'von der KI', eingefuegt: 'eingefügt', bearbeitet: 'von dir bearbeitet' };
-
-async function ladePlan(waehle) {
-  const [liste, ziele, profil] = await Promise.all([invoke('plan_list'), invoke('goals_list'), invoke('profile_get')]);
-  plaene = liste;
-  const da = plaene.length > 0;
-  $('#plan-anpassen').hidden = !da;
-  $('#plan-karte').hidden = !da;
-  // Mit Plan steht der Plan oben, ohne die Schritte.
-  $('#plan-neu').before(...(da ? [$('#plan-karte')] : []));
-  $('#plan-erstellen-h').textContent = da ? 'Plan anpassen oder neu erstellen' : 'So bekommst du deinen Trainingsplan';
-  const key = verbindungen.claude?.connected;
-  $('#btn-plan-claude').hidden = !key;
-  $('#btn-plan-kopieren').hidden = !!key;
-  $('#plan-einfuegen').hidden = !!key;
-  $('#plan-weg').textContent = key
-    ? 'Die KI schreibt den Plan direkt hierher.'
-    : 'Sportpult hat den Auftrag aus deinen Angaben schon fertig geschrieben. Du fügst ihn in claude.ai nur ein (Strg + V) und schickst ihn ab. Der Umweg ist nötig, weil Sportpult ohne API-Key nicht selbst auf die KI zugreifen darf. Mit einem Key unter „Verbindungen“ entfällt er.';
-  zeigeGrundlage(ziele.filter((z) => z.status === 'active'), profil);
-  if (!da) return;
-  const wahl = $('#plan-fassung');
-  wahl.textContent = '';
-  plaene.forEach((p, i) => wahl.append(el('option', { value: p.id }, `${datum(p.created_at)}, ${HERKUNFT[p.origin]}${i ? '' : ' (aktuell)'}`)));
-  if (typeof waehle === 'number') wahl.value = waehle;
-  zeigeFassung();
-}
-
-const stundenText = (p) => (p.stunden_von || p.stunden_bis ? `${[p.stunden_von, p.stunden_bis].filter(Boolean).map((h) => zahl(h, h % 1 ? 1 : 0)).join(' bis ')} Stunden pro Woche` : '');
-let auftragKopiert = false;
-let hatZiel = false;
-
-/// Schritt 1: was schon da ist und der direkte Weg zu dem, was fehlt.
-function zeigeGrundlage(ziele, p) {
-  const zeile = (name, wert, fehlt) => el('li', { className: wert ? 'da' : fehlt ? 'fehlt' : '' }, wert || fehlt ? symbol(wert ? 'haken' : 'achtung') : el('span', { className: 'symbol' }),
-    el('span', {}, el('b', {}, name + ': '), wert || fehlt || 'keine Angabe'));
-  const zeit = [stundenText(p), p.einheiten ? `${p.einheiten} Einheiten` : ''].filter(Boolean).join(', ');
-  $('#plan-grundlage').replaceChildren(
-    el('ul', { className: 'grundlage' },
-      zeile(ziele.length > 1 ? 'Deine Ziele' : 'Dein Ziel', ziele.map((z) => z.title + (z.target_date ? ` am ${datum(z.target_date)}` : '')).join(', '), 'fehlt noch. Ohne Ziel kann kein Plan entstehen.'),
-      zeile('Deine Zeit', zeit, 'fehlt noch. Damit passt der Plan in deine Woche.'),
-      zeile('Deine Ausrüstung', p.ausruestung),
-      zeile('Einschränkungen', p.einschraenkungen),
-      zeile('Weitere Wünsche', p.sonstiges),
-      zeile('Dein Training', 'die letzten acht Wochen aus deinen Aktivitäten')),
-    el('a', { href: '#ziele', className: ziele.length ? '' : 'knopf' }, ziele.length ? 'Angaben ändern' : 'Jetzt Ziel eintragen'));
-  hatZiel = ziele.length > 0;
-  $('#btn-plan-kopieren').disabled = $('#btn-plan-claude').disabled = !hatZiel;
-  zeigePlanSchritt();
-}
-
-/// Hebt nur den Schritt hervor, der als Naechstes dran ist.
-function zeigePlanSchritt() {
-  const dran = !hatZiel ? 'plan-schritt-ziel' : auftragKopiert ? 'plan-einfuegen' : 'plan-schritt-auftrag';
-  for (const li of document.querySelectorAll('.planschritte > li')) {
-    li.classList.toggle('dran', li.id === dran);
-    if (li.id === dran) li.setAttribute('aria-current', 'step');
-    else li.removeAttribute('aria-current');
-  }
-  $('#plan-antwortfeld').hidden = !auftragKopiert;
-  $('#plan-warten').hidden = auftragKopiert;
-}
-
-/// Der Teil fuer den Kalender ist fuer Menschen doppelt und wird ausgeblendet.
-const ohneKalender = (text) => text.split(/^\W*KALENDER\W*$/m)[0].trimEnd();
-
-/// Zeigt die gaengigen Zeichen aus KI-Antworten (#, -, **) als Gliederung.
-function planBausteine(text) {
-  const fett = (zeile) => zeile.split(/\*\*(.+?)\*\*/).map((t, i) => (i % 2 ? el('b', {}, t) : t));
-  const out = [];
-  let liste = null;
-  for (const roh of text.split('\n')) {
-    const zeile = roh.trim();
-    const punkt = zeile.match(/^[-*•]\s+(.*)/);
-    if (punkt) {
-      if (!liste) out.push((liste = el('ul', {})));
-      liste.append(el('li', {}, ...fett(punkt[1])));
-      continue;
-    }
-    liste = null;
-    const titel = zeile.match(/^#{1,6}\s+(.*)/);
-    if (titel) out.push(el('h3', {}, titel[1].replaceAll('**', '')));
-    else if (zeile && !/^[-*_]{3,}$/.test(zeile)) out.push(el('p', {}, ...fett(zeile)));
-  }
-  return out;
-}
-
-const planMeldung = (r) => (r.calendar ? `Plan gespeichert. ${r.calendar} ${r.calendar === 1 ? 'Einheit steht' : 'Einheiten stehen'} jetzt im Kalender.` : 'Plan gespeichert.');
-
-const gewaehlt = () => plaene.find((p) => p.id === Number($('#plan-fassung').value));
-
-function zeigeFassung() {
-  const p = gewaehlt();
-  const aktuell = p === plaene[0];
-  $('#plan-titel').textContent = aktuell ? 'Dein aktueller Plan' : 'Frühere Fassung';
-  $('#plan-grund').textContent = `${datum(p.created_at)}, ${HERKUNFT[p.origin]}` + (p.feedback ? `. Deine Rückmeldung: ${p.feedback}` : '');
-  $('#plan-text').replaceChildren(...planBausteine(ohneKalender(p.content)));
-  $('#plan-text').hidden = false;
-  $('#plan-edit').hidden = true;
-  $('#btn-plan-datei').hidden = !aktuell;
-  $('#btn-plan-bearbeiten').textContent = aktuell ? 'Bearbeiten' : 'Bearbeiten und übernehmen';
-}
-
-function rueckmeldung() {
-  const text = plaene.length ? $('#plan-feedback').value.trim() : '';
-  const woche = document.querySelector('[name=gilt]:checked').value;
-  if (woche && !text) throw 'Bitte angeben, was in der Woche anders ist.';
-  return { feedback: text || null, week: woche || null };
-}
-
-function feedbackLeeren() {
-  $('#plan-feedback').value = '';
-  document.querySelector('[name=gilt][value=""]').checked = true;
-  zeigeVorlagen();
-}
-
-function zeigeVorlagen() {
-  const woche = document.querySelector('[name=gilt]:checked').value;
-  $('#woche-vorlagen').hidden = !woche;
-  $('#plan-feedback-label').textContent = woche ? 'Was ist in der Woche anders?' : 'Was soll sich ändern?';
-}
-
-function zeigePlanLaeuft() {
-  const p = $('#plan-laeuft');
-  p.hidden = !planErstelltSeit;
-  if (!planErstelltSeit) return;
-  p.textContent = `Die KI schreibt seit ${uhrzeit((Date.now() - planErstelltSeit) / 1000)} min. Das dauert meist einige Minuten, du kannst solange weiterarbeiten.`;
-  setTimeout(zeigePlanLaeuft, 1000);
-}
-
-function verdrahtePlan() {
-  $('#plan-fassung').onchange = zeigeFassung;
-  for (const r of document.querySelectorAll('[name=gilt]')) r.onchange = zeigeVorlagen;
-  for (const b of document.querySelectorAll('#woche-vorlagen button')) {
-    b.onclick = () => {
-      const f = $('#plan-feedback');
-      f.value = f.value.trim() ? `${f.value.trim()} ${b.textContent}.` : b.textContent + '.';
-      f.focus();
-    };
-  }
-  $('#btn-plan-claude').onclick = (ev) => tue(ev.currentTarget, async () => {
-    const r = rueckmeldung();
-    planErstelltSeit = Date.now();
-    zeigePlanLaeuft();
-    try {
-      const neu = await invoke('plan_generate', r);
-      feedbackLeeren();
-      await ladePlan(neu.id);
-      melde(planMeldung(neu));
-    } finally {
-      planErstelltSeit = null;
-    }
-  });
-  $('#btn-plan-kopieren').onclick = (ev) => tue(ev.currentTarget, async () => {
-    await navigator.clipboard.writeText(await invoke('plan_prompt', rueckmeldung()));
-    auftragKopiert = true;
-    zeigePlanSchritt();
-    $('#plan-kopiert').hidden = false;
-    $('#plan-kopiert').replaceChildren(symbol('haken'), 'Kopiert. Füge den Auftrag jetzt in claude.ai ein und schick ihn ab. Danach geht es hier mit dem nächsten Schritt weiter.');
-    await invoke('open_link', { ziel: 'claude' });
-  });
-  $('#btn-plan-schon').onclick = () => {
-    auftragKopiert = true;
-    zeigePlanSchritt();
-    $('#plan-antwort').focus();
-  };
-  $('#btn-plan-uebernehmen').onclick = (ev) => tue(ev.currentTarget, async () => {
-    const neu = await invoke('plan_save', { content: $('#plan-antwort').value, origin: 'eingefuegt', ...rueckmeldung() });
-    $('#plan-antwort').value = '';
-    $('#plan-kopiert').hidden = true;
-    auftragKopiert = false;
-    feedbackLeeren();
-    await ladePlan(neu.id);
-    window.scrollTo(0, 0);
-    melde(planMeldung(neu));
-  });
-  $('#btn-plan-eigen').onclick = (ev) => tue(ev.currentTarget, async () => {
-    const neu = await invoke('plan_save', { content: $('#plan-eigen-text').value, origin: 'eingefuegt', feedback: null, week: null });
-    $('#plan-eigen-text').value = '';
-    $('#plan-eigener').open = false;
-    await ladePlan(neu.id);
-    window.scrollTo(0, 0);
-    melde(neu.calendar ? planMeldung(neu) : 'Plan gespeichert. Für den Kalender hat Sportpult darin keine künftigen Tage mit Sportart gefunden.');
-  });
-  $('#btn-plan-bearbeiten').onclick = () => {
-    $('#plan-edit-text').value = gewaehlt().content;
-    $('#plan-text').hidden = true;
-    $('#plan-edit').hidden = false;
-    $('#plan-edit-text').focus();
-  };
-  $('#btn-edit-abbrechen').onclick = zeigeFassung;
-  $('#btn-edit-speichern').onclick = (ev) => tue(ev.currentTarget, async () => {
-    await ladePlan((await invoke('plan_save', { content: $('#plan-edit-text').value, origin: 'bearbeitet' })).id);
-    melde('Änderungen als neue Fassung gespeichert.');
-  });
-  $('#btn-plan-text').onclick = (ev) => tue(ev.currentTarget, async () => {
-    await navigator.clipboard.writeText(gewaehlt().content);
-    melde('Plan kopiert.');
-  });
-  $('#btn-plan-datei').onclick = (ev) => tue(ev.currentTarget, async () => melde('Gespeichert unter ' + (await invoke('plan_export'))));
-}
-
-// --- Ziele und Profil ------------------------------------------------------
-
-const SPORTNAME = { ...Object.fromEntries(SPORT), swimming: 'Schwimmen', walking: 'Gehen', hiking: 'Wandern' };
-
-async function ladeZiele() {
-  const ziele = await invoke('goals_list');
-  const box = $('#ziel-liste');
-  box.textContent = '';
-  for (const z of ziele) {
-    const aktiv = z.status === 'active';
-    const teile = [
-      z.sport_type ? SPORTNAME[z.sport_type] : '',
-      z.target_date ? datum(z.target_date + 'T00:00') : 'dauerhaft',
-      z.config?.distance_m ? zahl(z.config.distance_m / 1000, z.config.distance_m % 1000 ? 3 : 0) + ' km' : '',
-      z.target_time_s ? 'Zielzeit ' + uhrzeit(z.target_time_s) : '',
-      z.status === 'reached' ? 'erreicht' : aktiv ? '' : 'beendet',
-    ].filter(Boolean);
-    const knopf = (text, status) => {
-      const b = el('button', { className: 'leise', 'aria-label': `${text}: ${z.title}` }, text);
-      b.onclick = () => tue(b, async () => { await invoke('goal_set_status', { id: z.id, status }); await ladeZiele(); });
-      return b;
-    };
-    const strecke = el('div', {});
-    box.append(el('div', { className: `ziel ${aktiv ? '' : 'ruht'}` },
-      el('div', { className: 'zeile' }, el('div', {}, el('h3', {}, z.title), el('p', { className: 'hinweis' }, teile.join(', '))),
-        el('div', { className: 'zeile links' }, ...(aktiv ? [knopf('Erreicht', 'reached'), knopf('Beenden', 'abandoned')] : [knopf('Wieder aufnehmen', 'active')]))),
-      strecke));
-    if (z.target_date) tue(null, () => zeigeStrecke(z, strecke));
-  }
-  if (!ziele.length) {
-    box.append(el('p', {}, 'Noch kein Ziel. Trag zum Beispiel einen Lauf mit Termin und ein dauerhaftes Kraftziel ein.'));
-    $('#ziel-neu').open = true;
-  }
-}
-
-/// Wettkampfstrecke eines Ziels: Hoehenprofil und Renneinteilung.
-async function zeigeStrecke(z, box) {
-  const s = await invoke('goal_route', { goalId: z.id });
-  const waehlen = el('button', { className: s ? 'text' : 'leise' }, s ? 'Andere Datei wählen' : 'Wettkampfstrecke hinzufügen (GPX)');
-  waehlen.onclick = () => tue(waehlen, async () => {
-    if (!(await invoke('goal_route_choose', { goalId: z.id }))) return;
-    await zeigeStrecke(z, box);
-    melde('Strecke gespeichert.');
-  });
-  if (!s) return box.replaceChildren(waehlen, el('p', { className: 'hinweis' }, 'Viele Veranstalter bieten die Strecke als GPX-Datei an. Sportpult zeigt dir damit das Höhenprofil, teilt das Rennen ein und nimmt die Steigungen in deinen Trainingsplan auf.'));
-  const weg = el('button', { className: 'text' }, 'Strecke entfernen');
-  weg.onclick = () => tue(weg, async () => { await invoke('goal_route_remove', { goalId: z.id }); await zeigeStrecke(z, box); });
-  const p = s.punkte, e = s.einteilung;
-  const profil = p.some((x) => x[1] != null) ? figur('Höhenprofil', `${zahl(s.distanz_m / 1000, 1)} km, ${zahl(s.auf_m)} Meter bergauf und ${zahl(s.ab_m)} Meter bergab`, liniendiagramm({
-    titel: 'Höhenprofil', x: p.map((x) => x[0]), hoehe: 170, flaeche: true, xText: (i) => `km ${zahl(p[i][0] / 1000, 1)}`, xStriche: striche(0, s.distanz_m / 1000, 8).map((k) => [k * 1000, `${zahl(k, k % 1 ? 1 : 0)} km`]),
-    reihen: [{ name: 'Höhe', farbe: 'hoehe', y: p.map((x) => x[1]) }], y: { text: (w) => zahl(w) + ' m' } }), { stufe: 'h4' }) : null;
-  const plan = e?.length ? el('details', { open: true }, el('summary', {}, el('h4', {}, 'Renneinteilung')),
-    el('p', { className: 'hinweis' }, `${s.aus_prognose ? 'Ohne Zielzeit gerechnet mit deiner Prognose' : 'Für deine Zielzeit'} von ${uhrzeit(s.zielzeit_s)}: überall gleich anstrengend, bergauf also langsamer und bergab schneller.`),
-    el('div', { className: 'rollen', tabIndex: 0, role: 'group', 'aria-label': 'Renneinteilung' }, tabelleAus(['Abschnitt', 'Bergauf', 'Bergab', 'Tempo /km', 'Zeit am Ende'],
-      e.map((x) => [`km ${zahl(x.von_m / 1000, x.von_m % 1000 ? 1 : 0)} bis ${zahl(x.bis_m / 1000, x.bis_m % 1000 ? 1 : 0)}`, `${zahl(x.auf_m)} m`, `${zahl(x.ab_m)} m`, uhrzeit(x.s_km), uhrzeit(x.durchgang_s)]))), begriffe(['ebenes_tempo'])) : null;
-  const karte = streckenbild(p.map((x) => ({ lat: x[2], lon: x[3] })), 240, 'Verlauf der Wettkampfstrecke');
-  box.replaceChildren(...[
-    s.abweichung != null ? el('p', { className: 'vermerk' }, `Die Datei ist ${zahl(Math.abs(s.abweichung))} % ${s.abweichung > 0 ? 'länger' : 'kürzer'} als die Strecke deines Ziels. Prüfe, ob es die richtige ist.`) : null,
-    el('div', { className: 'raster breit-2' }, ...[karte?.bild, profil].filter(Boolean)), plan, el('div', { className: 'zeile links' }, waehlen, weg)].filter(Boolean));
-}
-
-const zahlAus = (id) => ($(id).value === '' ? null : Number($(id).value));
-
-function verdrahteZiele() {
-  const form = $('#ziel-form');
-  const art = () => form.querySelector('[name=ziel-art]:checked').value;
-  const anzeigen = () => {
-    form.classList.toggle('dauerhaft', art() === 'direction');
-    $('#ziel-datum').required = art() === 'event';
-  };
-  form.addEventListener('change', anzeigen);
-  anzeigen();
-  form.onsubmit = (ev) => {
-    ev.preventDefault();
-    tue(ev.submitter, async () => {
-      const termin = art() === 'event';
-      const strecke = zahlAus('#ziel-km');
-      const zeit = $('#ziel-zeit').value.trim().split(':').map(Number);
-      await invoke('goal_save', {
-        goal: {
-          id: null,
-          kind: art(),
-          title: $('#ziel-titel').value,
-          sport_type: $('#ziel-sport').value || null,
-          target_date: termin ? $('#ziel-datum').value : null,
-          target_time_s: termin && zeit.length > 1 ? zeit[0] * 3600 + zeit[1] * 60 + (zeit[2] || 0) : null,
-          distance_m: termin && strecke ? strecke * 1000 : null,
-          budget: null,
-        },
-      });
-      form.reset();
-      anzeigen();
-      $('#ziel-neu').open = false;
-      await ladeZiele();
-      melde('Ziel gespeichert. Es steht jetzt auch beim Trainingsplan.');
-      await zeigeWeiter();
-    });
-  };
-  $('#profil-form').onsubmit = (ev) => {
-    ev.preventDefault();
-    tue(ev.submitter, async () => {
-      await invoke('profile_save', {
-        profile: {
-          stunden_von: zahlAus('#p-von'),
-          stunden_bis: zahlAus('#p-bis'),
-          einheiten: zahlAus('#p-einheiten'),
-          hfmax: zahlAus('#p-hfmax'),
-          einschraenkungen: $('#p-einschraenkungen').value,
-          ausruestung: $('#p-ausruestung').value,
-          sonstiges: $('#p-sonstiges').value,
-        },
-      });
-      melde('Profil gespeichert. Deine Angaben stehen jetzt auch beim Trainingsplan.');
-      await zeigeWeiter();
-    });
-  };
-}
-
-async function zeigeWeiter() {
-  const [ziele, p] = await Promise.all([invoke('goals_list'), invoke('profile_get')]);
-  const ziel = ziele.some((z) => z.status === 'active');
-  $('#weiter-text').textContent = !ziel ? 'Trag zuerst oben ein Ziel ein.'
-    : stundenText(p) || p.einheiten ? 'Alles Nötige ist da. Auf der nächsten Seite entsteht daraus dein Plan.'
-      : 'Dein Ziel ist da. Mit den Stunden pro Woche passt der Plan besser in deinen Alltag.';
-}
-
-async function ladeProfil() {
-  const p = await invoke('profile_get');
-  $('#p-von').value = p.stunden_von ?? '';
-  $('#p-bis').value = p.stunden_bis ?? '';
-  $('#p-einheiten').value = p.einheiten ?? '';
-  $('#p-hfmax').value = p.hfmax ?? '';
-  $('#p-einschraenkungen').value = p.einschraenkungen;
-  $('#p-ausruestung').value = p.ausruestung;
-  $('#p-sonstiges').value = p.sonstiges;
-}
-
 // --- Verbindungen und Sicherung --------------------------------------------
 
 async function ladeVerbindungen() {
@@ -1025,7 +564,9 @@ async function verdrahteVersion() {
 async function auffrischen() {
   await ladeStand();
   const name = aktuelleAnsicht();
-  if (['uebersicht', 'aktivitaeten', 'bestleistungen', 'verbindungen', 'analyse', 'kalender'].includes(name)) await ansichten[name]();
+  if (['uebersicht', 'aktivitaeten', 'bestleistungen', 'verbindungen', 'analyse'].includes(name)) await ansichten[name]();
+  // Beim Plan nur der Kalender, damit eine eingefuegte Antwort stehen bleibt.
+  if (name === 'plan') await ladeKalender();
 }
 
 window.addEventListener('DOMContentLoaded', async () => {

@@ -7,18 +7,17 @@
     <script src="design.js"></script>
     <link rel="stylesheet" href="farben.css" />
     <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="plan.css" />
   </head>
   <body>
     <a class="sprung" href="#inhalt">Zum Inhalt springen</a>
     <nav class="leiste" aria-label="Bereiche">
       <p class="marke"><span role="img" aria-label="Sportpult"></span></p>
       <a href="#uebersicht" data-symbol="uebersicht">Übersicht</a>
-      <a href="#kalender" data-symbol="kalender">Kalender</a>
+      <a href="#plan" data-symbol="kalender">Mein Plan</a>
       <a href="#aktivitaeten" data-symbol="aktivitaeten">Aktivitäten</a>
       <a href="#analyse" data-symbol="analyse">Analyse</a>
       <a href="#bestleistungen" data-symbol="bestleistungen">Bestleistungen</a>
-      <a href="#plan" data-symbol="plan">Trainingsplan</a>
-      <a href="#ziele" data-symbol="ziele">Ziele &amp; Profil</a>
       <a href="#teilen" data-symbol="teilen" class="absatz">Bilder teilen</a>
       <a href="#lexikon" data-symbol="lexikon">Begriffe</a>
       <a href="#verbindungen" data-symbol="einstellungen">Einstellungen</a>
@@ -36,52 +35,24 @@
       <section id="uebersicht" aria-labelledby="h-uebersicht">
         <h1 id="h-uebersicht" class="nur-vorlesen">Übersicht</h1>
         <div id="start-schritte" class="karte" hidden></div>
-        <div id="letzte"></div>
+        <div id="offener-schritt" class="karte banner" hidden></div>
         <div class="uebersicht-raster" id="uebersicht-raster">
           <div>
-            <div class="karte" id="letzte-analyse"></div>
-            <div class="karte" id="stand-heute"></div>
+            <div id="tagesform" hidden></div>
+            <div class="karte" id="heute"></div>
+            <div class="karte" id="naechste"></div>
           </div>
           <div>
             <div class="kennzahlen">
               <div class="karte kennzahl"><h2>Bis zum Ziel</h2><div id="countdown"></div></div>
               <div class="karte kennzahl"><h2>Diese Woche</h2><div id="diese-woche"></div></div>
             </div>
-            <div class="karte" id="naechste"></div>
-            <div class="karte" id="wochen"></div>
+            <div class="karte" id="tendenz"></div>
           </div>
         </div>
-      </section>
-
-      <section id="kalender" aria-labelledby="h-kal" hidden>
-        <div class="zeile seitenkopf">
-          <h1 id="h-kal">Kalender</h1>
-          <div class="zeile links">
-            <button id="kal-frueher" class="leise" aria-label="Voriger Monat">‹</button>
-            <strong id="kal-titel" role="status"></strong>
-            <button id="kal-spaeter" class="leise" aria-label="Nächster Monat">›</button>
-            <button id="kal-heute" class="leise">Heute</button>
-            <button id="kal-planen">Einheit planen</button>
-          </div>
-        </div>
-        <div id="kal-gitter" class="rollen" tabindex="0" role="group" aria-label="Monatsübersicht"></div>
-        <p class="hinweis">Gestrichelt umrandet ist geplant, mit Haken erledigt. Eine geplante Einheit gilt als erledigt, wenn am selben Tag dieselbe Sportart aufgezeichnet wurde. Ein neuer Trainingsplan ersetzt nur künftige Einheiten aus dem alten Plan, deine eigenen Einträge bleiben.</p>
-        <dialog id="kal-dialog" aria-labelledby="kal-dialog-titel">
-          <form id="kal-form" class="formular">
-            <h2 id="kal-dialog-titel" class="breit"></h2>
-            <label for="k-datum">Tag</label><input id="k-datum" type="date" required />
-            <label for="k-sport">Sportart</label><select id="k-sport"></select>
-            <label for="k-titel">Was?</label><input id="k-titel" required maxlength="80" />
-            <label for="k-minuten">Dauer in Minuten</label><input id="k-minuten" type="number" min="1" max="1440" />
-            <label for="k-text">Beschreibung</label><textarea id="k-text" rows="3"></textarea>
-            <label class="haken-zeile breit"><input id="k-aus" type="checkbox" /> Fällt aus</label>
-            <div class="zeile links breit">
-              <button type="submit">Eintrag speichern</button>
-              <button type="button" id="k-loeschen" class="leise">Löschen</button>
-              <button type="button" class="leise" data-schliessen>Abbrechen</button>
-            </div>
-          </form>
-        </dialog>
+        <div id="letzte"></div>
+        <div class="karte analyse" id="letzte-analyse" hidden></div>
+        <div id="achtung"></div>
       </section>
 
       <section id="aktivitaeten" aria-labelledby="h-akt" hidden>
@@ -201,93 +172,87 @@
       </section>
 
       <section id="plan" aria-labelledby="h-plan" hidden>
-        <h1 id="h-plan">Trainingsplan</h1>
-        <p id="plan-laeuft" class="karte" role="status" aria-live="polite" hidden></p>
-        <div class="karte" id="plan-neu">
-          <h2 id="plan-erstellen-h">In drei Schritten zum Plan</h2>
-          <ol class="planschritte">
-            <li id="plan-schritt-ziel">
-              <h3>Das weiß die KI über dich</h3>
-              <div id="plan-grundlage"></div>
-            </li>
-            <li id="plan-anpassen">
-              <h3>Sagen, was sich ändern soll</h3>
-              <fieldset class="wahl">
-                <legend>Wofür gilt das?</legend>
-                <label><input type="radio" name="gilt" value="" checked /> Ab jetzt</label>
-                <label><input type="radio" name="gilt" value="diese" /> Nur diese Woche</label>
-                <label><input type="radio" name="gilt" value="naechste" /> Nur nächste Woche</label>
-              </fieldset>
-              <label for="plan-feedback" id="plan-feedback-label">Was soll sich ändern?</label>
-              <textarea id="plan-feedback" rows="3"></textarea>
-              <div id="woche-vorlagen" class="vorlagen" hidden>
-                <button type="button" class="leise">Nur zwei Tage Zeit</button>
-                <button type="button" class="leise">Urlaub, keine Geräte</button>
-                <button type="button" class="leise">Krank</button>
-              </div>
-            </li>
-            <li id="plan-schritt-auftrag">
-              <h3 id="plan-auftrag-h">Auftrag an die KI schicken</h3>
-              <p id="plan-weg"></p>
-              <div class="zeile links">
-                <button id="btn-plan-claude">Plan erstellen lassen</button>
-                <button id="btn-plan-kopieren">Auftrag kopieren und claude.ai öffnen</button>
-              </div>
-              <p id="plan-kopiert" class="bestaetigt" role="status" hidden></p>
-              <p class="hinweis">An die KI (Claude von Anthropic) gehen deine Ziele, dein Profil, deine letzten acht Trainingswochen und deine Notizen dazu. Strava-Daten gehen nie mit.</p>
-            </li>
-            <li id="plan-einfuegen">
-              <h3>Antwort der KI hier einfügen</h3>
-              <p id="plan-warten">Das Feld dafür erscheint, sobald du den Auftrag kopiert hast. <button type="button" class="text" id="btn-plan-schon">Ich habe die Antwort schon</button></p>
-              <div id="plan-antwortfeld" hidden>
-                <label for="plan-antwort">Kopiere in claude.ai die ganze Antwort und füge sie hier ein.</label>
-                <textarea id="plan-antwort" rows="6"></textarea>
-                <button id="btn-plan-uebernehmen">Als Plan speichern</button>
-              </div>
-            </li>
-          </ol>
+        <div class="zeile seitenkopf">
+          <h1 id="h-plan">Mein Plan</h1>
+          <button id="btn-feedback" class="leise" hidden>Feedback geben</button>
         </div>
-        <details class="karte" id="plan-eigener">
-          <summary><h2>Eigenen fertigen Plan eintragen</h2></summary>
-          <p>Du hast schon einen Plan, etwa von einem Trainer oder aus einem Buch? Füge ihn als Text ein. Zeilen mit einem Datum oder einem Wochentag und einer Sportart kommen auch in den Kalender.</p>
-          <label for="plan-eigen-text">Dein Plan</label>
-          <textarea id="plan-eigen-text" rows="8" placeholder="Woche ab 05.01.&#10;Dienstag: Laufen, 45 min locker&#10;Donnerstag: Krafttraining, 50 min&#10;Sonntag: Langer Lauf, 90 min"></textarea>
-          <button id="btn-plan-eigen">Eigenen Plan speichern</button>
-        </details>
-        <div id="plan-karte" class="karte" hidden>
+        <div id="plan-banner" class="karte banner" hidden></div>
+        <div class="karte" id="plan-rahmen" hidden></div>
+        <div id="plan-oben"><div id="plan-schritt" hidden></div></div>
+        <div class="karte" id="plan-geaendert" hidden></div>
+        <div class="karte" id="plan-phasen" hidden></div>
+        <section id="plan-kalender" aria-labelledby="h-kal" hidden>
           <div class="zeile">
-            <div>
-              <h2 id="plan-titel"></h2>
-              <p id="plan-grund" class="hinweis"></p>
-            </div>
+            <h2 id="h-kal">Deine Einheiten</h2>
             <div class="zeile links">
-              <button id="btn-plan-bearbeiten" class="leise">Bearbeiten</button>
-              <button id="btn-plan-text" class="leise">Kopieren</button>
+              <fieldset class="wahl">
+                <legend class="nur-vorlesen">Ansicht</legend>
+                <label><input type="radio" name="kal-ansicht" value="wochen" checked /> Wochen</label>
+                <label><input type="radio" name="kal-ansicht" value="monat" /> Monat</label>
+              </fieldset>
+              <button id="kal-frueher" class="leise">‹</button>
+              <strong id="kal-titel" role="status"></strong>
+              <button id="kal-spaeter" class="leise">›</button>
+              <button id="kal-heute" class="leise">Heute</button>
+              <button id="kal-planen" class="leise">Einheit eintragen</button>
+            </div>
+          </div>
+          <div id="kal-gitter" class="rollen" tabindex="0" role="group" aria-label="Kalender"></div>
+          <p class="hinweis">Klick auf eine Einheit, um zu sehen, wie sie abläuft. Zum Verschieben zieh sie auf einen anderen Tag oder öffne sie. Was Garmin oder Concept2 aufzeichnet, hakt Sportpult von selbst ab.</p>
+        </section>
+        <section class="karte" id="feedback" aria-labelledby="h-feedback" hidden>
+          <h2 id="h-feedback">Feedback</h2>
+          <p class="hinweis">Schreib, was nicht passt oder anders sein soll. Sportpult speichert es mit Uhrzeit und zeigt dir darunter, wie es in den Plan kommt.</p>
+          <form id="feedback-form">
+            <label for="plan-feedback" class="nur-vorlesen">Dein Feedback zum Plan</label>
+            <textarea id="plan-feedback" rows="3" required maxlength="2000" placeholder="z. B. Dienstags habe ich keine Zeit. Der lange Lauf war zu anstrengend."></textarea>
+            <fieldset class="wahl">
+              <legend>Wofür gilt das?</legend>
+              <label><input type="radio" name="gilt" value="" checked /> Ab jetzt</label>
+              <label><input type="radio" name="gilt" value="diese" /> Nur diese Woche</label>
+              <label><input type="radio" name="gilt" value="naechste" /> Nur nächste Woche</label>
+            </fieldset>
+            <div id="woche-vorlagen" class="vorlagen" hidden>
+              <button type="button" class="leise">Nur zwei Tage Zeit</button>
+              <button type="button" class="leise">Urlaub, keine Geräte</button>
+              <button type="button" class="leise">Krank</button>
+            </div>
+            <button type="submit">Feedback speichern</button>
+          </form>
+          <ul id="feedback-neu" class="feedbackliste"></ul>
+          <div id="feedback-schritt"></div>
+          <details id="feedback-frueher" hidden><summary></summary><ul id="feedback-alt" class="feedbackliste"></ul></details>
+        </section>
+        <div class="karte" id="plan-geprueft" hidden></div>
+        <div class="karte" id="plan-mehr" hidden>
+          <details><summary>Über diesen Plan</summary><div id="plan-ueber"></div></details>
+          <details><summary>Neuen oder eigenen Plan verwenden</summary>
+            <p>Für kleinere Änderungen reicht Feedback. Hier fängst du ganz neu an.</p>
+            <div class="zeile links">
+              <button id="btn-plan-umwandeln" class="leise">Aufbau der Einheiten von der KI ergänzen lassen</button>
+              <button id="btn-plan-neu" class="leise">Ganz neuen Plan erstellen</button>
+              <button id="btn-plan-eigen-oeffnen" class="leise">Eigenen Plan einfügen</button>
+            </div>
+          </details>
+          <details><summary>Frühere Fassungen</summary><div id="plan-fassungen"></div></details>
+          <details><summary>Plan als Text</summary>
+            <div class="zeile links">
+              <button id="btn-plan-text" class="leise">Als Text kopieren</button>
               <button id="btn-plan-datei" class="leise">Als Datei speichern</button>
             </div>
-          </div>
-          <div id="plan-text" class="plantext"></div>
-          <div id="plan-edit" hidden>
-            <label for="plan-edit-text" class="nur-vorlesen">Plantext</label>
-            <textarea id="plan-edit-text" rows="24"></textarea>
-            <div class="zeile links">
-              <button id="btn-edit-speichern">Änderungen speichern</button>
-              <button id="btn-edit-abbrechen" class="leise">Abbrechen</button>
-            </div>
-          </div>
-          <label for="plan-fassung">Fassung</label>
-          <select id="plan-fassung"></select>
+          </details>
         </div>
       </section>
 
       <section id="ziele" aria-labelledby="h-ziele" hidden>
-        <h1 id="h-ziele">Ziele &amp; Profil</h1>
-        <p class="vorspann">Aus diesen Angaben entsteht dein <a href="#plan">Trainingsplan</a>. Außerdem richtet Sportpult seine Bewertungen und die Analyse nach deinen Zielen.</p>
+        <p class="zurueck"><a href="#plan">‹ Mein Plan</a></p>
+        <h1 id="h-ziele">Ziel und Rahmen</h1>
+        <p class="vorspann">Aus diesen Angaben entsteht dein Plan. Außerdem richtet Sportpult seine Bewertungen und die Analyse danach aus.</p>
         <div class="karte">
           <h2>Deine Ziele</h2>
           <div id="ziel-liste"></div>
           <details id="ziel-neu">
-            <summary>Ziel hinzufügen</summary>
+            <summary id="ziel-form-titel">Ziel hinzufügen</summary>
             <form id="ziel-form" class="formular">
               <fieldset class="wahl breit">
                 <legend class="nur-vorlesen">Art des Ziels</legend>
@@ -304,6 +269,8 @@
                 <option value="strength">Kraft</option>
                 <option value="yoga">Yoga</option>
                 <option value="sup">SUP</option>
+                <option value="swimming">Schwimmen</option>
+                <option value="hiking">Wandern</option>
                 <option value="">Allgemein</option>
               </select>
               <label for="ziel-datum" class="termin">Termin</label>
@@ -311,14 +278,14 @@
               <label for="ziel-km" class="termin">Strecke in km</label>
               <input id="ziel-km" class="termin" type="number" step="0.001" min="0" placeholder="freiwillig" />
               <label for="ziel-zeit" class="termin">Zielzeit</label>
-              <input id="ziel-zeit" class="termin" placeholder="h:mm:ss, freiwillig" pattern="\d{1,2}:\d{2}(:\d{2})?" />
-              <button type="submit">Ziel speichern</button>
+              <div class="termin"><input id="ziel-zeit" placeholder="z. B. 3:59:00, freiwillig" aria-describedby="ziel-zeit-text" /><p id="ziel-zeit-text" class="hinweis" role="status"></p></div>
+              <div class="zeile links zweite"><button type="submit">Ziel speichern</button><button type="button" id="ziel-abbrechen" class="leise">Abbrechen</button></div>
             </form>
           </details>
         </div>
         <form id="profil-form" class="karte formular">
           <h2 class="breit">Dein Rahmen</h2>
-          <p class="hinweis breit">Die Angaben bleiben auf diesem PC. Nur wenn du einen Trainingsplan erstellen lässt, gehen sie an die KI.</p>
+          <p class="hinweis breit">Die Angaben bleiben auf diesem PC. Nur wenn du einen Plan erstellen oder anpassen lässt, gehen sie an die KI.</p>
           <label for="p-von">Stunden pro Woche</label>
           <div class="zeile links">
             <input id="p-von" type="number" min="0.5" max="60" step="0.5" aria-label="Stunden pro Woche, von" />
@@ -335,15 +302,8 @@
           <textarea id="p-ausruestung" rows="3" placeholder="Geräte, Gewichte, Räder"></textarea>
           <label for="p-sonstiges">Weitere Wünsche</label>
           <textarea id="p-sonstiges" rows="2" placeholder="z. B. langer Lauf am Sonntag, einmal Yoga"></textarea>
-          <button type="submit">Profil speichern</button>
+          <div class="zeile links zweite"><button type="submit">Speichern und weiter zum Plan</button></div>
         </form>
-        <div class="karte weiter" id="weiter-plan">
-          <div>
-            <h2 id="weiter-h">Weiter geht es mit dem Trainingsplan</h2>
-            <p id="weiter-text"></p>
-          </div>
-          <a class="knopf" href="#plan">Weiter zum Trainingsplan</a>
-        </div>
       </section>
 
       <section id="verbindungen" aria-labelledby="h-verb" hidden>
@@ -375,7 +335,7 @@
           </div>
           <button type="button" class="leise" data-trennen="concept2">Trennen</button>
         </form>
-        <h2 class="jahr">Trainingsplan</h2>
+        <h2 class="jahr">Mein Plan</h2>
         <form class="karte" id="v-claude">
           <h2>KI für Trainingspläne (freiwillig)</h2>
           <p class="stand"></p>
@@ -414,6 +374,31 @@
         </div>
       </section>
     </main>
+    <dialog id="einheit-dialog" class="weit" aria-labelledby="einheit-titel"><div id="einheit-inhalt"></div></dialog>
+    <dialog id="eigen-dialog" class="weit" aria-labelledby="eigen-titel">
+      <form id="eigen-form">
+        <h2 id="eigen-titel">Eigenen Plan einfügen</h2>
+        <p>Etwa von einem Trainer oder aus einem Buch. Zeilen mit einem Datum oder Wochentag und einer Sportart trägt Sportpult in den Kalender ein. Den ganzen Aufbau kann danach die KI übertragen.</p>
+        <label for="plan-eigen-text">Dein Plan als Text</label>
+        <textarea id="plan-eigen-text" rows="10" required placeholder="Woche ab 05.01.&#10;Dienstag: Laufen, 45 min locker&#10;Donnerstag: Krafttraining, 50 min&#10;Sonntag: Langer Lauf, 90 min"></textarea>
+        <div class="zeile links"><button type="submit">Plan speichern</button><button type="button" class="leise" data-schliessen>Abbrechen</button></div>
+      </form>
+    </dialog>
+    <dialog id="kal-dialog" aria-labelledby="kal-dialog-titel">
+      <form id="kal-form" class="formular">
+        <h2 id="kal-dialog-titel" class="breit"></h2>
+        <label for="k-datum">Tag</label><input id="k-datum" type="date" required />
+        <label for="k-sport">Sportart</label><select id="k-sport"></select>
+        <label for="k-titel">Was?</label><input id="k-titel" required maxlength="80" />
+        <label for="k-minuten">Dauer in Minuten</label><input id="k-minuten" type="number" min="1" max="1440" />
+        <label for="k-text">Notiz</label><textarea id="k-text" rows="3"></textarea>
+        <div class="zeile links breit">
+          <button type="submit">Einheit speichern</button>
+          <button type="button" id="k-loeschen" class="leise">Löschen</button>
+          <button type="button" class="leise" data-schliessen>Abbrechen</button>
+        </div>
+      </form>
+    </dialog>
     <dialog id="begriff" aria-labelledby="begriff-titel"><div id="begriff-inhalt"></div><button data-schliessen>Schließen</button></dialog>
     <dialog id="frage" aria-labelledby="frage-titel"><h2 id="frage-titel"></h2><p id="frage-text"></p><div class="zeile links"><button id="frage-ja"></button><button class="leise" data-schliessen>Abbrechen</button></div></dialog>
     <div id="tooltip" role="tooltip" hidden></div>
@@ -425,6 +410,9 @@
     <script src="aktivitaet.js"></script>
     <script src="analyse.js"></script>
     <script src="kalender.js"></script>
+    <script src="plan.js"></script>
+    <script src="ziele.js"></script>
+    <script src="uebersicht.js"></script>
     <script src="app.js"></script>
   </body>
 </html>
