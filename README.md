@@ -19,7 +19,7 @@ Blick auf deine Ziele, zeigt Bestleistungen und erstellt einen Trainingsplan als
    kopieren und die Antwort einfuegen. Rueckmeldungen ergeben eine neue Fassung, auf Wunsch nur fuer
    eine Woche.
 
-**Abgleich:** Taeglich die letzten 90 Tage, woechentlich und per Knopf alle 10 Jahre. Aenderungen an alten
+**Abgleich:** Taeglich die letzten 30 Tage, woechentlich und per Knopf alle 10 Jahre. Aenderungen an alten
 Aktivitaeten kommen so an, Bewertung und Bestleistungen werden neu berechnet. In Garmin geloeschte
 Aktivitaeten bleiben lokal und werden markiert, entfernen musst du sie selbst.
 

@@ -116,17 +116,6 @@ impl<'a> SyncEngine<'a> {
         self.sync_window(connector, from, to, opts)
     }
 
-    /// Wochentlicher Erweiterungslauf ueber 90 Tage.
-    pub fn sync_source_extended(
-        &self,
-        connector: &dyn Connector,
-        opts: &SyncOptions,
-    ) -> Result<SyncReport, SyncError> {
-        let to = opts.now;
-        let from = to - Duration::days(90);
-        self.sync_window(connector, from, to, opts)
-    }
-
     /// Manueller Neuabgleich eines Zeitraums (z. B. fuer aeltere Nachtraege).
     /// Validiert: from < to und to nicht in der Zukunft (Review P11a).
     pub fn resync_range(

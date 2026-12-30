@@ -106,7 +106,7 @@ pub const ALLOWED_SECRET_KEYS: &[&str] = &[
 /// Wie weit ein Abgleich zurueckreicht.
 #[derive(Clone, Copy, PartialEq)]
 enum Zeitraum {
-    Tage90,
+    Tage30,
     /// Garmin: die letzten 10 Jahre, sonst die gesamte Historie. Die Liste
     /// kostet je 100 Aktivitaeten eine Anfrage, Details nur bei Aenderungen.
     Alles,
@@ -149,7 +149,7 @@ fn sync_pipeline(
     let opts = sportpult_sync::SyncOptions::default();
     let zeitraum = if first_sync { Zeitraum::Alles } else { zeitraum };
     let sync_result = match zeitraum {
-        Zeitraum::Tage90 => engine.sync_source_extended(connector.as_ref(), &opts),
+        Zeitraum::Tage30 => engine.sync_source(connector.as_ref(), &opts),
         Zeitraum::Alles => {
             let anfang = if src == "garmin" {
                 opts.now - chrono::Months::new(12 * GARMIN_JAHRE)
@@ -523,7 +523,7 @@ fn review_resolve(app: AppHandle, id: i64, action: String) -> Result<bool, Strin
 }
 
 /// Startet den Hintergrund-Scheduler (automatischer Pull als Default:
-/// taeglich 90 Tage + Insights, woechentlich alles + Digest).
+/// taeglich 30 Tage + Insights, woechentlich alles + Digest).
 #[tauri::command]
 fn scheduler_start(app: AppHandle) -> Result<bool, String> {
     let state = app.state::<AppState>();
@@ -606,7 +606,7 @@ fn run_scheduler_tick(app: &AppHandle) {
                 let app2 = app.clone();
                 let src = source.to_string();
                 let ok = std::thread::spawn(move || {
-                    let zeitraum = if weekly { Zeitraum::Alles } else { Zeitraum::Tage90 };
+                    let zeitraum = if weekly { Zeitraum::Alles } else { Zeitraum::Tage30 };
                     run_sync(&app2, &src, zeitraum).is_ok()
                 })
                 .join();
