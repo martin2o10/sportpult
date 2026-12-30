@@ -130,3 +130,8 @@ Dieses Protokoll ist die zentrale Uebergabe-Stelle fuer alle KI-Sessions, die an
 
 ### 2026-12-30, 19:25 UTC (Claude Code)
 - Teilen-Bilder ruhiger, passend zum schlichten Logo (Martins Wahl per Karte, die Figuren bleiben). Branch feature/bilder-ruhiger, Version 0.2.3: glattere Berge und weniger Baeume, Woche mit geschwungenen Gipfeln, kleinere Monde und Hantel, Datum weiss statt gold. Nur frontend/szenen.js.
+
+### 2026-12-30, 19:55 UTC (Claude Code)
+- Martins erster Lauf unter Windows: Garmin-Anmeldung klappt, der Abgleich meldete aber "noch nicht verbunden". Ursache: default_store() pruefte bei jedem Zugriff mit einem Probe-Eintrag, ob der Schluesselbund erreichbar ist. Zwei Threads stoerten sich dabei gegenseitig, einer landete in der leeren SQLite-Ablage. Behoben auf Branch fix/garmin-verbindung (0.2.4) mit einer Sperre um alle Zugriffe, betraf alle Zugaenge.
+- Neuer CI-Job "Zugaenge im Windows-Schluesselbund" prueft das mit dem echten Schluesselbund von Windows.
+- Der Weg Anmeldung, Neustart, Abgleich ist jetzt ein Test (crates/connectors/tests/zugang.rs), in der CI auch gegen den Windows-Schluesselbund. Zugaenge lesen und speichern liegt dafuer in crates/connectors/src/zugang.rs. Meldungen nennen keine internen Schluesselnamen mehr, "Abgleichen" bleibt auch nach einem Absturz des Abgleichs bedienbar.

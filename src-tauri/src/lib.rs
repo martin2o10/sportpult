@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use sportpult_core::{db, rusqlite, secrets};
 use sportpult_core::secrets::Secret;
+use sportpult_connectors::zugang;
 use tauri::{AppHandle, Emitter, Manager};
 
 mod scheduler;
@@ -38,23 +39,21 @@ fn state_conn<'a>(
 /// Guard aus state_conn haelt, MUSS diese Funktion nehmen: secret_value
 /// sperrt den (nicht reentranten) Mutex erneut und blockiert sonst fuer immer.
 fn secret_in(conn: &rusqlite::Connection, key: &str) -> Result<String, String> {
-    let store = secrets::default_store(conn);
-    store
-        .get(key)
-        .map_err(|e| e.to_string())?
-        .map(|s| s.expose().to_string())
-        .ok_or_else(|| format!("Secret '{}' ist nicht gesetzt", key))
+    zugang::lesen(conn, key)?.ok_or_else(|| {
+        let name = match key.split('_').next() {
+            Some("telegram") => "Telegram",
+            Some("strava") => "Strava",
+            Some("anthropic") => "Claude",
+            Some("concept2") => "Concept2",
+            _ => "Der Zugang",
+        };
+        format!("{name} ist noch nicht verbunden")
+    })
 }
 
 /// Secret lesen, wenn noch KEIN Verbindungs-Guard gehalten wird.
 fn secret_value(app: &AppHandle, key: &str) -> Result<String, String> {
-    let conn = state_conn(app)?;
-    let store = secrets::default_store(&conn);
-    store
-        .get(key)
-        .map_err(|e| e.to_string())?
-        .map(|s| s.expose().to_string())
-        .ok_or_else(|| format!("Secret '{}' ist nicht gesetzt", key))
+    secret_in(&*state_conn(app)?, key)
 }
 
 /// Eigene Verbindung fuer lange Laeufe (WAL, Leser werden nicht blockiert).
@@ -161,7 +160,7 @@ fn sync_pipeline(
     };
     // Rotierte Tokens auch dann sichern, wenn der Lauf danach scheitert:
     // das alte Refresh-Token ist nach der Rotation ungueltig.
-    persist_rotated(conn, connector.as_ref());
+    zugang::rotierte_sichern(conn, connector.as_ref());
     let report = sync_result.map_err(|e| e.to_string())?;
     let _ = app.emit("sync-progress", serde_json::json!({"source": src, "phase": "merge"}));
     let merge = sportpult_sync::MergeEngine::new(conn).run().map_err(|e| e.to_string())?;
@@ -223,19 +222,6 @@ fn ids_mit(conn: &rusqlite::Connection, ids: &[i64], sql: &str) -> Result<Vec<i6
     Ok(out)
 }
 
-/// Rotierte OAuth-Tokens sofort lokal sichern (P8), nie loggen.
-fn persist_rotated(conn: &rusqlite::Connection, connector: &dyn sportpult_sync::Connector) {
-    if let Some(rot) = connector.rotated_tokens() {
-        let store = secrets::default_store(conn);
-        let prefix = connector.source();
-        let _ = store.set(&format!("{}_access_token", prefix), &Secret::new(rot.access_token));
-        let _ = store.set(&format!("{}_refresh_token", prefix), &Secret::new(rot.refresh_token));
-        if let Some(exp) = rot.expires_at {
-            let _ = store.set(&format!("{}_token_expires_at", prefix), &Secret::new(exp.to_rfc3339()));
-        }
-    }
-}
-
 /// Analysen per Telegram pushen, solange das Tages-Budget reicht; danach eine
 /// Sammel-Meldung (Issue #4 3.6). Versandfehler sind nicht fatal.
 fn push_analyses(conn: &rusqlite::Connection, analysis: &sportpult_analysis::AnalysisRunReport) -> usize {
@@ -273,19 +259,9 @@ fn push_analyses(conn: &rusqlite::Connection, analysis: &sportpult_analysis::Ana
 }
 
 fn garmin_connector(conn: &rusqlite::Connection) -> Result<sportpult_connectors::garmin::GarminConnector, String> {
-    use sportpult_connectors::garmin::{GarminConnector, GarminTokens};
-    Ok(GarminConnector::new(
+    Ok(sportpult_connectors::garmin::GarminConnector::new(
         Box::new(sportpult_connectors::http::UreqClient::new()),
-        GarminTokens {
-            access_token: secret_in(conn, "garmin_access_token")
-                .map_err(|_| "Garmin ist noch nicht verbunden".to_string())?,
-            refresh_token: secret_in(conn, "garmin_refresh_token").ok(),
-            client_id: secret_in(conn, "garmin_client_id")?,
-            expires_at: secret_in(conn, "garmin_token_expires_at")
-                .ok()
-                .and_then(|s| chrono::DateTime::parse_from_rfc3339(&s).ok())
-                .map(|d| d.with_timezone(&chrono::Utc)),
-        },
+        zugang::garmin_laden(conn)?,
     ))
 }
 
@@ -309,8 +285,7 @@ fn build_connector(conn: &rusqlite::Connection, source: &str) -> Result<Box<dyn 
         ))),
         "concept2" => Ok(Box::new(Concept2Connector::mit_token(
             Box::new(UreqClient::new()),
-            secret_in(conn, "concept2_personal_token")
-                .map_err(|_| "Concept2 ist noch nicht verbunden".to_string())?,
+            zugang::lesen(conn, "concept2_personal_token")?.ok_or("Concept2 ist noch nicht verbunden")?,
         ))),
         other => Err(format!("unbekannte Quelle: {}", other)),
     }
@@ -657,17 +632,25 @@ fn verbindungs_schluessel(source: &str) -> &'static str {
     }
 }
 
+/// Ein nicht lesbarer Zugang zaehlt als eingerichtet: der Abgleich meldet dann
+/// den Fehler, statt die Quelle still zu ueberspringen.
 fn source_configured(app: &AppHandle, source: &str) -> bool {
-    secret_value(app, verbindungs_schluessel(source)).is_ok()
+    let Ok(conn) = state_conn(app) else { return false };
+    !matches!(zugang::lesen(&conn, verbindungs_schluessel(source)), Ok(None))
 }
 
 /// Ein Abgleich, von Hand oder vom Zeitplaner: Tokens sichern, Vereinigung,
 /// Analyse, Push.
 fn run_sync(app: &AppHandle, source: &str, zeitraum: Zeitraum) -> Result<serde_json::Value, String> {
     let state = app.state::<AppState>();
-    let _nur_einer = state.sync_lock.lock().map_err(|e| e.to_string())?;
+    let _nur_einer = state.sync_lock.lock().unwrap_or_else(|e| e.into_inner());
     let _ = app.emit("sync-progress", serde_json::json!({"source": source, "phase": "start"}));
-    let ergebnis = eigene_verbindung(app).and_then(|conn| sync_pipeline(app, &conn, source, zeitraum));
+    // Auch nach einem Absturz muss "done" kommen, sonst bleibt der Knopf
+    // "Abgleichen" gesperrt.
+    let ergebnis = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        eigene_verbindung(app).and_then(|conn| sync_pipeline(app, &conn, source, zeitraum))
+    }))
+    .unwrap_or_else(|_| Err("Der Abgleich wurde unerwartet abgebrochen. Bitte noch einmal versuchen.".into()));
     let _ = app.emit(
         "sync-progress",
         serde_json::json!({"source": source, "phase": "done", "error": ergebnis.as_ref().err()}),
@@ -709,7 +692,7 @@ fn originale_starten(app: &AppHandle) {
 /// Holt bis zu `n` Originaldateien. Liefert, wie viele bearbeitet wurden.
 fn originale_paket(app: &AppHandle, n: usize) -> Result<usize, String> {
     let state = app.state::<AppState>();
-    let _nur_einer = state.sync_lock.lock().map_err(|e| e.to_string())?;
+    let _nur_einer = state.sync_lock.lock().unwrap_or_else(|e| e.into_inner());
     let conn = eigene_verbindung(app)?;
     let offen: Vec<(String, String)> = conn
         .prepare(
@@ -749,7 +732,7 @@ fn originale_paket(app: &AppHandle, n: usize) -> Result<usize, String> {
         std::thread::sleep(std::time::Duration::from_millis(700));
         Ok(())
     });
-    persist_rotated(&conn, &garmin);
+    zugang::rotierte_sichern(&conn, &garmin);
     ergebnis.map(|_| offen.len())
 }
 
@@ -800,7 +783,7 @@ async fn backup_create(app: AppHandle) -> Result<Option<serde_json::Value>, Stri
         let ziel = ziel.into_path().map_err(|e| e.to_string())?;
         // Waehrend der Sicherung kein Abgleich, damit Datenbank und Dateien passen.
         let state = app.state::<AppState>();
-        let _nur_einer = state.sync_lock.lock().map_err(|e| e.to_string())?;
+        let _nur_einer = state.sync_lock.lock().unwrap_or_else(|e| e.into_inner());
         let conn = eigene_verbindung(&app)?;
         let bytes = sicherung::schreiben(&conn, &daten_ordner(&app)?, &ziel)?;
         app_meta_set(&conn, "last_backup", &chrono::Utc::now().to_rfc3339());
@@ -867,7 +850,7 @@ async fn image_save(app: AppHandle, name: String, png_base64: String) -> Result<
 async fn activity_remove(app: AppHandle, id: i64) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        let _nur_einer = state.sync_lock.lock().map_err(|e| e.to_string())?;
+        let _nur_einer = state.sync_lock.lock().unwrap_or_else(|e| e.into_inner());
         let conn = eigene_verbindung(&app)?;
         let basis = daten_ordner(&app)?.join(sicherung::ORIGINALE);
         for datei in sportpult_sync::engine::entfernen(&conn, id).map_err(|e| e.to_string())? {
@@ -922,22 +905,7 @@ async fn garmin_connect(app: AppHandle) -> Result<(), String> {
 fn garmin_abschliessen(app: &AppHandle, ticket: &str) -> Result<(), String> {
     let http = sportpult_connectors::http::UreqClient::new();
     let t = sportpult_connectors::garmin::ticket_einloesen(&http, ticket).map_err(|e| e.to_string())?;
-    let conn = state_conn(app)?;
-    let store = secrets::default_store(&conn);
-    let ablauf = t.expires_at.map(|e| e.to_rfc3339());
-    for (key, wert) in [
-        ("garmin_client_id", Some(t.client_id)),
-        ("garmin_refresh_token", t.refresh_token),
-        ("garmin_token_expires_at", ablauf),
-        ("garmin_access_token", Some(t.access_token)),
-    ] {
-        match wert {
-            Some(w) => store.set(key, &Secret::new(w)),
-            None => store.delete(key),
-        }
-        .map_err(|e| e.to_string())?;
-    }
-    Ok(())
+    zugang::garmin_speichern(&*state_conn(app)?, t)
 }
 
 /// Prueft den persoenlichen Concept2-Token und speichert ihn nur, wenn er gilt.
@@ -990,7 +958,8 @@ async fn connections(app: AppHandle) -> Result<serde_json::Value, String> {
     let conn = state_conn(&app)?;
     let mut out = serde_json::Map::new();
     for source in ["garmin", "concept2", "claude"] {
-        let verbunden = secret_in(&conn, verbindungs_schluessel(source)).is_ok();
+        let verbunden = zugang::lesen(&conn, verbindungs_schluessel(source))?.is_some()
+            && (source != "garmin" || zugang::lesen(&conn, "garmin_client_id")?.is_some());
         let (erfolg, fehler, anzahl) = conn
             .query_row(
                 "SELECT (SELECT last_success_at FROM sync_state WHERE source = ?1),

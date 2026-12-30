@@ -9,6 +9,7 @@ pub mod garmin;
 pub mod http;
 pub mod sanitize;
 pub mod strava;
+pub mod zugang;
 
 pub use http::{HttpClient, HttpError, HttpResponse, UreqClient};
 pub use sanitize::err_status;

@@ -85,3 +85,5 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Speichern und gleichzeitiges Lesen pruefen
         run: cargo test -p sportpult-core --test schluesselbund
+      - name: Anmeldung, Neustart und Abgleich pruefen
+        run: cargo test -p sportpult-connectors --test zugang -- --test-threads=1

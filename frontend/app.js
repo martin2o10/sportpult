@@ -114,6 +114,7 @@ function zeigeAnsicht() {
 
 const QUELLEN = { garmin: 'Garmin', concept2: 'Concept2' };
 const laufend = new Set();
+let abgleichFehler = '';
 let verbindungen = {};
 
 async function ladeStand() {
@@ -141,6 +142,7 @@ async function abgleichen(quellen) {
     // Laeuft schon (z. B. vom Zeitplaner), nicht noch einmal anstellen.
     if (laufend.has(q)) continue;
     await tue($('#btn-abgleich'), async () => {
+      $('#meldung').hidden = true;
       const r = (await invoke('sync_run', { source: q })).sync;
       const teile = [`${r.new} neu`, `${r.changed} geändert`];
       if (r.missing) teile.push(`${r.missing} in der Quelle gelöscht`);
@@ -781,6 +783,12 @@ window.addEventListener('DOMContentLoaded', async () => {
   await listen('sync-progress', ({ payload }) => {
     if (payload.phase === 'start') laufend.add(payload.source);
     if (payload.phase === 'done') laufend.delete(payload.source);
+    // Ein neuer Versuch laeuft oder hat geklappt: der alte Fehler gilt nicht mehr.
+    if (payload.phase !== 'merge' && !payload.error && abgleichFehler) {
+      if ($('#meldung').textContent === abgleichFehler) $('#meldung').hidden = true;
+      if (payload.phase === 'done') abgleichFehler = '';
+    }
+    if (payload.error) abgleichFehler = payload.error;
     if (payload.phase === 'done') tue(null, auffrischen);
     else tue(null, ladeStand);
   });
