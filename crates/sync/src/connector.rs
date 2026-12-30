@@ -26,6 +26,9 @@ pub struct NewActivity {
     pub start_time: String,
     pub duration_s: f64,
     pub sport_type: String,
+    /// Sportart, wie die Quelle sie nennt (z. B. gravel_cycling).
+    #[serde(default)]
+    pub source_sport: Option<String>,
     pub distance_m: Option<f64>,
     pub calories_kcal: Option<f64>,
     pub training_effect: Option<f64>,

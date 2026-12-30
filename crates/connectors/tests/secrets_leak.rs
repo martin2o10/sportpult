@@ -5,10 +5,19 @@ use std::collections::VecDeque;
 use std::sync::Mutex;
 
 use chrono::{TimeZone, Utc};
-use sportpult_connectors::garmin::GarminConnector;
+use sportpult_connectors::garmin::{GarminConnector, GarminTokens};
 use sportpult_connectors::http::{HttpClient, HttpError, HttpResponse};
-use sportpult_core::{db, secrets::Secret};
+use sportpult_core::db;
 use sportpult_sync::{SyncEngine, SyncOptions};
+
+fn tokens() -> GarminTokens {
+    GarminTokens {
+        access_token: "GEHEIM-TOKEN-123".to_string(),
+        refresh_token: None,
+        client_id: "test-client".to_string(),
+        expires_at: None,
+    }
+}
 
 struct MockHttp {
     routes: Mutex<Vec<(String, VecDeque<(u16, String)>)>>,
@@ -51,30 +60,15 @@ impl HttpClient for MockHttp {
 #[test]
 fn fehlermeldung_enthaelt_weder_email_noch_token_nor_body() {
     let mock = MockHttp::new();
-    mock.route(
-        "https://sso.garmin.com/sso/signin",
-        vec![
-            (200, "<input name=\"CSRF_TOKEN\" value=\"c\" />"),
-            (
-                200,
-                "var response_url = 'https://connect.garmin.com/modern?ticket=ST-9';",
-            ),
-        ],
-    );
-    mock.route("https://diauth.garmin.com", vec![(200, "{\"access_token\":\"GEHEIM-TOKEN-123\"}")]);
     // Liste antwortet 401 mit einem Body, der E-Mail und Passwort "leaken" wuerde
     mock.route(
-        "https://personal.connectapi.garmin.com/activitylist-service",
+        "https://connectapi.garmin.com/activitylist-service",
         vec![(
             401,
             "<html>Login fehlgeschlagen fuer geheim@example.com password=GEHEIM-PW-456 ticket=GEHEIM-TOKEN-123</html>",
         )],
     );
-    let c = GarminConnector::new(
-        Box::new(mock),
-        "geheim@example.com",
-        Secret::new("GEHEIM-PW-456"),
-    );
+    let c = GarminConnector::new(Box::new(mock), tokens());
     let conn = db::open_in_memory().unwrap();
     let now = Utc.with_ymd_and_hms(2026, 3, 1, 12, 0, 0).unwrap();
     let opts = SyncOptions {
@@ -105,8 +99,7 @@ fn fehlermeldung_enthaelt_weder_email_noch_token_nor_body() {
 #[test]
 fn debug_des_connectors_zeigt_keine_secrets() {
     let mock = MockHttp::new();
-    let c = GarminConnector::new(Box::new(mock), "geheim@example.com", Secret::new("GEHEIM-PW-456"));
+    let c = GarminConnector::new(Box::new(mock), tokens());
     let dbg = format!("{:?}", c);
-    assert!(!dbg.contains("GEHEIM-PW-456"), "Debug: {}", dbg);
-    assert!(!dbg.contains("geheim@example.com"), "Debug: {}", dbg);
+    assert!(!dbg.contains("GEHEIM-TOKEN-123"), "Debug: {}", dbg);
 }

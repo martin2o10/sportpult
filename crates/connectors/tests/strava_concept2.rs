@@ -114,7 +114,7 @@ fn concept2_refresh_then_results_and_erg_detail() {
     // heart_rate als Objekt, keine Pace/Watt auf Ergebnisebene.
     let mock = MockHttp::new();
     mock.route(
-        "https://log.concept2.com/oauth/token",
+        "https://log.concept2.com/oauth/access_token",
         vec![(200, "{\"access_token\":\"c2-at\",\"refresh_token\":\"c2-rt\",\"expires_in\":604800}")],
     );
     // spezifischere Routen zuerst: starts_with-Matching in Reihenfolge
@@ -169,7 +169,7 @@ fn concept2_refresh_then_results_and_erg_detail() {
 fn concept2_liste_blaettert_ueber_alle_seiten() {
     let mock = MockHttp::new();
     mock.route(
-        "https://log.concept2.com/oauth/token",
+        "https://log.concept2.com/oauth/access_token",
         vec![(200, "{\"access_token\":\"a\",\"refresh_token\":\"r\",\"expires_in\":604800}")],
     );
     mock.route(
@@ -225,4 +225,18 @@ fn concept2_schlagdaten_nach_doku_ergeben_pace_spm_puls() {
     let watt = d.samples.iter().find(|s| s.field == "erg_power_w").unwrap();
     assert!((watt.value - 107.9).abs() < 0.5, "2,80 / (148/500)^3");
     assert_eq!(pace.ts.as_deref(), Some("2026-02-25T08:01:42.300+00:00"), "Start + t");
+}
+
+#[test]
+fn concept2_persoenlicher_token_braucht_keinen_oauth_ablauf() {
+    let mock = MockHttp::new();
+    mock.route(
+        "https://log.concept2.com/api/users/me/results",
+        vec![(200, r#"{"data": []}"#), (401, "")],
+    );
+    let c = Concept2Connector::mit_token(Box::new(mock), "GEHEIM");
+    c.pruefen().unwrap();
+    let e = c.pruefen().unwrap_err().to_string();
+    assert!(e.contains("neuen Token eintragen"), "{e}");
+    assert!(!e.contains("GEHEIM"));
 }

@@ -1,298 +1,758 @@
-// Sportpult Frontend: schlank, ohne Build-Schritt. Ruft die Tauri-Commands auf
-// und rendert die Antworten. HTML/CSS/JS sind getrennt.
+// Sportpult Oberflaeche: ohne Build-Schritt. Ruft die Tauri-Commands auf und
+// zeigt die Antworten. Texte aus Daten gehen immer ueber textContent.
 
 const invoke = (cmd, args) => window.__TAURI__.core.invoke(cmd, args);
+const $ = (sel) => document.querySelector(sel);
 
-function fmtKm(m) {
-  return m == null ? '' : (m / 1000).toFixed(1).replace('.', ',') + ' km';
+function el(tag, props = {}, ...kinder) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k in e) e[k] = v;
+    else e.setAttribute(k, v);
+  }
+  e.append(...kinder.filter((k) => k != null && k !== ''));
+  return e;
 }
 
-function fmtDauer(s) {
-  const h = Math.floor(s / 3600);
-  const m = Math.round((s % 3600) / 60);
-  return h > 0 ? `${h} h ${m} min` : `${m} min`;
+function svg(tag, attrs, ...kinder) {
+  const e = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  e.append(...kinder);
+  return e;
 }
 
-function fmtTime(iso) {
-  if (!iso) return '';
-  return iso.replace('T', ' ').replace('Z', '');
+// --- Formate ---------------------------------------------------------------
+
+const zahl = (n, stellen = 0) =>
+  n.toLocaleString('de-DE', { minimumFractionDigits: stellen, maximumFractionDigits: stellen });
+const km = (m) => (m ? zahl(m / 1000, m < 100000 ? 1 : 0) + ' km' : '');
+const datum = (iso) =>
+  new Date(iso).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
+const datumLang = (iso) =>
+  new Date(iso).toLocaleString('de-DE', { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+
+function dauer(s) {
+  const min = Math.round(s / 60);
+  return min < 60 ? `${min} min` : `${Math.floor(min / 60)}:${String(min % 60).padStart(2, '0')} h`;
 }
 
-function setStatus(text) {
-  document.getElementById('aktion-status').textContent = text;
+function uhrzeit(s) {
+  const ganz = Math.round(s);
+  const h = Math.floor(ganz / 3600);
+  const m = Math.floor(ganz / 60) % 60;
+  const sek = String(ganz % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${sek}` : `${m}:${sek}`;
 }
 
-async function laden() {
-  await Promise.all([loadStatus(), loadActivities(), loadAnalysen(), loadZiele(), loadInsights(), loadReviews()]);
+function groesse(b) {
+  return b < 1e6 ? zahl(b / 1e3) + ' KB' : b < 1e9 ? zahl(b / 1e6) + ' MB' : zahl(b / 1e9, 1) + ' GB';
 }
 
-async function loadStatus() {
-  const path = await invoke('db_init');
-  document.getElementById('db-status').textContent = 'Datenbank bereit: ' + path;
-  const states = await invoke('sync_states');
-  const tbody = document.querySelector('#syncstates tbody');
-  tbody.textContent = '';
-  for (const s of states) {
-    const tr = document.createElement('tr');
-    for (const v of [s.source, fmtTime(s.last_sync_at), fmtTime(s.last_success_at), s.last_error || '', (s.window_start || '') + ' bis ' + (s.window_end || '')]) {
-      const td = document.createElement('td');
-      td.textContent = v;
-      tr.appendChild(td);
-    }
-    tbody.appendChild(tr);
+function vor(iso) {
+  const min = Math.round((Date.now() - new Date(iso)) / 60000);
+  if (min < 2) return 'gerade eben';
+  if (min < 60) return `vor ${min} Minuten`;
+  if (min < 48 * 60) return min < 90 ? 'vor einer Stunde' : `vor ${Math.round(min / 60)} Stunden`;
+  return `vor ${Math.round(min / 1440)} Tagen`;
+}
+
+// --- Meldungen -------------------------------------------------------------
+
+let meldungTimer;
+function melde(text, fehler = false) {
+  const m = $('#meldung');
+  m.textContent = text;
+  m.classList.toggle('fehler', fehler);
+  m.hidden = false;
+  clearTimeout(meldungTimer);
+  if (!fehler) meldungTimer = setTimeout(() => (m.hidden = true), 6000);
+}
+
+/// Fuehrt eine Aktion aus, sperrt solange den Knopf und zeigt Fehler an.
+async function tue(knopf, fn) {
+  if (knopf) knopf.disabled = true;
+  try {
+    return await fn();
+  } catch (e) {
+    melde(String(e), true);
+    return undefined;
+  } finally {
+    if (knopf) knopf.disabled = false;
   }
 }
 
-async function loadActivities() {
-  const rows = await invoke('activities_list', { limit: 100 });
-  const tbody = document.querySelector('#activities tbody');
-  tbody.textContent = '';
+// --- Navigation ------------------------------------------------------------
+
+const ansichten = {
+  uebersicht: ladeUebersicht,
+  aktivitaeten: () => ladeAktivitaeten(true),
+  bestleistungen: ladeBestleistungen,
+  plan: ladePlan,
+  ziele: () => Promise.all([ladeZiele(), ladeProfil()]),
+  verbindungen: ladeVerbindungen,
+};
+
+function aktuelleAnsicht() {
+  const n = location.hash.slice(1);
+  return n in ansichten ? n : 'uebersicht';
+}
+
+function zeigeAnsicht() {
+  const name = aktuelleAnsicht();
+  for (const s of document.querySelectorAll('main > section')) s.hidden = s.id !== name;
+  for (const a of document.querySelectorAll('.leiste a')) {
+    if (a.hash === '#' + name) a.setAttribute('aria-current', 'page');
+    else a.removeAttribute('aria-current');
+  }
+  $('#meldung').hidden = true;
+  window.scrollTo(0, 0);
+  return tue(null, ansichten[name]);
+}
+
+// --- Abgleich --------------------------------------------------------------
+
+const QUELLEN = { garmin: 'Garmin', concept2: 'Concept2' };
+const laufend = new Set();
+let verbindungen = {};
+
+async function ladeStand() {
+  verbindungen = await invoke('connections');
+  const da = Object.keys(QUELLEN).filter((q) => verbindungen[q].connected);
+  const box = $('#abgleich-text');
+  box.textContent = '';
+  $('#btn-abgleich').hidden = da.length === 0;
+  $('#btn-abgleich').disabled = laufend.size > 0;
+  for (const q of da) {
+    const v = verbindungen[q];
+    const text = laufend.has(q)
+      ? 'lädt …'
+      : v.last_error
+        ? 'fehlgeschlagen'
+        : v.last_success_at
+          ? vor(v.last_success_at)
+          : 'noch nicht geladen';
+    box.append(el('a', { href: '#verbindungen', className: v.last_error && !laufend.has(q) ? 'warnung' : '' }, `${QUELLEN[q]}: ${text}`));
+  }
+}
+
+async function abgleichen(quellen) {
+  for (const q of quellen) {
+    // Laeuft schon (z. B. vom Zeitplaner), nicht noch einmal anstellen.
+    if (laufend.has(q)) continue;
+    await tue($('#btn-abgleich'), async () => {
+      const r = (await invoke('sync_run', { source: q })).sync;
+      const teile = [`${r.new} neu`, `${r.changed} geändert`];
+      if (r.missing) teile.push(`${r.missing} in der Quelle gelöscht`);
+      if (r.failed.length) teile.push(`${r.failed.length} nicht geladen, wird erneut versucht`);
+      melde(`${QUELLEN[q]} abgeglichen: ${teile.join(', ')}.`, r.failed.length > 0);
+    });
+  }
+  await ladeStand();
+}
+
+// --- Uebersicht ------------------------------------------------------------
+
+// Feste Reihenfolge und Farbe je Sportart, damit sich beim Wechsel der Daten
+// nichts umfaerbt. Alles Weitere ist "Andere".
+const SPORT = [
+  ['running', 'Laufen'],
+  ['cycling', 'Rad'],
+  ['rowing', 'Rudern'],
+  ['strength', 'Kraft'],
+  ['yoga', 'Yoga'],
+  ['sup', 'SUP'],
+  ['other', 'Andere'],
+];
+const farbgruppe = (sport) => (SPORT.some(([s]) => s === sport) ? sport : 'other');
+
+async function ladeUebersicht() {
+  const [wochen, ziele, letzte, profil, plaene] = await Promise.all([
+    invoke('weeks_overview', { weeks: 12 }),
+    invoke('goals_list'),
+    invoke('activities_list', { limit: 1 }),
+    invoke('profile_get'),
+    invoke('plan_list'),
+  ]);
+  zeigeSchritte(ziele, profil, plaene);
+  zeigeCountdown(ziele);
+  zeigeWochen(wochen);
+  const box = $('#letzte');
+  box.textContent = '';
+  if (letzte.length) box.append(einheitKopf(letzte[0]), analyse(letzte[0]));
+  else box.append(el('p', { className: 'hinweis' }, 'Noch keine Aktivitäten geladen.'));
+}
+
+function zeigeSchritte(ziele, profil, plaene) {
+  const schritte = [
+    [verbindungen.garmin?.connected, '#verbindungen', 'Garmin verbinden'],
+    [verbindungen.concept2?.connected, '#verbindungen', 'Concept2 Logbook verbinden'],
+    [ziele.some((z) => z.status === 'active'), '#ziele', 'Ziele eintragen'],
+    [profil.einheiten || profil.stunden_von || profil.stunden_bis, '#ziele', 'Zeit, Einschränkungen und Ausrüstung angeben'],
+    [plaene.length > 0, '#plan', 'Trainingsplan erstellen'],
+  ];
+  const box = $('#start-schritte');
+  box.hidden = schritte.every(([fertig]) => fertig);
+  box.textContent = '';
+  box.append(
+    el('h2', {}, 'So legst du los'),
+    el('ol', { className: 'schritte' }, ...schritte.map(([fertig, ziel, text]) =>
+      el('li', { className: fertig ? 'fertig' : '' }, fertig ? `${text}: erledigt` : el('a', { href: ziel }, text)))),
+  );
+}
+
+function zeigeCountdown(ziele) {
+  const box = $('#countdown');
+  box.textContent = '';
+  const heute = new Date().setHours(0, 0, 0, 0);
+  for (const z of ziele) {
+    if (z.status !== 'active' || !z.target_date) continue;
+    const tage = Math.round((new Date(z.target_date + 'T00:00') - heute) / 864e5);
+    if (tage < 0) continue;
+    const wert = tage >= 21 ? [Math.floor(tage / 7), 'Wochen'] : [tage, tage === 1 ? 'Tag' : 'Tage'];
+    box.append(el('p', {}, el('strong', {}, String(wert[0])), el('span', {}, `${wert[1]} bis ${z.title}`, el('small', {}, datum(z.target_date + 'T00:00')))));
+  }
+}
+
+function zeigeWochen(wochen) {
+  const box = $('#wochen');
+  box.textContent = '';
+  if (wochen.every((w) => w.dauer_s === 0)) {
+    box.append(el('p', { className: 'hinweis' }, 'In den letzten 12 Wochen ist nichts aufgezeichnet.'));
+    return;
+  }
+  const gruppen = wochen.map((w) => {
+    const g = {};
+    for (const u of Object.values(w.je_sportart)) g[farbgruppe(u.sport)] = (g[farbgruppe(u.sport)] || 0) + u.dauer_s / 3600;
+    return g;
+  });
+  const benutzt = SPORT.filter(([s]) => gruppen.some((g) => g[s]));
+
+  const B = 720, H = 220, links = 34, unten = 24, oben = 18;
+  const max = Math.max(...wochen.map((w) => w.dauer_s / 3600));
+  const schritt = [0.5, 1, 2, 5, 10, 20].find((s) => max / s <= 5) || 50;
+  const decke = Math.ceil(max / schritt) * schritt;
+  const y = (h) => oben + (H - oben - unten) * (1 - h / decke);
+  const breite = (B - links) / wochen.length;
+  const bild = svg('svg', { viewBox: `0 0 ${B} ${H}`, role: 'img', 'aria-label': 'Trainingsstunden der letzten 12 Wochen je Sportart' });
+  for (let h = 0; h <= decke + 1e-9; h += schritt) {
+    bild.append(
+      svg('line', { x1: links, x2: B, y1: y(h), y2: y(h), class: h ? 'gitter' : 'achse' }),
+      svg('text', { x: links - 8, y: y(h) + 4, 'text-anchor': 'end' }, h === 0 ? '0' : `${zahl(h, h % 1 ? 1 : 0)} h`),
+    );
+  }
+  wochen.forEach((w, i) => {
+    const x = links + i * breite + (breite - 24) / 2;
+    let summe = 0;
+    const teile = SPORT.filter(([s]) => gruppen[i][s]);
+    teile.forEach(([s], n) => {
+      const von = y(summe);
+      summe += gruppen[i][s];
+      const oberste = n === teile.length - 1;
+      const hoehe = Math.max(von - y(summe) - (oberste ? 0 : 2), 1);
+      const top = von - hoehe;
+      const r = oberste ? Math.min(4, hoehe) : 0;
+      bild.append(svg('path', {
+        class: 'f-' + s,
+        d: `M${x},${von}V${top + r}Q${x},${top} ${x + r},${top}H${x + 24 - r}Q${x + 24},${top} ${x + 24},${top + r}V${von}Z`,
+      }));
+    });
+    if (i % 2 === 1) bild.append(svg('text', { x: x + 12, y: H - 6, 'text-anchor': 'middle' }, w.montag.slice(8) + '.' + w.montag.slice(5, 7) + '.'));
+    if (i === wochen.length - 1 && summe) bild.append(svg('text', { x: x + 12, y: y(summe) - 6, 'text-anchor': 'middle', class: 'wert' }, zahl(summe, 1) + ' h'));
+    const feld = svg('rect', { x: links + i * breite, y: 0, width: breite, height: H - unten, class: 'treffer', tabindex: 0, 'aria-label': wochenText(w).join(', ') });
+    const zeigen = () => zeigeTooltip(feld, wochenText(w));
+    feld.addEventListener('pointerenter', zeigen);
+    feld.addEventListener('focus', zeigen);
+    feld.addEventListener('pointerleave', versteckeTooltip);
+    feld.addEventListener('blur', versteckeTooltip);
+    bild.append(feld);
+  });
+  const legende = el('ul', { className: 'legende' }, ...benutzt.map(([s, n]) => el('li', {}, el('i', { className: 'b-' + s }), n)));
+
+  const kopf = ['Woche ab', ...benutzt.map(([, n]) => n), 'Gesamt'];
+  const tabelle = el('table', {}, el('thead', {}, el('tr', {}, ...kopf.map((k) => el('th', {}, k)))),
+    el('tbody', {}, ...wochen.map((w, i) => el('tr', {}, el('td', {}, datum(w.montag + 'T00:00')),
+      ...benutzt.map(([s]) => el('td', {}, gruppen[i][s] ? dauer(gruppen[i][s] * 3600) : '–')), el('td', {}, dauer(w.dauer_s)))).reverse()));
+  const tabBox = el('div', { className: 'rollen' }, tabelle);
+  const alsTabelle = $('#btn-wochen-tabelle').getAttribute('aria-expanded') === 'true';
+  tabBox.hidden = !alsTabelle;
+  box.append(legende, bild, tabBox);
+}
+
+function wochenText(w) {
+  const zeilen = [`Woche ab ${datum(w.montag + 'T00:00')}: ${dauer(w.dauer_s)}`];
+  for (const [name, u] of Object.entries(w.je_sportart)) {
+    zeilen.push([`${name} ${u.anzahl}×`, dauer(u.dauer_s), km(u.distanz_m), u.hoehenmeter >= 1 ? zahl(u.hoehenmeter) + ' Hm' : ''].filter(Boolean).join(', '));
+  }
+  return zeilen;
+}
+
+function zeigeTooltip(ziel, zeilen) {
+  const t = $('#tooltip');
+  t.textContent = '';
+  zeilen.forEach((z, i) => t.append(el(i ? 'p' : 'strong', {}, z)));
+  t.hidden = false;
+  const r = ziel.getBoundingClientRect();
+  t.style.left = Math.max(8, Math.min(r.left + r.width / 2 - t.offsetWidth / 2, innerWidth - t.offsetWidth - 8)) + 'px';
+  t.style.top = Math.max(8, r.top - t.offsetHeight + 12) + 'px';
+}
+
+function versteckeTooltip() {
+  $('#tooltip').hidden = true;
+}
+
+// --- Aktivitaeten ----------------------------------------------------------
+
+function werte(a) {
+  return [
+    dauer(a.duration_s),
+    km(a.distance_m),
+    a.elevation_gain_m >= 1 ? zahl(a.elevation_gain_m) + ' Hm' : '',
+    a.avg_heart_rate ? 'Puls ' + a.avg_heart_rate : '',
+    a.calories_kcal ? zahl(a.calories_kcal) + ' kcal' : '',
+  ].filter(Boolean);
+}
+
+function einheitKopf(a) {
+  return el('div', { className: 'einheit' },
+    el('i', { className: 'punkt b-' + farbgruppe(a.sport_type) }),
+    el('div', {},
+      el('strong', {}, a.name && a.name !== a.sport_name ? `${a.sport_name}: ${a.name}` : a.sport_name),
+      el('p', { className: 'hinweis' }, datumLang(a.start_time))),
+    el('p', { className: 'werte' }, ...werte(a).map((w) => el('span', {}, w))));
+}
+
+function punkte(titel, liste, klasse) {
+  if (!liste?.length) return null;
+  return el('div', { className: klasse }, el('h3', {}, titel),
+    el('ul', {}, ...liste.map((p) => el('li', {}, typeof p === 'string' ? p : p.text,
+      p.label && p.bezug !== 'allgemein' ? el('small', {}, ' ' + p.label) : null))));
+}
+
+function analyse(a) {
+  const b = a.basis?.bewertung;
+  const box = el('div', { className: 'analyse' });
+  if (b) {
+    const teile = [punkte('Das war gut', b.gut, 'gut'), punkte('Das geht besser', b.besser, 'besser'), punkte('Zur Einordnung', b.hinweise, '')].filter(Boolean);
+    box.append(...(teile.length ? teile : [el('p', { className: 'hinweis' }, 'Für eine Bewertung fehlen noch Vergleichsdaten oder ein Ziel.')]));
+  }
+  const knopf = el('button', { className: 'text' }, b ? 'Neu bewerten' : 'Einheit bewerten');
+  knopf.onclick = () => tue(knopf, async () => {
+    await invoke('analysis_regenerate', { activityId: a.id });
+    const [neu] = await invoke('activities_list', { limit: 1, id: a.id });
+    if (neu) box.replaceWith(analyse(neu));
+  });
+  box.append(knopf);
+  return box;
+}
+
+const SEITE = 50;
+let geladen = 0;
+
+async function ladeAktivitaeten(neu) {
+  const liste = $('#akt-liste');
+  if (neu) geladen = 0;
+  const rows = await invoke('activities_list', { limit: SEITE, offset: geladen, sport: $('#filter-sport').value || null });
+  if (neu) liste.textContent = '';
+  geladen += rows.length;
+  let jahr = liste.lastElementChild?.dataset.jahr;
   for (const a of rows) {
-    const tr = document.createElement('tr');
-    for (const v of [fmtTime(a.start_time), a.sport_type, a.source_master, fmtKm(a.distance_m), fmtDauer(a.duration_s), a.calories_kcal ?? '']) {
-      const td = document.createElement('td');
-      td.textContent = v;
-      tr.appendChild(td);
+    const j = String(new Date(a.start_time).getFullYear());
+    if (j !== jahr) liste.append(el('h2', { className: 'jahr' }, j));
+    jahr = j;
+    const d = el('details', { className: 'karte aktivitaet' }, el('summary', {}, einheitKopf(a)));
+    d.dataset.jahr = j;
+    if (a.missing) d.append(geloescht(a, d));
+    d.addEventListener('toggle', () => d.append(analyse(a)), { once: true });
+    liste.append(d);
+  }
+  if (!geladen) liste.append(el('p', { className: 'hinweis' }, 'Keine Aktivitäten vorhanden.'));
+  $('#btn-mehr').hidden = rows.length < SEITE;
+}
+
+function geloescht(a, karte) {
+  const knopf = el('button', { className: 'leise' }, 'Auch hier entfernen');
+  let sicher = false;
+  knopf.onclick = () => {
+    if (!sicher) {
+      sicher = true;
+      knopf.textContent = 'Endgültig entfernen, mit Originaldatei';
+      return;
     }
-    tbody.appendChild(tr);
+    tue(knopf, async () => {
+      await invoke('activity_remove', { id: a.id });
+      karte.remove();
+      geladen -= 1;
+      melde('Aktivität entfernt.');
+    });
+  };
+  return el('div', { className: 'vermerk' }, el('p', {}, 'In der Quelle gibt es diese Aktivität nicht mehr. Hier ist sie weiter gesichert und zählt mit.'), knopf);
+}
+
+// --- Bestleistungen --------------------------------------------------------
+
+function pbWert(p) {
+  // Das Ergometer misst Zehntelsekunden, sie zaehlen dort fuer die Bestzeit.
+  if (p.einheit === 's' && p.gruppe === 'Ergometer') return `${Math.floor(p.wert / 60)}:${zahl(p.wert % 60, 1).padStart(4, '0')}`;
+  if (p.einheit === 's') return uhrzeit(p.wert);
+  if (p.einheit === 'hm') return zahl(p.wert) + ' Hm';
+  if (p.einheit === 'kg') return zahl(p.wert, p.wert % 1 ? 1 : 0) + ' kg';
+  return p.gruppe === 'Ergometer' ? zahl(p.wert) + ' m' : zahl(p.wert / 1000, 1) + ' km';
+}
+
+async function ladeBestleistungen() {
+  const liste = await invoke('records_list');
+  const box = $('#pb');
+  box.textContent = '';
+  if (!liste.length) {
+    box.append(el('p', { className: 'karte' }, 'Noch keine Bestleistungen. Sie erscheinen, sobald passende Aktivitäten geladen sind.'));
+    return;
+  }
+  for (const gruppe of new Set(liste.map((p) => p.gruppe))) {
+    box.append(el('div', { className: 'karte' }, el('h2', {}, gruppe),
+      el('dl', { className: 'pb' }, ...liste.filter((p) => p.gruppe === gruppe).map((p) =>
+        el('div', {}, el('dt', {}, p.name), el('dd', {}, pbWert(p)),
+          el('dd', { className: 'hinweis' }, datum(p.start_time), p.zusatz ? el('br') : null, p.zusatz))))));
   }
 }
 
-async function loadAnalysen() {
-  const data = await invoke('activities_analyses_list');
-  const ul = document.getElementById('analysen');
-  ul.textContent = '';
-  for (const a of (data.analyses || []).slice(0, 30)) {
-    const li = document.createElement('li');
-    const kopf = document.createElement('strong');
-    kopf.textContent = fmtTime(a.start_time) + ' · ' + a.sport_type;
-    li.appendChild(kopf);
-    const pre = document.createElement('pre');
-    pre.textContent = a.verdict;
-    li.appendChild(pre);
-    const neu = document.createElement('button');
-    neu.textContent = 'Neu bewerten';
-    neu.onclick = async () => { await invoke('analysis_regenerate', { activityId: a.activity_id }); await loadAnalysen(); };
-    li.appendChild(neu);
-    ul.appendChild(li);
+// --- Trainingsplan ---------------------------------------------------------
+
+let plaene = [];
+let planErstelltSeit = null;
+const HERKUNFT = { claude: 'von Claude', eingefuegt: 'eingefügt', bearbeitet: 'von dir bearbeitet' };
+
+async function ladePlan(waehle) {
+  plaene = await invoke('plan_list');
+  const da = plaene.length > 0;
+  $('#plan-anpassen').hidden = !da;
+  $('#plan-karte').hidden = !da;
+  $('#plan-erstellen-h').textContent = da ? 'Neue Fassung erstellen' : 'Plan erstellen';
+  const key = verbindungen.claude?.connected;
+  $('#btn-plan-claude').hidden = !key;
+  $('#btn-plan-kopieren').classList.toggle('leise', !!key);
+  $('#plan-weg').textContent = (key
+    ? 'Claude schreibt den Plan direkt hier. '
+    : 'Kopiere den Auftrag, füge ihn in claude.ai ein und hol die Antwort hierher zurück. ')
+    + 'Dabei gehen deine Ziele, dein Profil und die letzten 8 Trainingswochen an Claude.';
+  if (!da) return;
+  const wahl = $('#plan-fassung');
+  wahl.textContent = '';
+  plaene.forEach((p, i) => wahl.append(el('option', { value: p.id }, `${datum(p.created_at)}, ${HERKUNFT[p.origin]}${i ? '' : ' (aktuell)'}`)));
+  if (typeof waehle === 'number') wahl.value = waehle;
+  zeigeFassung();
+}
+
+const gewaehlt = () => plaene.find((p) => p.id === Number($('#plan-fassung').value));
+
+function zeigeFassung() {
+  const p = gewaehlt();
+  const aktuell = p === plaene[0];
+  $('#plan-titel').textContent = aktuell ? 'Dein aktueller Plan' : 'Frühere Fassung';
+  $('#plan-grund').textContent = `${datum(p.created_at)}, ${HERKUNFT[p.origin]}` + (p.feedback ? `. Deine Rückmeldung: ${p.feedback}` : '');
+  $('#plan-text').textContent = p.content;
+  $('#plan-text').hidden = false;
+  $('#plan-edit').hidden = true;
+  $('#btn-plan-datei').hidden = !aktuell;
+  $('#btn-plan-bearbeiten').textContent = aktuell ? 'Bearbeiten' : 'Bearbeiten und übernehmen';
+}
+
+function rueckmeldung() {
+  const text = plaene.length ? $('#plan-feedback').value.trim() : '';
+  const woche = document.querySelector('[name=gilt]:checked').value;
+  if (woche && !text) throw 'Bitte angeben, was in der Woche anders ist.';
+  return { feedback: text || null, week: woche || null };
+}
+
+function feedbackLeeren() {
+  $('#plan-feedback').value = '';
+  document.querySelector('[name=gilt][value=""]').checked = true;
+  zeigeVorlagen();
+}
+
+function zeigeVorlagen() {
+  const woche = document.querySelector('[name=gilt]:checked').value;
+  $('#woche-vorlagen').hidden = !woche;
+  $('#plan-feedback-label').textContent = woche ? 'Was ist in der Woche anders?' : 'Was soll sich ändern?';
+}
+
+function zeigePlanLaeuft() {
+  const p = $('#plan-laeuft');
+  p.hidden = !planErstelltSeit;
+  if (!planErstelltSeit) return;
+  p.textContent = `Claude schreibt seit ${uhrzeit((Date.now() - planErstelltSeit) / 1000)} min. Das dauert meist einige Minuten, du kannst solange weiterarbeiten.`;
+  setTimeout(zeigePlanLaeuft, 1000);
+}
+
+function verdrahtePlan() {
+  $('#plan-fassung').onchange = zeigeFassung;
+  for (const r of document.querySelectorAll('[name=gilt]')) r.onchange = zeigeVorlagen;
+  for (const b of document.querySelectorAll('#woche-vorlagen button')) {
+    b.onclick = () => {
+      const f = $('#plan-feedback');
+      f.value = f.value.trim() ? `${f.value.trim()} ${b.textContent}.` : b.textContent + '.';
+      f.focus();
+    };
   }
-  if (!ul.children.length) {
-    const li = document.createElement('li');
-    li.textContent = 'Noch keine Analysen. Sie entstehen beim nächsten Sync für neue Einheiten.';
-    ul.appendChild(li);
-  }
+  $('#btn-plan-claude').onclick = (ev) => tue(ev.currentTarget, async () => {
+    const r = rueckmeldung();
+    planErstelltSeit = Date.now();
+    zeigePlanLaeuft();
+    try {
+      const id = await invoke('plan_generate', r);
+      feedbackLeeren();
+      await ladePlan(id);
+      melde('Dein neuer Plan ist fertig.');
+    } finally {
+      planErstelltSeit = null;
+    }
+  });
+  $('#btn-plan-kopieren').onclick = (ev) => tue(ev.currentTarget, async () => {
+    await navigator.clipboard.writeText(await invoke('plan_prompt', rueckmeldung()));
+    $('#plan-einfuegen').open = true;
+    melde('Auftrag kopiert. Jetzt in claude.ai einfügen.');
+  });
+  $('#btn-plan-uebernehmen').onclick = (ev) => tue(ev.currentTarget, async () => {
+    const id = await invoke('plan_save', { content: $('#plan-antwort').value, origin: 'eingefuegt', ...rueckmeldung() });
+    $('#plan-antwort').value = '';
+    $('#plan-einfuegen').open = false;
+    feedbackLeeren();
+    await ladePlan(id);
+    melde('Plan gespeichert.');
+  });
+  $('#btn-plan-bearbeiten').onclick = () => {
+    $('#plan-edit-text').value = gewaehlt().content;
+    $('#plan-text').hidden = true;
+    $('#plan-edit').hidden = false;
+    $('#plan-edit-text').focus();
+  };
+  $('#btn-edit-abbrechen').onclick = zeigeFassung;
+  $('#btn-edit-speichern').onclick = (ev) => tue(ev.currentTarget, async () => {
+    await ladePlan(await invoke('plan_save', { content: $('#plan-edit-text').value, origin: 'bearbeitet' }));
+    melde('Änderungen als neue Fassung gespeichert.');
+  });
+  $('#btn-plan-text').onclick = (ev) => tue(ev.currentTarget, async () => {
+    await navigator.clipboard.writeText(gewaehlt().content);
+    melde('Plan kopiert.');
+  });
+  $('#btn-plan-datei').onclick = (ev) => tue(ev.currentTarget, async () => melde('Gespeichert unter ' + (await invoke('plan_export'))));
 }
 
-function fmtZielzeit(s) {
-  if (s == null) return '';
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const sek = Math.round(s % 60);
-  return `${h}:${String(m).padStart(2, '0')}:${String(sek).padStart(2, '0')}`;
-}
+// --- Ziele und Profil ------------------------------------------------------
 
-function parseZielzeit(text) {
-  const t = text.trim();
-  if (!t) return null;
-  const teile = t.split(':').map(Number);
-  if (teile.some(Number.isNaN)) return null;
-  const [h, m, s = 0] = teile;
-  return h * 3600 + m * 60 + s;
-}
+const SPORTNAME = { ...Object.fromEntries(SPORT), swimming: 'Schwimmen', walking: 'Gehen', hiking: 'Wandern' };
 
-function zahlOderNull(id) {
-  const v = document.getElementById(id).value;
-  return v === '' ? null : Number(v);
-}
-
-async function loadZiele() {
+async function ladeZiele() {
   const ziele = await invoke('goals_list');
-  const ul = document.getElementById('ziele');
+  const ul = $('#ziel-liste');
   ul.textContent = '';
   for (const z of ziele) {
-    const li = document.createElement('li');
-    const span = document.createElement('span');
-    let text = (z.kind === 'event' ? 'Saisonziel: ' : 'Richtung: ') + z.title;
-    if (z.sport_type) text += ' (' + z.sport_type + ')';
-    if (z.target_date) text += ', ' + z.target_date;
-    if (z.target_time_s) text += ', Zielzeit ' + fmtZielzeit(z.target_time_s);
-    const b = z.config && z.config.budget;
-    if (b) {
-      const teile = [];
-      if (b.days_per_week) teile.push(b.days_per_week + ' Tage');
-      if (b.hours_min != null || b.hours_max != null) teile.push((b.hours_min ?? '?') + '-' + (b.hours_max ?? '?') + ' h');
-      if (teile.length) text += ', Rahmen ' + teile.join(' / ') + ' pro Woche';
-    }
-    text += z.status === 'active' ? ' ' : ' [' + z.status + '] ';
-    span.textContent = text;
-    li.appendChild(span);
-    if (z.status === 'active') {
-      const ok = document.createElement('button');
-      ok.textContent = 'Erreicht';
-      ok.onclick = async () => { await invoke('goal_set_status', { id: z.id, status: 'reached' }); await loadZiele(); };
-      const weg = document.createElement('button');
-      weg.textContent = 'Aufgeben';
-      weg.onclick = async () => { await invoke('goal_set_status', { id: z.id, status: 'abandoned' }); await loadZiele(); };
-      li.appendChild(ok);
-      li.appendChild(weg);
-    } else {
-      const wieder = document.createElement('button');
-      wieder.textContent = 'Wieder aktiv';
-      wieder.onclick = async () => { await invoke('goal_set_status', { id: z.id, status: 'active' }); await loadZiele(); };
-      li.appendChild(wieder);
-    }
-    ul.appendChild(li);
-  }
-  if (!ul.children.length) {
-    const li = document.createElement('li');
-    li.textContent = 'Noch keine Ziele. Ohne Ziel bewertet die Analyse nur allgemein.';
-    ul.appendChild(li);
-  }
-}
-
-function wireZielForm() {
-  const form = document.getElementById('ziel-form');
-  const art = document.getElementById('ziel-art');
-  const sync = () => form.classList.toggle('richtung', art.value === 'direction');
-  art.onchange = sync;
-  sync();
-  form.onsubmit = async (ev) => {
-    ev.preventDefault();
-    const istEvent = art.value === 'event';
-    const km = zahlOderNull('ziel-km');
-    const goal = {
-      id: null,
-      kind: art.value,
-      title: document.getElementById('ziel-titel').value,
-      sport_type: document.getElementById('ziel-sport').value || null,
-      target_date: istEvent ? document.getElementById('ziel-datum').value || null : null,
-      target_time_s: istEvent ? parseZielzeit(document.getElementById('ziel-zeit').value) : null,
-      distance_m: istEvent && km != null ? km * 1000 : null,
-      budget: istEvent ? {
-        days_per_week: zahlOderNull('ziel-tage'),
-        hours_min: zahlOderNull('ziel-hmin'),
-        hours_max: zahlOderNull('ziel-hmax'),
-      } : null,
+    const aktiv = z.status === 'active';
+    const teile = [
+      z.sport_type ? SPORTNAME[z.sport_type] : '',
+      z.target_date ? datum(z.target_date + 'T00:00') : 'dauerhaft',
+      z.config?.distance_m ? zahl(z.config.distance_m / 1000, z.config.distance_m % 1000 ? 3 : 0) + ' km' : '',
+      z.target_time_s ? 'Zielzeit ' + uhrzeit(z.target_time_s) : '',
+      z.status === 'reached' ? 'erreicht' : aktiv ? '' : 'beendet',
+    ].filter(Boolean);
+    const knopf = (text, status) => {
+      const b = el('button', { className: 'leise' }, text);
+      b.onclick = () => tue(b, async () => { await invoke('goal_set_status', { id: z.id, status }); await ladeZiele(); });
+      return b;
     };
-    try {
-      await invoke('goal_save', { goal });
-      document.getElementById('ziel-status').textContent = 'Ziel gespeichert.';
-      form.reset();
-      sync();
-      await loadZiele();
-    } catch (e) {
-      document.getElementById('ziel-status').textContent = 'Nicht gespeichert: ' + e;
-    }
-  };
-}
-
-async function loadInsights() {
-  const data = await invoke('insights_run');
-  const ul = document.getElementById('insights');
-  ul.textContent = '';
-  for (const ins of data.pending || []) {
-    const li = document.createElement('li');
-    const span = document.createElement('span');
-    span.textContent = '#' + ins.id + ': ' + ins.message + ' ';
-    li.appendChild(span);
-    const yes = document.createElement('button');
-    yes.textContent = 'Annehmen';
-    yes.onclick = async () => { await invoke('insight_accept', { id: ins.id }); await loadInsights(); };
-    const no = document.createElement('button');
-    no.textContent = 'Verwerfen';
-    no.onclick = async () => { await invoke('insight_dismiss', { id: ins.id }); await loadInsights(); };
-    li.appendChild(yes);
-    li.appendChild(no);
-    ul.appendChild(li);
+    ul.append(el('li', { className: aktiv ? '' : 'ruht' },
+      el('div', {}, el('strong', {}, z.title), el('p', { className: 'hinweis' }, teile.join(', '))),
+      el('div', { className: 'zeile links' }, ...(aktiv ? [knopf('Erreicht', 'reached'), knopf('Beenden', 'abandoned')] : [knopf('Wieder aufnehmen', 'active')]))));
   }
-  if (!ul.children.length) {
-    const li = document.createElement('li');
-    li.textContent = 'Keine offenen Insights.';
-    ul.appendChild(li);
+  if (!ziele.length) {
+    ul.append(el('li', {}, 'Noch kein Ziel. Trag zum Beispiel einen Lauf mit Termin und ein dauerhaftes Kraftziel ein.'));
+    $('#ziel-neu').open = true;
   }
 }
 
-async function loadReviews() {
-  const rows = await invoke('reviews_list');
-  const ul = document.getElementById('reviews');
-  ul.textContent = '';
-  for (const r of rows) {
-    const li = document.createElement('li');
-    const span = document.createElement('span');
-    span.textContent = `#${r.id} Aktivität ${r.activity_id}: ${r.candidate_source}/${r.candidate_external_id} (${r.reason}) `;
-    li.appendChild(span);
-    const yes = document.createElement('button');
-    yes.textContent = 'Mergen';
-    yes.onclick = async () => { await invoke('review_resolve', { id: r.id, action: 'merged' }); await loadReviews(); };
-    const no = document.createElement('button');
-    no.textContent = 'Ignorieren';
-    no.onclick = async () => { await invoke('review_resolve', { id: r.id, action: 'ignored' }); await loadReviews(); };
-    li.appendChild(yes);
-    li.appendChild(no);
-    ul.appendChild(li);
-  }
-  if (!ul.children.length) {
-    const li = document.createElement('li');
-    li.textContent = 'Keine offenen Reviews.';
-    ul.appendChild(li);
-  }
-}
+const zahlAus = (id) => ($(id).value === '' ? null : Number($(id).value));
 
-function wireButtons() {
-  const quelle = () => document.getElementById('quelle').value;
-  document.getElementById('btn-sync').onclick = async () => {
-    setStatus('Sync ' + quelle() + ' läuft ...');
-    const r = await invoke('sync_run', { source: quelle() });
-    setStatus('Sync ' + quelle() + ': ' + JSON.stringify(r.sync) + ' Merge: ' + JSON.stringify(r.merge));
-    await laden();
+function verdrahteZiele() {
+  const form = $('#ziel-form');
+  const art = () => form.querySelector('[name=ziel-art]:checked').value;
+  const anzeigen = () => {
+    form.classList.toggle('dauerhaft', art() === 'direction');
+    $('#ziel-datum').required = art() === 'event';
   };
-  document.getElementById('btn-sync-ext').onclick = async () => {
-    setStatus('Erweiterter Sync (90 Tage) ' + quelle() + ' läuft ...');
-    const r = await invoke('sync_extended', { source: quelle() });
-    setStatus('Erweitert: ' + JSON.stringify(r));
-    await laden();
-  };
-  document.getElementById('btn-merge').onclick = async () => {
-    const r = await invoke('merge_run');
-    setStatus('Vereinigung: ' + JSON.stringify(r));
-    await laden();
-  };
-  document.getElementById('btn-insights').onclick = async () => {
-    await loadInsights();
-    setStatus('Insights aktualisiert.');
-  };
-  document.getElementById('btn-digest').onclick = async () => {
-    const text = await invoke('digest_render');
-    setStatus('Digest:\n' + text);
-  };
-  document.getElementById('btn-scheduler-start').onclick = async () => {
-    const ok = await invoke('scheduler_start');
-    setStatus(ok ? 'Scheduler gestartet (täglich 30d + Insights, wöchentlich 90d + Digest).' : 'Scheduler lief bereits.');
-  };
-  document.getElementById('btn-scheduler-stop').onclick = async () => {
-    const ok = await invoke('scheduler_stop');
-    setStatus(ok ? 'Scheduler gestoppt.' : 'Scheduler lief nicht.');
-  };
-  document.getElementById('chat-form').onsubmit = async (ev) => {
+  form.addEventListener('change', anzeigen);
+  anzeigen();
+  form.onsubmit = (ev) => {
     ev.preventDefault();
-    const input = document.getElementById('chat-input');
-    const text = input.value.trim();
-    if (!text) return;
-    input.value = '';
-    const log = document.getElementById('chat-log');
-    const p = document.createElement('p');
-    p.textContent = 'Du: ' + text;
-    log.appendChild(p);
-    const antwort = await invoke('chat_ask', { input: text });
-    const p2 = document.createElement('p');
-    p2.textContent = 'Sportpult: ' + antwort;
-    log.appendChild(p2);
-    log.scrollTop = log.scrollHeight;
+    tue(ev.submitter, async () => {
+      const termin = art() === 'event';
+      const strecke = zahlAus('#ziel-km');
+      const zeit = $('#ziel-zeit').value.trim().split(':').map(Number);
+      await invoke('goal_save', {
+        goal: {
+          id: null,
+          kind: art(),
+          title: $('#ziel-titel').value,
+          sport_type: $('#ziel-sport').value || null,
+          target_date: termin ? $('#ziel-datum').value : null,
+          target_time_s: termin && zeit.length > 1 ? zeit[0] * 3600 + zeit[1] * 60 + (zeit[2] || 0) : null,
+          distance_m: termin && strecke ? strecke * 1000 : null,
+          budget: null,
+        },
+      });
+      form.reset();
+      anzeigen();
+      $('#ziel-neu').open = false;
+      await ladeZiele();
+      melde('Ziel gespeichert.');
+    });
   };
+  $('#profil-form').onsubmit = (ev) => {
+    ev.preventDefault();
+    tue(ev.submitter, async () => {
+      await invoke('profile_save', {
+        profile: {
+          stunden_von: zahlAus('#p-von'),
+          stunden_bis: zahlAus('#p-bis'),
+          einheiten: zahlAus('#p-einheiten'),
+          einschraenkungen: $('#p-einschraenkungen').value,
+          ausruestung: $('#p-ausruestung').value,
+          sonstiges: $('#p-sonstiges').value,
+        },
+      });
+      melde('Profil gespeichert.');
+    });
+  };
+}
+
+async function ladeProfil() {
+  const p = await invoke('profile_get');
+  $('#p-von').value = p.stunden_von ?? '';
+  $('#p-bis').value = p.stunden_bis ?? '';
+  $('#p-einheiten').value = p.einheiten ?? '';
+  $('#p-einschraenkungen').value = p.einschraenkungen;
+  $('#p-ausruestung').value = p.ausruestung;
+  $('#p-sonstiges').value = p.sonstiges;
+}
+
+// --- Verbindungen und Sicherung --------------------------------------------
+
+async function ladeVerbindungen() {
+  await ladeStand();
+  for (const [q, v] of Object.entries(verbindungen)) {
+    const karte = $('#v-' + q);
+    if (!karte) continue;
+    const stand = karte.querySelector('.stand');
+    stand.textContent = '';
+    stand.append(el('span', { className: v.connected ? 'ok' : 'aus' }, v.connected ? 'Verbunden' : 'Nicht verbunden'));
+    if (q !== 'claude' && v.activities) stand.append(`, ${zahl(v.activities)} Aktivitäten`);
+    if (laufend.has(q)) stand.append(', lädt gerade. Beim ersten Mal kann das einige Minuten dauern.');
+    else if (q !== 'claude' && v.last_success_at) stand.append(`, zuletzt geladen ${vor(v.last_success_at)}`);
+    if (v.last_error && !laufend.has(q)) stand.append(el('p', { className: 'warnung' }, 'Letzter Versuch fehlgeschlagen: ' + v.last_error));
+    const eingabe = karte.querySelector('.eingabe');
+    if (eingabe) eingabe.hidden = v.connected;
+    karte.querySelector('[data-trennen]').hidden = !v.connected;
+  }
+  $('[data-verbinden=garmin]').textContent = verbindungen.garmin.connected ? 'Neu anmelden' : 'Mit Garmin verbinden';
+  $('[data-verbinden=garmin]').classList.toggle('leise', verbindungen.garmin.connected);
+  await ladeOriginale();
+  const letzte = await invoke('backup_last');
+  $('#sicherung-stand').textContent = letzte ? `Letzte Sicherung ${vor(letzte)}` : 'Noch keine Sicherung gespeichert';
+}
+
+async function ladeOriginale(fehler) {
+  const o = await invoke('originals_status');
+  const box = $('#originale');
+  box.textContent = '';
+  if (!o.total) return;
+  const text = o.done >= o.total
+    ? `Alle Originaldateien sind auf diesem PC gesichert: ${zahl(o.files)} Dateien, ${groesse(o.bytes)}.`
+    : `Originaldateien: ${zahl(o.done)} von ${zahl(o.total)} gesichert, ${groesse(o.bytes)}. ` +
+      (o.running ? 'Läuft im Hintergrund weiter.' : 'Geht beim nächsten Abgleich oder Start weiter.');
+  box.append(el('progress', { max: o.total, value: o.done, 'aria-label': 'Gesicherte Originaldateien' }), el('p', { className: 'hinweis' }, text));
+  if (fehler) box.append(el('p', { className: 'warnung' }, 'Unterbrochen: ' + fehler));
+}
+
+function verdrahteVerbindungen() {
+  $('[data-verbinden=garmin]').onclick = (ev) => tue(ev.currentTarget, () => invoke('garmin_connect'));
+  for (const b of document.querySelectorAll('[data-trennen]')) {
+    b.onclick = () => tue(b, async () => {
+      await invoke('disconnect', { source: b.dataset.trennen });
+      await ladeVerbindungen();
+      melde('Verbindung getrennt. Geladene Daten bleiben erhalten.');
+    });
+  }
+  for (const b of document.querySelectorAll('[data-link]')) b.onclick = () => tue(b, () => invoke('open_link', { ziel: b.dataset.link }));
+  $('#v-concept2').onsubmit = (ev) => {
+    ev.preventDefault();
+    tue(ev.submitter, async () => {
+      await invoke('concept2_connect', { token: $('#c2-token').value });
+      $('#c2-token').value = '';
+      await ladeVerbindungen();
+      melde('Concept2 ist verbunden. Die Einheiten werden geladen.');
+      abgleichen(['concept2']);
+    });
+  };
+  $('#v-claude').onsubmit = (ev) => {
+    ev.preventDefault();
+    tue(ev.submitter, async () => {
+      const value = $('#claude-key').value.trim();
+      if (!value) throw 'Bitte den API-Key einfügen.';
+      await invoke('secret_set', { key: 'anthropic_api_key', value });
+      $('#claude-key').value = '';
+      await ladeVerbindungen();
+      melde('API-Key gespeichert.');
+    });
+  };
+  $('#btn-ordner').onclick = (ev) => tue(ev.currentTarget, () => invoke('open_data_folder'));
+  $('#btn-sicherung').onclick = (ev) => tue(ev.currentTarget, async () => {
+    const r = await invoke('backup_create');
+    if (!r) return;
+    await ladeVerbindungen();
+    melde(`Sicherung gespeichert: ${r.path} (${groesse(r.bytes)})`);
+  });
+}
+
+// --- Start -----------------------------------------------------------------
+
+/// Ansicht nach einem Abgleich auffrischen, ohne Eingaben zu verwerfen.
+async function auffrischen() {
+  await ladeStand();
+  const name = aktuelleAnsicht();
+  if (['uebersicht', 'aktivitaeten', 'bestleistungen', 'verbindungen'].includes(name)) await ansichten[name]();
 }
 
 window.addEventListener('DOMContentLoaded', async () => {
-  wireButtons();
-  wireZielForm();
-  await laden();
+  verdrahtePlan();
+  verdrahteZiele();
+  verdrahteVerbindungen();
+  $('#btn-abgleich').onclick = () => abgleichen(Object.keys(QUELLEN).filter((q) => verbindungen[q].connected));
+  $('#filter-sport').onchange = () => tue(null, () => ladeAktivitaeten(true));
+  $('#btn-mehr').onclick = (ev) => tue(ev.currentTarget, () => ladeAktivitaeten(false));
+  $('#btn-wochen-tabelle').onclick = (ev) => {
+    const an = ev.currentTarget.getAttribute('aria-expanded') !== 'true';
+    ev.currentTarget.setAttribute('aria-expanded', an);
+    ev.currentTarget.textContent = an ? 'Tabelle ausblenden' : 'Als Tabelle';
+    const t = $('#wochen .rollen');
+    if (t) t.hidden = !an;
+  };
+  window.addEventListener('hashchange', zeigeAnsicht);
+
+  const { listen } = window.__TAURI__.event;
+  await listen('sync-progress', ({ payload }) => {
+    if (payload.phase === 'start') laufend.add(payload.source);
+    if (payload.phase === 'done') laufend.delete(payload.source);
+    if (payload.phase === 'done') tue(null, auffrischen);
+    else tue(null, ladeStand);
+  });
+  await listen('garmin-connected', ({ payload }) => {
+    if (!payload.ok) return melde('Garmin wurde nicht verbunden: ' + payload.error, true);
+    melde('Garmin ist verbunden. Die letzten 10 Jahre werden geladen.');
+    return abgleichen(['garmin']);
+  });
+  await listen('originale', ({ payload }) => {
+    if (aktuelleAnsicht() === 'verbindungen') tue(null, () => ladeOriginale(payload.error));
+  });
+
+  await tue(null, ladeStand);
+  await zeigeAnsicht();
+  await tue(null, () => invoke('scheduler_start'));
 });

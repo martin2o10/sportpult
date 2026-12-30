@@ -48,6 +48,10 @@ pub struct SyncReport {
     pub failed: Vec<String>,
     /// IDs neuer Aktivitaeten (nur is_new), fuer nachgelagerte Analyse (Issue #4).
     pub new_ids: Vec<i64>,
+    /// IDs geaenderter Aktivitaeten, deren Analyse neu berechnet werden muss.
+    pub changed_ids: Vec<i64>,
+    /// Aktivitaeten, die die Quelle im Fenster nicht mehr liefert (neu bemerkt).
+    pub missing: usize,
 }
 
 fn iso(t: DateTime<Utc>) -> String {
@@ -216,11 +220,54 @@ impl<'a> SyncEngine<'a> {
                 report.new_ids.push(id);
             } else {
                 report.changed += 1;
+                report.changed_ids.push(id);
             }
         }
 
+        report.missing = self.mark_missing(source, &refs, from, to, opts.now)?;
         self.update_sync_state(source, &window, &report, None, opts.now)?;
         Ok(report)
+    }
+
+    /// Vermerkt Aktivitaeten, die in der Quelle geloescht wurden. Geloescht wird
+    /// hier nichts, die lokale Fassung ist auch die Sicherung des Nutzers.
+    fn mark_missing(
+        &self,
+        source: &str,
+        refs: &[crate::connector::ActivityRef],
+        from: DateTime<Utc>,
+        to: DateTime<Utc>,
+        now: DateTime<Utc>,
+    ) -> Result<usize, SyncError> {
+        // Eine leere Liste ist eher eine Stoerung als eine geloeschte Historie.
+        if refs.is_empty() {
+            return Ok(0);
+        }
+        let da: std::collections::HashSet<&str> = refs.iter().map(|r| r.external_id.as_str()).collect();
+        // Abstand zum Fensterrand: nach einer Vereinigung kann die gespeicherte
+        // Startzeit von der dieser Quelle abweichen.
+        let rand = Duration::hours(1);
+        let bekannt: Vec<(String, bool)> = self
+            .conn
+            .prepare(
+                "SELECT l.external_id, l.missing_since IS NOT NULL FROM activity_source_link l
+                 JOIN activity a ON a.id = l.activity_id
+                 WHERE l.source = ?1 AND a.start_time >= ?2 AND a.start_time < ?3",
+            )?
+            .query_map(params![source, iso(from + rand), iso(to - rand)], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<_, _>>()?;
+        let mut neu = 0;
+        for (id, vermerkt) in bekannt {
+            let fehlt = !da.contains(id.as_str());
+            if fehlt != vermerkt {
+                self.conn.execute(
+                    "UPDATE activity_source_link SET missing_since = ?3 WHERE source = ?1 AND external_id = ?2",
+                    params![source, id, fehlt.then(|| iso(now))],
+                )?;
+                neu += fehlt as usize;
+            }
+        }
+        Ok(neu)
     }
 
     /// Upsert ueber (source, external_id). Alte Version landet vorher in activity_history,
@@ -276,13 +323,13 @@ impl<'a> SyncEngine<'a> {
                        start_time = ?1, duration_s = ?2, sport_type = ?3,
                        distance_m = ?4, calories_kcal = ?5, training_effect = ?6,
                        name = ?7, avg_heart_rate = ?8, max_heart_rate = ?9,
-                       elevation_gain_m = ?10,
+                       elevation_gain_m = ?10, source_sport = ?12,
                        updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
                      WHERE id = ?11",
                     params![
                         a.start_time, a.duration_s, a.sport_type, a.distance_m,
                         a.calories_kcal, a.training_effect, a.name, a.avg_heart_rate,
-                        a.max_heart_rate, a.elevation_gain_m, id
+                        a.max_heart_rate, a.elevation_gain_m, id, a.source_sport
                     ],
                 )?;
                 id
@@ -292,12 +339,12 @@ impl<'a> SyncEngine<'a> {
                     "INSERT INTO activity
                        (start_time, duration_s, sport_type, source_master, distance_m,
                         calories_kcal, training_effect, name, avg_heart_rate, max_heart_rate,
-                        elevation_gain_m)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                        elevation_gain_m, source_sport)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
                     params![
                         a.start_time, a.duration_s, a.sport_type, source, a.distance_m,
                         a.calories_kcal, a.training_effect, a.name, a.avg_heart_rate,
-                        a.max_heart_rate, a.elevation_gain_m
+                        a.max_heart_rate, a.elevation_gain_m, a.source_sport
                     ],
                 )?;
                 tx.last_insert_rowid()
@@ -532,12 +579,42 @@ fn resolve_exercise(
     Ok(id)
 }
 
+/// Entfernt eine Aktivitaet samt Rohdaten. Nur erlaubt, wenn keine Quelle sie
+/// mehr liefert, sonst kaeme sie beim naechsten Abgleich wieder. Liefert die
+/// Pfade gesicherter Originaldateien, die der Aufrufer loescht.
+pub fn entfernen(conn: &Connection, id: i64) -> Result<Vec<String>, SyncError> {
+    let tx = conn.unchecked_transaction()?;
+    let links: Vec<(String, String, bool)> = tx
+        .prepare("SELECT source, external_id, missing_since IS NOT NULL FROM activity_source_link WHERE activity_id = ?1")?
+        .query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<Result<_, _>>()?;
+    if links.is_empty() || links.iter().any(|l| !l.2) {
+        return Err(SyncError::InvalidData {
+            src: "sync".into(),
+            msg: "Die Aktivitaet ist in der Quelle noch vorhanden".into(),
+        });
+    }
+    let mut dateien = Vec::new();
+    for (source, ext, _) in &links {
+        let datei: Option<Option<String>> = tx
+            .query_row("SELECT path FROM original_file WHERE source = ?1 AND external_id = ?2", [source, ext], |r| r.get(0))
+            .optional()?;
+        dateien.extend(datei.flatten());
+        for tabelle in ["original_file", "raw_payload", "raw_payload_history"] {
+            tx.execute(&format!("DELETE FROM {tabelle} WHERE source = ?1 AND external_id = ?2"), [source, ext])?;
+        }
+    }
+    tx.execute("DELETE FROM activity WHERE id = ?1", [id])?;
+    tx.commit()?;
+    Ok(dateien)
+}
+
 /// Komplette activity-Zeile als JSON (fuer activity_history). Oeffentlich fuer merge.
 pub fn activity_json(conn: &Connection, id: i64) -> Result<serde_json::Value, SyncError> {
     let mut stmt = conn.prepare(
         "SELECT id, start_time, duration_s, sport_type, source_master, distance_m,
                 calories_kcal, training_effect, name, avg_heart_rate, max_heart_rate,
-                elevation_gain_m, created_at, updated_at
+                elevation_gain_m, created_at, updated_at, source_sport
          FROM activity WHERE id = ?1",
     )?;
     let row = stmt.query_row(params![id], |r| {
@@ -556,6 +633,7 @@ pub fn activity_json(conn: &Connection, id: i64) -> Result<serde_json::Value, Sy
             "elevation_gain_m": r.get::<_, Option<f64>>(11)?,
             "created_at": r.get::<_, String>(12)?,
             "updated_at": r.get::<_, String>(13)?,
+            "source_sport": r.get::<_, Option<String>>(14)?,
         }))
     })?;
     Ok(row)

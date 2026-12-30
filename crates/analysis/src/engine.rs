@@ -96,6 +96,20 @@ impl<'a> AnalysisEngine<'a> {
     /// Analysiert eine einzelne Aktivitaet und legt die Analyse-Zeile an.
     /// Eine vorhandene aktive Analyse derselben Aktivitaet wird supersediert.
     pub fn analyze(&self, activity_id: i64, now: DateTime<Utc>) -> Result<Option<AnalysisResult>, AnalysisError> {
+        self.bewerten(activity_id, now, true)
+    }
+
+    /// Wie `analyze`, aber ohne Benachrichtigung: fuer Altbestand und fuer
+    /// Aktivitaeten, die der Nutzer in der Quelle nachtraeglich geaendert hat.
+    pub fn analyze_still(&self, ids: &[i64], now: DateTime<Utc>) -> Result<usize, AnalysisError> {
+        let mut n = 0;
+        for id in ids {
+            n += self.bewerten(*id, now, false)?.is_some() as usize;
+        }
+        Ok(n)
+    }
+
+    fn bewerten(&self, activity_id: i64, now: DateTime<Utc>, melden: bool) -> Result<Option<AnalysisResult>, AnalysisError> {
         let Some(a) = load_activity(self.conn, activity_id)? else {
             return Ok(None);
         };
@@ -120,7 +134,7 @@ impl<'a> AnalysisEngine<'a> {
             params![analysis_id, activity_id],
         )?;
         let budget = self.push_budget(now)?;
-        let pushed = budget.allow();
+        let pushed = melden && budget.allow();
         if pushed {
             self.bump_push_budget(now)?;
         }

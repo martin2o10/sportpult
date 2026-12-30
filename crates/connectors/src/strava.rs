@@ -342,6 +342,7 @@ impl Connector for StravaConnector {
                     v["sport_type"].as_str().or(v["type"].as_str()).unwrap_or(""),
                 )
                 .to_string(),
+                source_sport: v["sport_type"].as_str().or(v["type"].as_str()).map(str::to_lowercase),
                 distance_m: v["distance"].as_f64(),
                 calories_kcal: v["calories"].as_f64(),
                 training_effect: v["suffer_score"].as_f64(),

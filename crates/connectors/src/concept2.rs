@@ -3,9 +3,8 @@
 
 use std::cell::RefCell;
 use std::thread::sleep;
-use std::time::Duration;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeZone, Utc};
 use serde_json::Value;
 use sportpult_core::hash::sha256_hex;
 use sportpult_core::secrets::Secret;
@@ -14,13 +13,12 @@ use sportpult_sync::{ActivityRef, Connector, Detail, ErgDetail, NewActivity, Rot
 use crate::http::{HttpClient, HttpError};
 
 const API: &str = "https://log.concept2.com/api";
-const OAUTH_TOKEN: &str = "https://log.concept2.com/oauth/token";
+const OAUTH_TOKEN: &str = "https://log.concept2.com/oauth/access_token";
 /// Liste und Einzelergebnis liegen beide unter /users/{user}/results
 /// (log.concept2.com/developers/documentation, geprueft 2026-12-20).
 const RESULTS: &str = "/users/me/results";
 /// Seitengroesse der Ergebnisliste (API-Maximum 250, Vorgabe 50).
 const PAGE_SIZE: usize = 250;
-const MIN_BACKOFF: Duration = Duration::from_secs(1);
 
 pub struct Concept2Connector {
     http: Box<dyn HttpClient>,
@@ -33,6 +31,10 @@ pub struct Concept2Connector {
     /// Zuletzt rotierte Tokens (werden nach dem Lauf persistiert).
     rotated: RefCell<Option<RotatedTokens>>,
     max_retries: u32,
+    /// Persoenlicher Langzeit-Token statt OAuth: kein Refresh moeglich.
+    persoenlich: bool,
+    /// Datum ohne Zeitzone als Ortszeit dieses Rechners lesen (sonst UTC).
+    ortszeit: bool,
 }
 
 /// Debug zeigt niemals Secrets (Review P7).
@@ -62,11 +64,32 @@ impl Concept2Connector {
             expires_at: RefCell::new(expires_at),
             rotated: RefCell::new(None),
             max_retries: 3,
+            persoenlich: false,
+            ortszeit: false,
         }
+    }
+
+    /// Zugang mit dem persoenlichen Token aus dem Logbook-Profil (Applications,
+    /// "Concept2 Logbook API"). Concept2 empfiehlt ihn fuer die eigenen Daten.
+    pub fn mit_token(http: Box<dyn HttpClient>, token: impl Into<String>) -> Self {
+        let mut c = Self::new(http, "", Secret::new(""), Some(token.into()), None, None);
+        c.persoenlich = true;
+        c.ortszeit = true;
+        c
+    }
+
+    /// Prueft den Token mit einer kleinen Leseanfrage.
+    pub fn pruefen(&self) -> Result<(), SyncError> {
+        self.api_get(&format!("{}?number=1", RESULTS)).map(|_| ())
     }
 
     /// 7-Tage-Token: bei Ablauf gegen das 1-Jahres-Refresh-Token erneuern.
     fn ensure_token(&self) -> Result<String, SyncError> {
+        if self.persoenlich {
+            return self.access_token.borrow().clone().ok_or_else(|| {
+                SyncError::connector("concept2", "Token ungueltig oder abgelaufen: bitte neuen Token eintragen")
+            });
+        }
         let expired = self
             .expires_at
             .borrow()
@@ -96,7 +119,7 @@ impl Concept2Connector {
                     ("refresh_token", refresh.as_str()),
                 ],
             )
-            .map_err(|e| crate::sanitize::err_http("concept2", "/oauth/token", &e, true))?;
+            .map_err(|e| crate::sanitize::err_http("concept2", "/oauth/access_token", &e, true))?;
         if resp.status != 200 {
             return Err(SyncError::connector(
                 "concept2",
@@ -213,14 +236,21 @@ fn result_time_s(v: &Value) -> Option<f64> {
 /// Startzeit eines Ergebnisses. Laut Doku ist date das ENDE der Einheit
 /// (Ortszeit des Monitors); date_utc (falls vorhanden) ist dasselbe in UTC.
 /// Start = Ende - Dauer. Ohne date_utc wird die Ortszeit weiter als UTC
-/// gelesen (TODO: timezone-Feld auswerten).
-fn result_start(v: &Value, duration_s: f64) -> Result<DateTime<Utc>, SyncError> {
-    let raw = v["date_utc"]
-        .as_str()
-        .filter(|s| !s.is_empty())
-        .or_else(|| v["date"].as_str())
-        .unwrap_or("");
-    let end = sportpult_sync::sport::parse_time(raw).ok_or_else(|| SyncError::InvalidData {
+/// gelesen, ausser `ortszeit` ist gesetzt: dann gilt die Zeitzone des Rechners.
+fn result_start(v: &Value, duration_s: f64, ortszeit: bool) -> Result<DateTime<Utc>, SyncError> {
+    let utc = v["date_utc"].as_str().filter(|s| !s.is_empty());
+    let raw = utc.or_else(|| v["date"].as_str()).unwrap_or("");
+    let end = sportpult_sync::sport::parse_time(raw)
+        .map(|t| {
+            if utc.is_some() || !ortszeit {
+                return t;
+            }
+            chrono::Local
+                .from_local_datetime(&t.naive_utc())
+                .earliest()
+                .map(|l| l.with_timezone(&Utc))
+                .unwrap_or(t)
+        }).ok_or_else(|| SyncError::InvalidData {
         src: "concept2".to_string(),
         msg: format!("unlesbares date: '{}'", raw),
     })?;
@@ -265,7 +295,10 @@ impl Connector for Concept2Connector {
 
     fn list(&self, window: Window) -> Result<Vec<ActivityRef>, SyncError> {
         let from = window.from[..10].to_string();
-        let to = window.to[..10].to_string();
+        // Ein reines Datum meint 0 Uhr; ein Tag mehr, damit heute dabei ist.
+        let to = sportpult_sync::sport::parse_time(&window.to)
+            .map(|t| (t + chrono::Duration::days(1)).format("%Y-%m-%d").to_string())
+            .unwrap_or_else(|| window.to[..10].to_string());
         let mut out = Vec::new();
         // Paginierung ueber meta.pagination (Vorgabe 50 pro Seite, max. 250).
         for page in 1..=40 {
@@ -285,7 +318,7 @@ impl Connector for Concept2Connector {
                     .ok_or_else(|| SyncError::connector("concept2", "id fehlt"))?;
                 let duration_s = result_time_s(e).unwrap_or(0.0);
                 // Unlesbares Datum ist ein Datenfehler, kein Grund fuer Utc::now().
-                let start = result_start(e, duration_s)?;
+                let start = result_start(e, duration_s, self.ortszeit)?;
                 out.push(ActivityRef {
                     hash: sha256_hex(e.to_string().as_bytes()),
                     external_id: id,
@@ -308,7 +341,7 @@ impl Connector for Concept2Connector {
         let raw = v.to_string();
         let hash = sha256_hex(raw.as_bytes());
         let time_s = result_time_s(&v).unwrap_or(0.0);
-        let start = result_start(&v, time_s)?;
+        let start = result_start(&v, time_s, self.ortszeit)?;
         let sport = result_sport(&v);
         let distance_m = v["distance"].as_f64();
         let calories = v["calories_total"].as_f64().or(v["calories"].as_f64());
@@ -333,6 +366,15 @@ impl Connector for Concept2Connector {
                 start_time: start.format("%Y-%m-%dT%H:%M:%SZ").to_string(),
                 duration_s: time_s,
                 sport_type: sport.to_string(),
+                source_sport: Some(
+                    match v["type"].as_str().unwrap_or("rower") {
+                        "rower" => "indoor_rowing",
+                        "water" => "rowing",
+                        "bike" => "bikeerg",
+                        andere => andere,
+                    }
+                    .to_string(),
+                ),
                 distance_m,
                 calories_kcal: calories,
                 training_effect: None,
