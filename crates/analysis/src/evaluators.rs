@@ -17,6 +17,7 @@ use crate::bestleistungen;
 use crate::bewertung::{Bewertung, Bezug};
 use crate::text::{dauer, de, km, kurz, mmss, und, vor, zeit};
 use crate::ziele::{self, Saisonziel, Ziele};
+use crate::zonen;
 
 #[derive(Debug, Clone)]
 pub struct Verdict {
@@ -28,7 +29,7 @@ pub struct Verdict {
 
 /// Version der Texte und Regeln. Nach einer Erhoehung schreibt die App alle
 /// gespeicherten Bewertungen neu.
-pub const FASSUNG: i64 = 2;
+pub const FASSUNG: i64 = 3;
 
 /// Aktuelle Form: so weit zurueck reichen Vergleiche.
 pub const FORM_TAGE: i64 = 84;
@@ -414,18 +415,16 @@ fn evaluate_run(ctx: &Ctx, b: &mut Bewertung) -> Result<Teil, Error> {
                         ),
                         Some("Stöggl 2015"),
                     );
-                } else {
+                } else if let Some(locker) = zonen::anteil_locker(conn, ctx.start, &["running"], 28)?.filter(|l| *l >= 1.0 - HART_ANTEIL_MAX) {
+                    // Langsamer als das Zieltempo heisst noch nicht ruhig. Das
+                    // Lob gibt es nur, wenn auch der Puls dazu passt.
                     b.gut(
                         Bezug::Saisonziel,
                         &s.title,
-                        if anteil < 0.005 {
-                            "Du hältst dein Training ruhig: In den letzten vier Wochen war kein Lauf schneller als dein Zieltempo.".to_string()
-                        } else {
-                            format!(
-                                "Du hältst dein Training überwiegend ruhig: Nur {} % der Laufzeit der letzten vier Wochen waren schneller als dein Zieltempo.",
-                                de(anteil * 100.0, 0)
-                            )
-                        },
+                        format!(
+                            "Du hältst dein Lauftraining überwiegend ruhig: In den letzten vier Wochen waren {} % davon im lockeren Pulsbereich.",
+                            de(locker * 100.0, 0)
+                        ),
                         Some("Stöggl 2015"),
                     );
                 }
@@ -806,6 +805,11 @@ fn evaluate_default(ctx: &Ctx) -> Teil {
     ("default".to_string(), kopf, basis)
 }
 
+/// "einmal", "2 Mal", "1,5 Mal"
+fn mal(n: f64) -> String {
+    if (n - 1.0).abs() < 0.05 { "einmal".into() } else { format!("{} Mal", kurz(n)) }
+}
+
 /// FIRST-Rahmen fuer Marathons: 3 Laeufe + 2 Cross-Einheiten pro Woche [FIRST].
 /// Bewertet nur den Teil, zu dem die aktuelle Einheit gehoert.
 fn regel_first_struktur(ctx: &Ctx, s: &Saisonziel, b: &mut Bewertung, basis: &mut Value) -> Result<(), Error> {
@@ -819,7 +823,7 @@ fn regel_first_struktur(ctx: &Ctx, s: &Saisonziel, b: &mut Bewertung, basis: &mu
     let laeufe = ctx.anzahl(&["running"], 28)? as f64 / wochen;
     let cross = ctx.anzahl(&CROSS, 28)? as f64 / wochen;
     if ist_lauf {
-        let satz = format!("In den letzten vier Wochen bist du im Schnitt {} Mal pro Woche gelaufen.", kurz(laeufe));
+        let satz = format!("In den letzten vier Wochen bist du im Schnitt {} pro Woche gelaufen.", mal(laeufe));
         if laeufe + 0.05 >= FIRST_LAEUFE {
             b.gut(Bezug::Saisonziel, &s.title, format!("{satz} Drei gezielte Läufe pro Woche reichen im Marathonprogramm FIRST als Grundlage."), Some("FIRST"));
         } else {
@@ -829,7 +833,7 @@ fn regel_first_struktur(ctx: &Ctx, s: &Saisonziel, b: &mut Bewertung, basis: &mu
         b.gut(
             Bezug::Saisonziel,
             &s.title,
-            format!("Rudern und Radfahren ergänzen dein Lauftraining: im Schnitt {} Mal pro Woche. Das Marathonprogramm FIRST plant zwei solche Einheiten neben drei Läufen.", kurz(cross)),
+            format!("Rudern und Radfahren ergänzen dein Lauftraining: im Schnitt {} pro Woche. Das Marathonprogramm FIRST plant zwei solche Einheiten neben drei Läufen.", mal(cross)),
             Some("FIRST"),
         );
     }

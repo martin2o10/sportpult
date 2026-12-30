@@ -86,7 +86,7 @@ pub fn laufen(drift: Option<f64>, anteil_locker: Option<f64>, hoehenmeter_je_km:
         t.push(Tipp {
             titel: "Nach harten Einheiten locker weitermachen",
             text: format!(
-                "Nur {} % dieser Einheit lagen im lockeren Bereich, das war also eine harte Einheit. Über die Woche gesehen sollten 70 bis 90 % der Ausdauerzeit locker sein. Plane die nächste Einheit ruhig.",
+                "Im lockeren Bereich warst du nur {} % der Zeit, das war also eine harte Einheit. Über die Woche gesehen sollten 70 bis 90 % der Ausdauerzeit locker sein. Plane die nächste Einheit ruhig.",
                 de(a * 100.0, 0)
             ),
             begriffe: &["pulszonen", "locker"],

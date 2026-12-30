@@ -66,9 +66,9 @@ async function ladeAktivitaet(id) {
 function bewertungKarte(a) {
   const b = a.bewertung;
   const teile = [punkte('Das war gut', b.gut, 'gut'), punkte('Das geht besser', b.besser, 'besser'), punkte('Zur Einordnung', b.hinweise, 'einordnung')].filter(Boolean);
-  const z = a.zielzeile ? el('div', { className: 'zielbezug' }, el('h3', {}, symbol('ziele'), 'Was heißt das für dein Ziel?'), el('p', {}, a.zielzeile)) : null;
+  const z = a.zielzeile ? el('div', { className: 'zielbezug' }, el('h3', {}, symbol('ziele'), 'Darauf trainierst du hin'), el('p', {}, ohneVorspann(a.zielzeile))) : null;
   return el('div', { className: 'karte analyse' }, el('h2', {}, 'Auswertung'),
-    ...(teile.length || z ? teile : [el('p', { className: 'hinweis' }, 'Für eine Bewertung fehlen noch ähnliche Einheiten aus den letzten zwölf Wochen oder ein Ziel.')]), z);
+    ...(teile.length ? teile : [el('p', { className: 'hinweis' }, 'Zu dieser Einheit gibt es nichts Besonderes zu sagen. Mehr dazu, sobald es ähnliche Einheiten aus den letzten zwölf Wochen oder ein passendes Ziel gibt.')]), z);
 }
 
 function tippKarte(tipps) {
@@ -81,7 +81,7 @@ function verlaeufe(a) {
   const v = a.verlauf || [];
   if (v.length < 10) {
     if (a.hat_datei || a.quelle !== 'garmin' || ['strength', 'yoga'].includes(a.sport_type)) return [];
-    return [el('p', { className: 'karte hinweis' }, 'Strecke und Verläufe erscheinen, sobald Sportpult die Originaldatei dieser Einheit aus Garmin geladen hat. Den Stand siehst du unter ', el('a', { href: '#verbindungen' }, 'Verbindungen'), '.')];
+    return [el('p', { className: 'karte hinweis' }, 'Strecke und Verläufe erscheinen, sobald Sportpult die Originaldatei dieser Einheit aus Garmin geladen hat. Den Stand siehst du unter ', el('a', { href: '#verbindungen' }, 'Einstellungen'), '.')];
   }
   const t = TEMPO[a.sport_type];
   // Ueber der Strecke, wenn es eine gibt, sonst ueber der Zeit.

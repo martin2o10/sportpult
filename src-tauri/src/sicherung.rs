@@ -15,10 +15,10 @@ const LIESMICH: &str = "Sicherung von Sportpult\r\n\r\n\
 sportpult.db enthaelt alle Aktivitaeten, Analysen, Ziele und Plaene.\r\n\
 Der Ordner originale enthaelt die Originaldateien aus Garmin.\r\n\
 Zugaenge sind nicht enthalten, Garmin und Concept2 musst du neu verbinden.\r\n\r\n\
-Zurueckspielen: in Sportpult unter Verbindungen auf Sicherung einspielen klicken.\r\n\r\n\
+Zurueckspielen: in Sportpult unter Einstellungen auf Sicherung einspielen klicken.\r\n\r\n\
 Von Hand geht es auch:\r\n\
 1. Sportpult beenden.\r\n\
-2. In Sportpult unter Verbindungen steht der Datenordner, unter Windows ist es %APPDATA%\\app.sportpult\r\n\
+2. In Sportpult unter Einstellungen steht der Datenordner, unter Windows ist es %APPDATA%\\app.sportpult\r\n\
 3. Dort sportpult.db-wal und sportpult.db-shm loeschen, falls vorhanden.\r\n\
 4. sportpult.db und den Ordner originale aus dieser Datei dorthin kopieren.\r\n\
 5. Sportpult starten.\r\n";

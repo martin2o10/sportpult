@@ -85,6 +85,27 @@ pub fn pulsverteilungen(conn: &Connection, ab: &str, bis: &str) -> Result<BTreeM
 }
 
 /// Belastung einer Einheit.
+/// Anteil der Zeit in den beiden unteren Zonen in den `tage` bis einschliesslich
+/// dieser Einheit. None, wenn dafuer zu wenig Puls aufgezeichnet ist.
+pub fn anteil_locker(conn: &Connection, start: DateTime<Utc>, sport: &[&str], tage: i64) -> Result<Option<f64>, Error> {
+    let Some(h) = hfmax(conn, start)? else { return Ok(None) };
+    let (ab, bis) = (ts(start - Duration::days(tage)), ts(start + Duration::seconds(1)));
+    let puls = pulsverteilungen(conn, &ab, &bis)?;
+    let einheiten: Vec<(i64, String, f64)> = conn
+        .prepare("SELECT id, sport_type, zeit_s FROM einheit WHERE start_time > ?1 AND start_time < ?2")?
+        .query_map([&ab, &bis], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<Result<_, _>>()?;
+    let (mut z, mut zeit) = ([0.0; 5], 0.0);
+    for (id, _, s) in einheiten.iter().filter(|e| sport.contains(&e.1.as_str())) {
+        zeit += s;
+        if let Some(p) = puls.get(id) {
+            z.iter_mut().zip(verteilen(p, h.wert)).for_each(|(a, b)| *a += b);
+        }
+    }
+    let gemessen: f64 = z.iter().sum();
+    Ok((gemessen >= 3600.0 && gemessen >= 0.6 * zeit).then(|| (z[0] + z[1]) / gemessen))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Last {
     pub punkte: f64,

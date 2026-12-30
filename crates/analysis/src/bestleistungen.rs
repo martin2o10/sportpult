@@ -287,7 +287,7 @@ fn kraft(conn: &Connection, s: &mut Sammler) -> Result<(), Error> {
             n => format!("{n} Wiederholungen"),
         };
         if let Some(e) = e1rm_epley(kg, wdh).filter(|_| wdh > 1) {
-            zusatz += &format!(", entspricht etwa {} kg für eine einzelne", kurz(e.round()));
+            zusatz += &format!(", geschätzte Maximalkraft {} kg", kurz(e.round()));
         }
         s.dazu("Kraft", &uebung, "kg", Wert { wert: kg, zusatz, activity_id: id, start_time: start });
     }

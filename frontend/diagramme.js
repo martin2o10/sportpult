@@ -180,7 +180,9 @@ function balkendiagramm({ titel, beschriftung, lang, werte, reihen, text, hoehe 
     const schritt = s[1] - s[0] || max;
     const decke = Math.max(s.at(-1), Math.ceil(max / schritt - 1e-9) * schritt);
     if (decke > s.at(-1)) s.push(decke);
-    const L = 14 + Math.max(...s.map((v) => text(v).length)) * 7.2, R = 6, O = 20, U = 26;
+    const L = 14 + Math.max(...s.map((v) => text(v).length)) * 7.2, O = 20, U = 26;
+    // Rechts Platz lassen, damit der Wert mittig ueber dem letzten Balken steht.
+    const R = Math.max(6, text(summen.at(-1)).length * 3.8 - (B - L) / werte.length / 2);
     const feld = (B - L - R) / werte.length;
     const b = Math.max(3, Math.min(34, feld * 0.68));
     const py = (v) => O + (hoehe - O - U) * (1 - v / decke);

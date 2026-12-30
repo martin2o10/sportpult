@@ -147,8 +147,30 @@ fn first_rahmen_zu_wenige_laeufe() {
     assert!(res.verdict.contains("im Schnitt 2 Mal pro Woche gelaufen. Das Marathonprogramm FIRST plant drei"), "{}", res.verdict);
     assert!(res.verdict.contains("[FIRST]"), "{}", res.verdict);
     assert_eq!(res.basis["week_structure_4w"]["runs_per_week"], 2.0);
-    // Alle Laeufe langsamer als Zielpace -> Verteilung gut
-    assert!(res.verdict.contains("kein Lauf schneller als dein Zieltempo"), "{}", res.verdict);
+    // Langsamer als das Zieltempo, aber ohne Puls: kein Lob fuer ruhiges Training.
+    assert!(!res.verdict.contains("ruhig"), "{}", res.verdict);
+}
+
+#[test]
+fn lob_fuer_ruhiges_lauftraining_braucht_einen_ruhigen_puls() {
+    // Maximalpuls 190: Puls 140 ist locker, 175 hart. Das Tempo ist gleich.
+    for (puls, lob) in [(140, true), (175, false)] {
+        let conn = db::open_in_memory().unwrap();
+        marathon(&conn, "2027-10-10", None);
+        let heute = t("2026-12-20T08:00:00Z");
+        for i in 0..12 {
+            lauf(&conn, i + 1, heute - Duration::days(i * 2), 8.0, 400.0, 0.0);
+            conn.execute("UPDATE activity SET max_heart_rate = 190 WHERE id = ?1", [i + 1]).unwrap();
+            conn.execute("INSERT INTO activity_source_link (activity_id, source, external_id) VALUES (?1, 'garmin', ?1)", [i + 1]).unwrap();
+            conn.execute(
+                "INSERT INTO datei_auswertung (source, external_id, fassung, puls) VALUES ('garmin', ?1, 1, ?2)",
+                params![(i + 1).to_string(), format!("[[{puls},3200]]")],
+            )
+            .unwrap();
+        }
+        let res = AnalysisEngine::new(&conn).analyze(1, now()).unwrap().unwrap();
+        assert_eq!(res.verdict.contains("überwiegend ruhig"), lob, "Puls {puls}: {}", res.verdict);
+    }
 }
 
 #[test]
