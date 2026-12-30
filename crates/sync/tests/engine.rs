@@ -73,6 +73,7 @@ fn fixture(start: &str, sport: &str, dur: f64, dist: f64, payload: &str) -> (Act
             start_time: start.to_string(),
             duration_s: dur,
             sport_type: sport.to_string(),
+            source_sport: None,
             distance_m: Some(dist),
             calories_kcal: Some(500.0),
             training_effect: Some(3.2),
@@ -538,4 +539,39 @@ fn detailaenderung_bei_gleichem_listenhash_ausserhalb_14_tage_wird_uebersehen_do
         .query_row("SELECT duration_s FROM activity", [], |r| r.get(0))
         .unwrap();
     assert_eq!(dur, 3600.0, "Aenderung am Detail bleibt aussen vor (dokumentiert)");
+}
+
+#[test]
+fn alte_korrektur_und_loeschung_in_der_quelle_kommen_an() {
+    let conn = db::open_in_memory().unwrap();
+    let now = dt("2026-03-01T12:00:00Z");
+    let zehn_jahre = now - chrono::Duration::days(3650);
+    let opts = opts_at(now);
+    let engine = SyncEngine::new(&conn);
+    let alt = |km: f64, roh: &str| fixture("2019-05-01T07:00:00Z", "running", 3600.0, km, roh);
+    let andere = || fixture("2020-05-01T07:00:00Z", "running", 1800.0, 5000.0, "b");
+
+    let c = MockConnector::new("mock", vec![alt(10_000.0, "a1"), andere()]);
+    let r = engine.resync_range(&c, zehn_jahre, now, &opts).unwrap();
+    assert_eq!((r.new, r.missing), (2, 0));
+
+    // Sieben Jahre alte Aktivitaet nachtraeglich korrigiert
+    let c = MockConnector::new("mock", vec![alt(9_000.0, "a2"), andere()]);
+    let r = engine.resync_range(&c, zehn_jahre, now, &opts).unwrap();
+    assert_eq!((r.changed, r.changed_ids.len(), r.unchanged), (1, 1, 1));
+    let id = r.changed_ids[0];
+    let km: f64 = conn.query_row("SELECT distance_m FROM activity WHERE id = ?1", [id], |r| r.get(0)).unwrap();
+    assert_eq!(km, 9_000.0);
+
+    // In der Quelle geloescht: bleibt lokal, wird aber vermerkt
+    assert!(sportpult_sync::engine::entfernen(&conn, id).is_err(), "noch in der Quelle");
+    let c = MockConnector::new("mock", vec![andere()]);
+    assert_eq!(engine.resync_range(&c, zehn_jahre, now, &opts).unwrap().missing, 1);
+    assert_eq!(engine.resync_range(&c, zehn_jahre, now, &opts).unwrap().missing, 0, "nur einmal gemeldet");
+    let leer = MockConnector::new("mock", vec![]);
+    assert_eq!(engine.resync_range(&leer, zehn_jahre, now, &opts).unwrap().missing, 0, "leere Liste ist eine Stoerung");
+    let n = |t: &str| conn.query_row(&format!("SELECT COUNT(*) FROM {t}"), [], |r| r.get::<_, i64>(0)).unwrap();
+    assert_eq!(n("activity"), 2);
+    sportpult_sync::engine::entfernen(&conn, id).unwrap();
+    assert_eq!((n("activity"), n("raw_payload"), n("activity_source_link")), (1, 1, 1));
 }

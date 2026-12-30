@@ -7,110 +7,230 @@
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
-    <header class="kopf">
-      <h1>Sportpult</h1>
-      <p class="claim">Deine Sport- und Gesundheitsdaten, lokal und vereint.</p>
-    </header>
+    <nav class="leiste" aria-label="Bereiche">
+      <p class="marke">Sportpult</p>
+      <a href="#uebersicht">Übersicht</a>
+      <a href="#aktivitaeten">Aktivitäten</a>
+      <a href="#bestleistungen">Bestleistungen</a>
+      <a href="#plan">Trainingsplan</a>
+      <a href="#ziele">Ziele &amp; Profil</a>
+      <a href="#verbindungen">Verbindungen</a>
+      <div class="abgleich">
+        <button id="btn-abgleich" class="leise">Abgleichen</button>
+        <p id="abgleich-text" role="status" aria-live="polite"></p>
+      </div>
+    </nav>
+
     <main>
-      <p id="db-status" role="status" aria-live="polite">Datenbank wird initialisiert ...</p>
+      <p id="meldung" role="status" aria-live="polite" hidden></p>
 
-      <section aria-labelledby="aktionen-h">
-        <h2 id="aktionen-h">Aktionen</h2>
-        <div class=" aktionen">
-          <label for="quelle">Quelle</label>
-          <select id="quelle">
-            <option value="garmin">Garmin</option>
-            <option value="strava">Strava</option>
-            <option value="concept2">Concept2</option>
-          </select>
-          <button id="btn-sync">Sync (30 Tage)</button>
-          <button id="btn-sync-ext">Sync erweitert (90 Tage)</button>
-          <button id="btn-merge">Vereinigung</button>
-          <button id="btn-insights">Insights prüfen</button>
-          <button id="btn-digest">Wochen-Digest</button>
-          <button id="btn-scheduler-start">Scheduler starten</button>
-          <button id="btn-scheduler-stop">Scheduler stoppen</button>
+      <section id="uebersicht" aria-labelledby="h-uebersicht">
+        <h1 id="h-uebersicht">Übersicht</h1>
+        <div id="start-schritte" class="karte" hidden></div>
+        <div id="countdown" class="countdown"></div>
+        <div class="karte">
+          <div class="zeile">
+            <h2>Trainingszeit pro Woche</h2>
+            <button id="btn-wochen-tabelle" class="text" aria-expanded="false">Als Tabelle</button>
+          </div>
+          <div id="wochen"></div>
         </div>
-        <p id="aktion-status" role="status" aria-live="polite"></p>
+        <div class="karte">
+          <h2>Letzte Einheit</h2>
+          <div id="letzte"></div>
+        </div>
       </section>
 
-      <section aria-labelledby="syncstatus-h">
-        <h2 id="syncstatus-h">Sync-Status</h2>
-        <div class="table-wrap"><table id="syncstates"><thead>
-          <tr><th>Quelle</th><th>Letzter Lauf</th><th>Erfolg</th><th>Fehler</th><th>Fenster</th></tr>
-        </thead><tbody></tbody></table></div>
-      </section>
-
-      <section aria-labelledby="aktiv-h">
-        <h2 id="aktiv-h">Aktivitäten</h2>
-        <div class="table-wrap"><table id="activities"><thead>
-          <tr><th>Start</th><th>Sportart</th><th>Quelle</th><th>Distanz</th><th>Dauer</th><th>kcal</th></tr>
-        </thead><tbody></tbody></table></div>
-      </section>
-
-      <section aria-labelledby="analysen-h">
-        <h2 id="analysen-h">Analysen nach jeder Einheit</h2>
-        <p class="hinweis">Was gut war und was besser geht, allgemein und mit Blick auf deine Ziele. Quellen in eckigen Klammern stehen in docs/sportwissen.md.</p>
-        <ul id="analysen" class="analysen"></ul>
-      </section>
-
-      <section aria-labelledby="ziele-h">
-        <h2 id="ziele-h">Ziele</h2>
-        <p class="hinweis">Saisonziel: zeitlich begrenzt mit Datum (z. B. ein Marathon). Richtung: dauerhaft (z. B. Trailrunning). Beides bleibt nur lokal gespeichert.</p>
-        <ul id="ziele" class="insights"></ul>
-        <form id="ziel-form" class="ziel-form">
-          <label for="ziel-art">Art</label>
-          <select id="ziel-art">
-            <option value="event">Saisonziel (mit Datum)</option>
-            <option value="direction">Richtung (dauerhaft)</option>
-          </select>
-          <label for="ziel-titel">Titel</label>
-          <input id="ziel-titel" type="text" required placeholder="z. B. Marathon" />
-          <label for="ziel-sport">Sportart</label>
-          <select id="ziel-sport">
+      <section id="aktivitaeten" aria-labelledby="h-akt" hidden>
+        <h1 id="h-akt">Aktivitäten</h1>
+        <div class="zeile links">
+          <label for="filter-sport">Sportart</label>
+          <select id="filter-sport">
+            <option value="">Alle</option>
             <option value="running">Laufen</option>
             <option value="cycling">Rad</option>
-            <option value="rowing">Rudern (Erg)</option>
+            <option value="rowing">Rudern</option>
             <option value="strength">Kraft</option>
-            <option value="">alle</option>
+            <option value="yoga">Yoga</option>
+            <option value="sup">SUP</option>
+            <option value="swimming">Schwimmen</option>
+            <option value="hiking">Wandern</option>
+            <option value="walking">Gehen</option>
+            <option value="other">Andere</option>
           </select>
-          <label for="ziel-datum" class="nur-event">Datum</label>
-          <input id="ziel-datum" class="nur-event" type="date" />
-          <label for="ziel-km" class="nur-event">Strecke (km)</label>
-          <input id="ziel-km" class="nur-event" type="number" step="0.001" min="0" placeholder="42.195" />
-          <label for="ziel-zeit" class="nur-event">Zielzeit (h:mm:ss)</label>
-          <input id="ziel-zeit" class="nur-event" type="text" placeholder="3:59:59" pattern="\d{1,2}:\d{2}(:\d{2})?" />
-          <label for="ziel-tage" class="nur-event">Trainingstage pro Woche</label>
-          <input id="ziel-tage" class="nur-event" type="number" min="1" max="7" />
-          <label for="ziel-hmin" class="nur-event">Stunden pro Woche von</label>
-          <input id="ziel-hmin" class="nur-event" type="number" step="0.5" min="0" />
-          <label for="ziel-hmax" class="nur-event">bis</label>
-          <input id="ziel-hmax" class="nur-event" type="number" step="0.5" min="0" />
-          <button type="submit">Ziel speichern</button>
+        </div>
+        <div id="akt-liste"></div>
+        <button id="btn-mehr" class="leise" hidden>Ältere laden</button>
+      </section>
+
+      <section id="bestleistungen" aria-labelledby="h-pb" hidden>
+        <h1 id="h-pb">Bestleistungen</h1>
+        <p class="hinweis">Berechnet aus allen geladenen Aktivitäten. Änderst du etwas in Garmin, stimmt der Wert nach dem nächsten Abgleich wieder.</p>
+        <div id="pb"></div>
+      </section>
+
+      <section id="plan" aria-labelledby="h-plan" hidden>
+        <h1 id="h-plan">Trainingsplan</h1>
+        <div id="plan-anpassen" class="karte" hidden>
+          <h2>Plan anpassen</h2>
+          <fieldset class="wahl">
+            <legend class="nur-vorlesen">Wofür gilt die Rückmeldung?</legend>
+            <label><input type="radio" name="gilt" value="" checked /> Ab jetzt</label>
+            <label><input type="radio" name="gilt" value="diese" /> Nur diese Woche</label>
+            <label><input type="radio" name="gilt" value="naechste" /> Nur nächste Woche</label>
+          </fieldset>
+          <label for="plan-feedback" id="plan-feedback-label">Was soll sich ändern?</label>
+          <textarea id="plan-feedback" rows="3"></textarea>
+          <div id="woche-vorlagen" class="vorlagen" hidden>
+            <button type="button" class="leise">Nur zwei Tage Zeit</button>
+            <button type="button" class="leise">Urlaub, keine Geräte</button>
+            <button type="button" class="leise">Krank</button>
+          </div>
+        </div>
+        <div class="karte">
+          <h2 id="plan-erstellen-h">Plan erstellen</h2>
+          <p id="plan-weg" class="hinweis"></p>
+          <div class="zeile links">
+            <button id="btn-plan-claude">Mit Claude erstellen</button>
+            <button id="btn-plan-kopieren" class="leise">Auftrag kopieren</button>
+          </div>
+          <p id="plan-laeuft" role="status" aria-live="polite" hidden></p>
+          <details id="plan-einfuegen">
+            <summary>Antwort aus claude.ai einfügen</summary>
+            <p class="hinweis">Kopierten Auftrag in <button class="text" data-link="claude">claude.ai</button> einfügen und absenden. Die ganze Antwort dann hier einfügen.</p>
+            <label for="plan-antwort">Antwort von Claude</label>
+            <textarea id="plan-antwort" rows="6"></textarea>
+            <button id="btn-plan-uebernehmen">Als Plan speichern</button>
+          </details>
+        </div>
+        <div id="plan-karte" class="karte" hidden>
+          <div class="zeile">
+            <div>
+              <h2 id="plan-titel"></h2>
+              <p id="plan-grund" class="hinweis"></p>
+            </div>
+            <div class="zeile links">
+              <button id="btn-plan-bearbeiten" class="leise">Bearbeiten</button>
+              <button id="btn-plan-text" class="leise">Kopieren</button>
+              <button id="btn-plan-datei" class="leise">Als Datei speichern</button>
+            </div>
+          </div>
+          <div id="plan-text" class="plantext"></div>
+          <div id="plan-edit" hidden>
+            <label for="plan-edit-text" class="nur-vorlesen">Plantext</label>
+            <textarea id="plan-edit-text" rows="24"></textarea>
+            <div class="zeile links">
+              <button id="btn-edit-speichern">Änderungen speichern</button>
+              <button id="btn-edit-abbrechen" class="leise">Abbrechen</button>
+            </div>
+          </div>
+          <label for="plan-fassung">Fassung</label>
+          <select id="plan-fassung"></select>
+        </div>
+      </section>
+
+      <section id="ziele" aria-labelledby="h-ziele" hidden>
+        <h1 id="h-ziele">Ziele &amp; Profil</h1>
+        <div class="karte">
+          <h2>Deine Ziele</h2>
+          <ul id="ziel-liste" class="liste"></ul>
+          <details id="ziel-neu">
+            <summary>Ziel hinzufügen</summary>
+            <form id="ziel-form" class="formular">
+              <fieldset class="wahl breit">
+                <legend class="nur-vorlesen">Art des Ziels</legend>
+                <label><input type="radio" name="ziel-art" value="event" checked /> Mit Termin</label>
+                <label><input type="radio" name="ziel-art" value="direction" /> Dauerhaft</label>
+              </fieldset>
+              <label for="ziel-titel">Ziel</label>
+              <input id="ziel-titel" required placeholder="z. B. Marathon oder ganzheitliche Kraft" />
+              <label for="ziel-sport">Sportart</label>
+              <select id="ziel-sport">
+                <option value="running">Laufen</option>
+                <option value="cycling">Rad</option>
+                <option value="rowing">Rudern</option>
+                <option value="strength">Kraft</option>
+                <option value="yoga">Yoga</option>
+                <option value="sup">SUP</option>
+                <option value="">Allgemein</option>
+              </select>
+              <label for="ziel-datum" class="termin">Termin</label>
+              <input id="ziel-datum" class="termin" type="date" />
+              <label for="ziel-km" class="termin">Strecke in km</label>
+              <input id="ziel-km" class="termin" type="number" step="0.001" min="0" placeholder="freiwillig" />
+              <label for="ziel-zeit" class="termin">Zielzeit</label>
+              <input id="ziel-zeit" class="termin" placeholder="h:mm:ss, freiwillig" pattern="\d{1,2}:\d{2}(:\d{2})?" />
+              <button type="submit">Ziel speichern</button>
+            </form>
+          </details>
+        </div>
+        <form id="profil-form" class="karte formular">
+          <h2 class="breit">Dein Rahmen</h2>
+          <p class="hinweis breit">Die Angaben bleiben auf diesem PC. Nur wenn du einen Plan mit Claude erstellst oder den Auftrag kopierst, gehen sie an Claude.</p>
+          <label for="p-von">Stunden pro Woche</label>
+          <div class="zeile links">
+            <input id="p-von" type="number" min="0.5" max="60" step="0.5" aria-label="Stunden pro Woche, von" />
+            <span>bis</span>
+            <input id="p-bis" type="number" min="0.5" max="60" step="0.5" aria-label="Stunden pro Woche, bis" />
+          </div>
+          <label for="p-einheiten">Einheiten pro Woche</label>
+          <input id="p-einheiten" type="number" min="1" max="21" />
+          <label for="p-einschraenkungen">Einschränkungen</label>
+          <textarea id="p-einschraenkungen" rows="3" placeholder="Beschwerden und Übungen, die nicht gehen"></textarea>
+          <label for="p-ausruestung">Ausrüstung</label>
+          <textarea id="p-ausruestung" rows="3" placeholder="Geräte, Gewichte, Räder"></textarea>
+          <label for="p-sonstiges">Weitere Wünsche</label>
+          <textarea id="p-sonstiges" rows="2" placeholder="z. B. langer Lauf am Sonntag, einmal Yoga"></textarea>
+          <button type="submit">Profil speichern</button>
         </form>
-        <p id="ziel-status" role="status" aria-live="polite"></p>
       </section>
 
-      <section aria-labelledby="insights-h">
-        <h2 id="insights-h">Insights</h2>
-        <ul id="insights" class="insights"></ul>
-      </section>
-
-      <section aria-labelledby="review-h">
-        <h2 id="review-h">Review (mehrdeutige Matches)</h2>
-        <ul id="reviews" class="insights"></ul>
-      </section>
-
-      <section aria-labelledby="chat-h">
-        <h2 id="chat-h">Chat</h2>
-        <div id="chat-log" class="chat-log" aria-live="polite"></div>
-        <form id="chat-form">
-          <label class="visually-hidden" for="chat-input">Nachricht</label>
-          <input id="chat-input" type="text" autocomplete="off" placeholder="Frage stellen, z. B. km diese woche" />
-          <button type="submit">Senden</button>
+      <section id="verbindungen" aria-labelledby="h-verb" hidden>
+        <h1 id="h-verb">Verbindungen</h1>
+        <div class="karte" id="v-garmin">
+          <h2>Garmin</h2>
+          <p class="stand"></p>
+          <p class="hinweis">Du meldest dich in einem Fenster auf der Garmin-Seite an. Sportpult speichert dein Passwort nicht und liest nur. Garmin bietet dafür keine offizielle Schnittstelle an, der Zugang kann deshalb ausfallen.</p>
+          <div class="zeile links">
+            <button data-verbinden="garmin">Mit Garmin verbinden</button>
+            <button class="leise" data-trennen="garmin">Trennen</button>
+          </div>
+          <div id="originale"></div>
+        </div>
+        <form class="karte" id="v-concept2">
+          <h2>Concept2 Logbook</h2>
+          <p class="stand"></p>
+          <div class="eingabe">
+            <p class="hinweis">Im <button type="button" class="text" data-link="concept2">Concept2 Logbook</button> unter „Edit Profile“, „Applications“, „Concept2 Logbook API“ einen Token erzeugen und hier einfügen.</p>
+            <label for="c2-token">Token</label>
+            <input id="c2-token" type="password" autocomplete="off" />
+            <button type="submit">Mit Concept2 verbinden</button>
+          </div>
+          <button type="button" class="leise" data-trennen="concept2">Trennen</button>
         </form>
+        <form class="karte" id="v-claude">
+          <h2>Claude (freiwillig)</h2>
+          <p class="stand"></p>
+          <div class="eingabe">
+            <p class="hinweis">Mit einem API-Key schreibt Claude den Plan direkt in Sportpult. Das kostet je Plan extra und ist nicht im claude.ai-Abo enthalten. Ohne Key kopierst du den Auftrag nach claude.ai. Den Key gibt es in der <button type="button" class="text" data-link="claude-keys">Claude-Konsole</button>.</p>
+            <label for="claude-key">API-Key</label>
+            <input id="claude-key" type="password" autocomplete="off" />
+            <button type="submit">API-Key speichern</button>
+          </div>
+          <button type="button" class="leise" data-trennen="claude">Entfernen</button>
+        </form>
+        <div class="karte">
+          <h2>Datensicherung</h2>
+          <p id="sicherung-stand" class="stand"></p>
+          <p class="hinweis">Speichert alle Daten und Originaldateien in eine ZIP-Datei, zum Beispiel auf eine externe Festplatte. Zugänge sind nicht enthalten.</p>
+          <div class="zeile links">
+            <button id="btn-sicherung">Sicherung speichern</button>
+            <button id="btn-ordner" class="leise">Datenordner öffnen</button>
+          </div>
+        </div>
       </section>
     </main>
+    <div id="tooltip" role="tooltip" hidden></div>
     <script src="app.js"></script>
   </body>
 </html>

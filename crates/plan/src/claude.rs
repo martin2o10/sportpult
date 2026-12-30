@@ -1,0 +1,59 @@
+//! Plan direkt mit Claude erstellen (eigener API-Key aus dem SecretStore).
+
+use anthropic::types::beta::messages::{
+    BetaEffortLevel, BetaFallbacksParam, BetaMessageParam, BetaOutputConfig, BetaStopReason,
+    MessageCreateParams,
+};
+use anthropic::{ApiErrorKind, CallError, Client};
+
+use crate::{auftrag::REGELN, PlanFehler};
+
+pub const MODELL: &str = "claude-opus-5-6";
+
+/// Schickt den Auftrag und liefert den Plantext. Gestreamt, damit lange
+/// Antworten nicht an einem Timeout scheitern.
+pub async fn plan_erstellen(client: &Client, auftrag: &str) -> Result<String, PlanFehler> {
+    let params = MessageCreateParams::new(MODELL, [BetaMessageParam::user(auftrag)], 32000)
+        .system(REGELN)
+        .output_config(BetaOutputConfig::new().effort(BetaEffortLevel::High))
+        .add_beta("server-side-fallback-2026-07-01")
+        .fallbacks(BetaFallbacksParam::Default);
+    let stream = client
+        .beta()
+        .messages()
+        .create_stream(params)
+        .accumulate()
+        .await
+        .map_err(|e| PlanFehler::Claude(aufruf_text(&e)))?;
+    let message = stream
+        .final_message()
+        .await
+        .map_err(|_| PlanFehler::Claude("Die Verbindung brach während der Antwort ab. Bitte noch einmal versuchen.".into()))?;
+    match message.stop_reason {
+        Some(BetaStopReason::Refusal) => {
+            return Err(PlanFehler::Claude("Claude hat diese Anfrage abgelehnt. Bitte Angaben prüfen oder anders formulieren.".into()))
+        }
+        Some(BetaStopReason::MaxTokens) => {
+            return Err(PlanFehler::Claude("Die Antwort war zu lang und wurde abgeschnitten. Bitte noch einmal versuchen.".into()))
+        }
+        _ => {}
+    }
+    let text = message.text().trim().to_string();
+    if text.is_empty() {
+        return Err(PlanFehler::Claude("Leere Antwort. Bitte noch einmal versuchen.".into()));
+    }
+    Ok(text)
+}
+
+/// Verstaendliche Ursache ohne Antwortinhalt.
+fn aufruf_text(e: &CallError) -> String {
+    match e {
+        CallError::Api(a) => match a.kind() {
+            ApiErrorKind::Authentication => "Der API-Key wird nicht akzeptiert. Bitte neu eintragen.".into(),
+            ApiErrorKind::RateLimit => "Anfragelimit erreicht. Bitte später noch einmal versuchen.".into(),
+            k => format!("Anfrage fehlgeschlagen ({k:?}). Guthaben und API-Key in der Claude-Konsole prüfen."),
+        },
+        CallError::Timeout(_) => "Zeitüberschreitung. Bitte noch einmal versuchen.".into(),
+        _ => "Keine Verbindung zu Claude. Bitte Internetverbindung prüfen.".into(),
+    }
+}

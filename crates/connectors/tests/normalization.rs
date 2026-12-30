@@ -7,12 +7,21 @@ use std::sync::Mutex;
 use chrono::TimeZone;
 
 use sportpult_connectors::concept2::Concept2Connector;
-use sportpult_connectors::garmin::GarminConnector;
+use sportpult_connectors::garmin::{GarminConnector, GarminTokens};
 use sportpult_connectors::http::{HttpClient, HttpError, HttpResponse};
 use sportpult_connectors::strava::StravaConnector;
 use sportpult_core::db;
 use sportpult_core::secrets::Secret;
 use sportpult_sync::{Connector, SyncEngine, SyncOptions, Window};
+
+fn tokens() -> GarminTokens {
+    GarminTokens {
+        access_token: "GEHEIM-TOKEN-123".to_string(),
+        refresh_token: None,
+        client_id: "test-client".to_string(),
+        expires_at: None,
+    }
+}
 
 struct MockHttp {
     routes: Mutex<Vec<(String, VecDeque<(u16, String)>)>>,
@@ -55,24 +64,6 @@ impl HttpClient for MockHttp {
     }
 }
 
-fn login_routes(mock: &MockHttp) {
-    mock.route(
-        "https://sso.garmin.com/sso/signin",
-        vec![
-            (200, "<input name=\"CSRF_TOKEN\" value=\"csrf-x\" />"),
-            (200, "var response_url = 'https://connect.garmin.com/modern?ticket=ST-9';"),
-        ],
-    );
-    mock.route(
-        "https://diauth.garmin.com",
-        vec![(200, "{\"access_token\":\"jwt-x\"}")],
-    );
-    mock.route(
-        "https://personal.connectapi.garmin.com/userprofile-service/socialProfile",
-        vec![(200, "{\"id\": 7}")],
-    );
-}
-
 fn window() -> Window {
     Window {
         from: "2026-02-01T00:00:00Z".to_string(),
@@ -83,16 +74,15 @@ fn window() -> Window {
 #[test]
 fn garmin_detail_echte_felder_elapsed_duration_und_kanonische_sportart() {
     let mock = MockHttp::new();
-    login_routes(&mock);
     // echtes Format: startTimeGMT "YYYY-MM-DD HH:MM:SS", elapsedDuration (Gesamtzeit) > duration (bewegt)
     mock.route(
-        "https://personal.connectapi.garmin.com/activity-service/activity/1001",
+        "https://connectapi.garmin.com/activity-service/activity/1001",
         vec![(
             200,
             r#"{"activityId": 1001, "startTimeGMT": "2026-02-25 07:00:00", "duration": 3600.0, "elapsedDuration": 3700.0, "activityType": {"typeKey": "running"}, "distance": 10000.0}"#,
         )],
     );
-    let c = GarminConnector::new(Box::new(mock), "f@example.com", Secret::new("pw"));
+    let c = GarminConnector::new(Box::new(mock), tokens());
     let d = c.fetch_detail("1001").unwrap();
     assert_eq!(d.activity.start_time, "2026-02-25T07:00:00Z");
     assert_eq!(d.activity.duration_s, 3700.0, "Gesamtzeit elapsedDuration statt bewegter duration");
@@ -102,12 +92,11 @@ fn garmin_detail_echte_felder_elapsed_duration_und_kanonische_sportart() {
 #[test]
 fn garmin_unlesbare_zeit_ist_invalid_data_kein_fallback() {
     let mock = MockHttp::new();
-    login_routes(&mock);
     mock.route(
-        "https://personal.connectapi.garmin.com/activity-service/activity/77",
+        "https://connectapi.garmin.com/activity-service/activity/77",
         vec![(200, r#"{"activityId": 77, "startTimeGMT": "garbage", "activityType": {"typeKey": "running"}}"#)],
     );
-    let c = GarminConnector::new(Box::new(mock), "f@example.com", Secret::new("pw"));
+    let c = GarminConnector::new(Box::new(mock), tokens());
     let err = c.fetch_detail("77").unwrap_err();
     assert!(err.to_string().contains("unlesbare startTimeGMT"), "{}", err);
 }
@@ -137,7 +126,7 @@ fn strava_run_wird_kanonisch_running_und_elapsed_zaehlt() {
 fn concept2_datum_ortszeit_format_wird_nach_utc_geparst() {
     let mock = MockHttp::new();
     mock.route(
-        "https://log.concept2.com/oauth/token",
+        "https://log.concept2.com/oauth/access_token",
         vec![(200, "{\"access_token\":\"a\",\"refresh_token\":\"r\",\"expires_in\":604800}")],
     );
     mock.route(

@@ -150,6 +150,69 @@ impl SecretStore for KeyringSecretStore {
     }
 }
 
+/// Windows erlaubt je Eintrag hoechstens 2560 Bytes in UTF-16, also 1280
+/// Zeichen. OAuth-Tokens (JWT) sind oft laenger und werden darum geteilt:
+/// der Haupteintrag nennt die Anzahl, die Teile liegen unter "<key>.teil<n>".
+const TEIL_ZEICHEN: usize = 1000;
+const TEIL_MARKE: &str = "sportpult-teile:";
+
+/// Huelle um einen Store, die lange Werte aufteilt.
+pub struct GeteilterStore<S: SecretStore>(pub S);
+
+impl<S: SecretStore> GeteilterStore<S> {
+    fn teile(&self, key: &str) -> Result<usize, SecretError> {
+        Ok(self
+            .0
+            .get(key)?
+            .and_then(|s| s.expose().strip_prefix(TEIL_MARKE).and_then(|n| n.parse().ok()))
+            .unwrap_or(0))
+    }
+}
+
+impl<S: SecretStore> SecretStore for GeteilterStore<S> {
+    fn set(&self, key: &str, value: &Secret) -> Result<(), SecretError> {
+        let alt = self.teile(key)?;
+        let zeichen: Vec<char> = value.expose().chars().collect();
+        let neu = if zeichen.len() <= TEIL_ZEICHEN {
+            self.0.set(key, value)?;
+            0
+        } else {
+            let teile: Vec<String> = zeichen.chunks(TEIL_ZEICHEN).map(|c| c.iter().collect()).collect();
+            for (i, t) in teile.iter().enumerate() {
+                self.0.set(&format!("{key}.teil{i}"), &Secret::new(t.clone()))?;
+            }
+            self.0.set(key, &Secret::new(format!("{TEIL_MARKE}{}", teile.len())))?;
+            teile.len()
+        };
+        for i in neu..alt {
+            self.0.delete(&format!("{key}.teil{i}"))?;
+        }
+        Ok(())
+    }
+
+    fn get(&self, key: &str) -> Result<Option<Secret>, SecretError> {
+        let n = self.teile(key)?;
+        if n == 0 {
+            return self.0.get(key);
+        }
+        let mut wert = String::new();
+        for i in 0..n {
+            match self.0.get(&format!("{key}.teil{i}"))? {
+                Some(t) => wert.push_str(t.expose()),
+                None => return Ok(None),
+            }
+        }
+        Ok(Some(Secret::new(wert)))
+    }
+
+    fn delete(&self, key: &str) -> Result<(), SecretError> {
+        for i in 0..self.teile(key)? {
+            self.0.delete(&format!("{key}.teil{i}"))?;
+        }
+        self.0.delete(key)
+    }
+}
+
 /// Standard-Store (Issue #3, 3.8): OS-Keychain, sobald verfuegbar, sonst
 /// SQLite-Fallback. Vorhandene Secrets aus der SQLite-Tabelle werden beim
 /// ersten Wechsel in den Keychain uebernommen und dort entfernt, sobald alle
@@ -159,7 +222,7 @@ impl SecretStore for KeyringSecretStore {
 pub fn default_store(conn: &Connection) -> Box<dyn SecretStore + '_> {
     if KeyringSecretStore::available() {
         migrate_sqlite_secrets_to_keychain(conn);
-        Box::new(KeyringSecretStore)
+        Box::new(GeteilterStore(KeyringSecretStore))
     } else {
         Box::new(SqliteSecretStore::new(conn))
     }
@@ -175,7 +238,7 @@ fn migrate_sqlite_secrets_to_keychain(conn: &Connection) {
         },
         Err(_) => return,
     };
-    let store = KeyringSecretStore;
+    let store = GeteilterStore(KeyringSecretStore);
     let mut all_ok = true;
     for (key, value) in &rows {
         if store.set(key, &Secret::new(value.clone())).is_err() {

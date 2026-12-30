@@ -82,9 +82,10 @@ impl<'a> MergeEngine<'a> {
             }
         }
 
-        // Union-Find ueber echte Kandidatenpaare: pro Aktivitaet alle anderen im
-        // ±180s-Fenster per SQL suchen, gleiche kanonische Sportart, Dauer-Toleranz,
-        // nur Paare aus verschiedenen Quellen.
+        // Union-Find ueber echte Kandidatenpaare. Nach Startzeit sortiert liegen
+        // alle Partner im ±180s-Fenster direkt dahinter; so bleibt der Lauf auch
+        // mit der gesamten Historie (mehrere tausend Einheiten) schnell.
+        rows.sort_by_key(|r| (r.start, r.id));
         let n = rows.len();
         let mut parent: Vec<usize> = (0..n).collect();
         fn find(parent: &mut Vec<usize>, x: usize) -> usize {
@@ -94,44 +95,24 @@ impl<'a> MergeEngine<'a> {
             parent[x]
         }
         for i in 0..n {
-            let mut cand = self.conn.prepare(
-                "SELECT id, start_time, sport_type, duration_s FROM activity
-                 WHERE sport_type = ?1
-                   AND julianday(start_time) BETWEEN julianday(?2) - ?3 AND julianday(?2) + ?3",
-            )?;
-            let tol_days = START_TOLERANCE_SECS as f64 / 86400.0;
-            let cands: Vec<(i64, String, String, f64)> = cand
-                .query_map(
-                    params![rows[i].sport, rows[i].start.to_rfc3339(), tol_days],
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-                )?
-                .collect::<Result<_, _>>()?;
-            for (jid, jstart, jsport, jdur) in cands {
-                if jid == rows[i].id {
-                    continue;
+            for j in i + 1..n {
+                let (a, b) = (&rows[i], &rows[j]);
+                if (b.start - a.start).num_seconds() > START_TOLERANCE_SECS {
+                    break;
                 }
-                if rows.iter().all(|r| r.id != jid) {
-                    continue;
-                }
-                if jsport.to_lowercase() != rows[i].sport {
-                    continue;
-                }
-                if let Some(jt) = parse_iso(&jstart) {
-                    if (jt - rows[i].start).num_seconds().abs() > START_TOLERANCE_SECS {
-                        continue;
-                    }
-                }
-                if (jdur - rows[i].duration).abs() > duration_tolerance(rows[i].duration, jdur) {
+                if a.sport != b.sport
+                    || (a.duration - b.duration).abs() > duration_tolerance(a.duration, b.duration)
+                {
                     continue;
                 }
                 // nur Paare aus verschiedenen Quellen
-                let si = self.sources_of(rows[i].id)?;
-                let sj = self.sources_of(jid)?;
+                let si = self.sources_of(a.id)?;
+                let sj = self.sources_of(b.id)?;
                 if si == sj || si.is_empty() || sj.is_empty() {
                     continue;
                 }
                 let ri = find(&mut parent, i);
-                let rj = find(&mut parent, rows.iter().position(|r| r.id == jid).unwrap());
+                let rj = find(&mut parent, j);
                 if ri != rj {
                     parent[ri] = rj;
                 }
@@ -139,17 +120,12 @@ impl<'a> MergeEngine<'a> {
         }
 
         // Gruppen sammeln
-        let mut groups: Vec<Vec<usize>> = Vec::new();
+        let mut groups: std::collections::BTreeMap<usize, Vec<usize>> = Default::default();
         for i in 0..n {
-            let root = find(&mut parent, i);
-            if let Some(g) = groups.iter_mut().find(|g| find(&mut parent, g[0]) == root) {
-                g.push(i);
-            } else {
-                groups.push(vec![i]);
-            }
+            groups.entry(find(&mut parent, i)).or_default().push(i);
         }
 
-        for group in groups {
+        for group in groups.into_values() {
             if group.len() < 2 {
                 continue;
             }

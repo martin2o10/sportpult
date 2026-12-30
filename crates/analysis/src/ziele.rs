@@ -74,6 +74,21 @@ impl Ziele {
     }
 }
 
+/// Wochenstunden aus dem Trainingsprofil (app_meta "training_profile"), wenn
+/// das Ziel selbst keinen Rahmen nennt.
+fn budget_aus_profil(conn: &Connection) -> Option<Budget> {
+    let json: String = conn
+        .query_row("SELECT value FROM app_meta WHERE key = 'training_profile'", [], |r| r.get(0))
+        .ok()?;
+    let v: Value = serde_json::from_str(&json).ok()?;
+    let b = Budget {
+        days_per_week: None,
+        hours_min: v["stunden_von"].as_f64(),
+        hours_max: v["stunden_bis"].as_f64().or(v["stunden_von"].as_f64()),
+    };
+    (b != Budget::default()).then_some(b)
+}
+
 fn parse_date(s: &str) -> Option<NaiveDate> {
     s.get(0..10).and_then(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok())
 }
@@ -120,7 +135,8 @@ pub fn load(conn: &Connection, bezug: DateTime<Utc>) -> Ziele {
                     .unwrap_or(Value::Null);
                 let budget = cfg
                     .get("budget")
-                    .and_then(|b| serde_json::from_value::<Budget>(b.clone()).ok());
+                    .and_then(|b| serde_json::from_value::<Budget>(b.clone()).ok())
+                    .or_else(|| budget_aus_profil(conn));
                 ziele.saison = Some(Saisonziel {
                     id,
                     title,

@@ -5,13 +5,21 @@ use std::collections::VecDeque;
 use std::sync::Mutex;
 
 use chrono::{TimeZone, Utc};
-use sportpult_connectors::garmin::GarminConnector;
+use sportpult_connectors::garmin::{GarminConnector, GarminTokens};
 use sportpult_connectors::http::{HttpClient, HttpError, HttpResponse};
 use sportpult_connectors::http::UreqClient;
 use sportpult_core::db;
 use sportpult_core::hash::sha256_hex;
-use sportpult_core::secrets::Secret;
 use sportpult_sync::{Connector, Window};
+
+fn tokens() -> GarminTokens {
+    GarminTokens {
+        access_token: "GEHEIM-TOKEN-123".to_string(),
+        refresh_token: None,
+        client_id: "test-client".to_string(),
+        expires_at: None,
+    }
+}
 
 struct MockHttp {
     /// (url-Praefix, Warteschlange von Antworten)
@@ -37,9 +45,6 @@ impl MockHttp {
                 .map(|(s, b)| (s, b.to_string()))
                 .collect(),
         ));
-    }
-    fn calls(&self) -> Vec<String> {
-        self.calls.lock().unwrap().clone()
     }
 }
 
@@ -81,55 +86,17 @@ impl HttpClient for MockHttp {
 
 fn login_routes(mock: &MockHttp) {
     mock.route(
-        "https://sso.garmin.com/sso/signin",
-        vec![(
-            200,
-            "<input type=\"hidden\" name=\"CSRF_TOKEN\" value=\"csrf-abc\" />",
-        )],
-    );
-    // zweiter Aufruf ist der POST mit den Zugangsdaten
-    mock.routes.lock().unwrap().last_mut().unwrap().1.push_back((
-        200,
-        "var response_url = 'https://connect.garmin.com/modern?ticket=ST-123-xyz';".to_string(),
-    ));
-    mock.route(
-        "https://diauth.garmin.com",
-        vec![(200, "{\"access_token\":\"jwt-24h-test\",\"refresh_token\":\"r\",\"expires_in\":86400}")],
-    );
-    mock.route(
-        "https://personal.connectapi.garmin.com/userprofile-service/socialProfile",
+        "https://connectapi.garmin.com/userprofile-service/socialProfile",
         vec![(200, "{\"id\": 4242, \"displayName\": \"fixture\"}")],
     );
 }
 
 #[test]
-fn login_holt_frischen_jwt_und_list_liefert_refs_im_fenster() {
-    let mock = MockHttp::new();
-    login_routes(&mock);
-    mock.route(
-        "https://personal.connectapi.garmin.com/activitylist-service/activities/search/activities?start=0",
-        vec![(
-            200,
-            r#"[
-              {"activityId": 1001, "startTimeGMT": "2026-02-25 07:00:00", "duration": 3600.0, "activityType": {"typeKey": "running"}},
-              {"activityId": 1002, "startTimeGMT": "2026-01-05 07:00:00", "duration": 1800.0, "activityType": {"typeKey": "cycling"}}
-            ]"#,
-        )],
-    );
-    mock.route(
-        "https://personal.connectapi.garmin.com/activitylist-service/activities/search/activities?start=100",
-        vec![(200, "[]")],
-    );
-    let c = GarminConnector::new(
-        Box::new(mock),
-        "fixture@example.com",
-        Secret::new("fixture-passwort"),
-    );
-    // Mock ist verschoben; wir bauen neu mit frischem Mock, damit Routen passen
+fn list_liefert_refs_im_fenster() {
     let mock2 = MockHttp::new();
     login_routes(&mock2);
     mock2.route(
-        "https://personal.connectapi.garmin.com/activitylist-service/activities/search/activities?start=0",
+        "https://connectapi.garmin.com/activitylist-service/activities/search/activities?start=0",
         vec![(
             200,
             r#"[
@@ -139,14 +106,10 @@ fn login_holt_frischen_jwt_und_list_liefert_refs_im_fenster() {
         )],
     );
     mock2.route(
-        "https://personal.connectapi.garmin.com/activitylist-service/activities/search/activities?start=100",
+        "https://connectapi.garmin.com/activitylist-service/activities/search/activities?start=100",
         vec![(200, "[]")],
     );
-    let c = GarminConnector::new(
-        Box::new(mock2),
-        "fixture@example.com",
-        Secret::new("fixture-passwort"),
-    );
+    let c = GarminConnector::new(Box::new(mock2), tokens());
     let window = Window {
         from: "2026-02-01T00:00:00Z".to_string(),
         to: "2026-03-01T00:00:00Z".to_string(),
@@ -158,7 +121,6 @@ fn login_holt_frischen_jwt_und_list_liefert_refs_im_fenster() {
     assert_eq!(refs[0].start_time, "2026-02-25 07:00:00", "Rohformat bleibt in der Liste, Engine parst");
     assert_eq!(refs[0].duration_s, 3600.0);
     assert_eq!(refs[0].hash.len(), 64, "SHA-256 Hex");
-    let _ = c; // Connector-Instanz hat internen JWT
 }
 
 #[test]
@@ -179,14 +141,10 @@ fn fetch_detail_normalisiert_und_hasht_raw_payload() {
         "activityType": {"typeKey": "running"}
     }"#;
     mock.route(
-        "https://personal.connectapi.garmin.com/activity-service/activity/1001",
+        "https://connectapi.garmin.com/activity-service/activity/1001",
         vec![(200, detail_json)],
     );
-    let c = GarminConnector::new(
-        Box::new(mock),
-        "fixture@example.com",
-        Secret::new("fixture-passwort"),
-    );
+    let c = GarminConnector::new(Box::new(mock), tokens());
     let d = c.fetch_detail("1001").unwrap();
     assert_eq!(d.external_id, "1001");
     assert_eq!(d.hash, sha256_hex(d.raw_payload.as_bytes()));
@@ -206,14 +164,10 @@ fn rate_limit_429_backoff_mit_mindestens_einer_sekunde() {
     let mock = MockHttp::new();
     login_routes(&mock);
     mock.route(
-        "https://personal.connectapi.garmin.com/activitylist-service/activities/search/activities?start=0",
+        "https://connectapi.garmin.com/activitylist-service/activities/search/activities?start=0",
         vec![(429, "too many"), (200, "[]")],
     );
-    let c = GarminConnector::new(
-        Box::new(mock),
-        "fixture@example.com",
-        Secret::new("fixture-passwort"),
-    );
+    let c = GarminConnector::new(Box::new(mock), tokens());
     let start = std::time::Instant::now();
     let window = Window {
         from: "2026-02-01T00:00:00Z".to_string(),
@@ -232,28 +186,24 @@ fn sync_health_schreibt_daily_health_inklusive_gewicht_in_gramm() {
     let mock = MockHttp::new();
     login_routes(&mock);
     mock.route(
-        "https://personal.connectapi.garmin.com/usersummary-service/usersummary/daily/4242/2026-02-25",
+        "https://connectapi.garmin.com/usersummary-service/usersummary/daily/4242/2026-02-25",
         vec![(
             200,
             r#"{"sleepTimeSeconds": 28800, "sleepScore": 82, "restingHeartRate": 52, "steps": 9000, "activeKilocalories": 700, "lastNightHrv": 42.5}"#,
         )],
     );
     mock.route(
-        "https://personal.connectapi.garmin.com/stress-service/stress/daily/4242/2026-02-25",
+        "https://connectapi.garmin.com/stress-service/stress/daily/4242/2026-02-25",
         vec![(200, r#"{"averageStressLevel": 28, "maxStressLevel": 75}"#)],
     );
     mock.route(
-        "https://personal.connectapi.garmin.com/weight-service/weight/dateranges",
+        "https://connectapi.garmin.com/weight-service/weight/dateranges",
         vec![(
             200,
             r#"{"dateWeightList": [{"calendarDate": "2026-02-25", "weight": 74200}]}"#,
         )],
     );
-    let c = GarminConnector::new(
-        Box::new(mock),
-        "fixture@example.com",
-        Secret::new("fixture-passwort"),
-    );
+    let c = GarminConnector::new(Box::new(mock), tokens());
     let conn = db::open_in_memory().unwrap();
     let from = Utc.with_ymd_and_hms(2026, 2, 25, 0, 0, 0).unwrap();
     let to = Utc.with_ymd_and_hms(2026, 2, 26, 0, 0, 0).unwrap();
@@ -280,7 +230,7 @@ fn list_bricht_ab_sobald_eine_seite_vor_dem_fenster_liegt() {
     login_routes(&mock);
     // Seite 1 (absteigend): ein Eintrag im Fenster, einer vor `from`
     mock.route(
-        "https://personal.connectapi.garmin.com/activitylist-service/activities/search/activities?start=0",
+        "https://connectapi.garmin.com/activitylist-service/activities/search/activities?start=0",
         vec![(
             200,
             r#"[
@@ -290,10 +240,10 @@ fn list_bricht_ab_sobald_eine_seite_vor_dem_fenster_liegt() {
         )],
     );
     mock.route(
-        "https://personal.connectapi.garmin.com/activitylist-service/activities/search/activities?start=100",
+        "https://connectapi.garmin.com/activitylist-service/activities/search/activities?start=100",
         vec![(200, r#"[{"activityId": 998, "startTimeGMT": "2026-01-10 07:00:00", "elapsedDuration": 1800.0, "activityType": {"typeKey": "running"}}]"#)],
     );
-    let c = GarminConnector::new(Box::new(mock), "f@example.com", Secret::new("pw"));
+    let c = GarminConnector::new(Box::new(mock), tokens());
     let window = Window {
         from: "2026-02-01T00:00:00Z".to_string(),
         to: "2026-03-01T00:00:00Z".to_string(),
@@ -315,18 +265,18 @@ fn sync_health_zaehlt_429_statt_es_zu_schlucken_und_speichert_rohdaten() {
     login_routes(&mock);
     // daily 2026-02-25: 429, stress: 200, weight: 200
     mock.route(
-        "https://personal.connectapi.garmin.com/usersummary-service/usersummary/daily/4242/2026-02-25",
+        "https://connectapi.garmin.com/usersummary-service/usersummary/daily/4242/2026-02-25",
         vec![(429, "rate limited")],
     );
     mock.route(
-        "https://personal.connectapi.garmin.com/stress-service/stress/daily/4242/2026-02-25",
+        "https://connectapi.garmin.com/stress-service/stress/daily/4242/2026-02-25",
         vec![(200, r#"{"averageStressLevel": 28, "maxStressLevel": 75}"#)],
     );
     mock.route(
-        "https://personal.connectapi.garmin.com/weight-service/weight/dateranges",
+        "https://connectapi.garmin.com/weight-service/weight/dateranges",
         vec![(200, r#"{"dateWeightList": [{"calendarDate": "2026-02-25", "weight": 74200}]}"#)],
     );
-    let c = GarminConnector::new(Box::new(mock), "f@example.com", Secret::new("pw"));
+    let c = GarminConnector::new(Box::new(mock), tokens());
     let conn = db::open_in_memory().unwrap();
     let from = Utc.with_ymd_and_hms(2026, 2, 25, 0, 0, 0).unwrap();
     let to = Utc.with_ymd_and_hms(2026, 2, 25, 12, 0, 0).unwrap();
@@ -358,4 +308,162 @@ fn sync_health_zaehlt_429_statt_es_zu_schlucken_und_speichert_rohdaten() {
 fn ureq_client_ist_lieferbar() {
     // nur Typsicherheit: Produktions-Client kompiliert und ist konstruierbar
     let _ = UreqClient::new();
+}
+
+#[test]
+fn ticket_kommt_nur_aus_garmins_weiterleitung() {
+    use sportpult_connectors::garmin::{login_url, ticket_aus_url};
+    assert_eq!(
+        ticket_aus_url("https://connect.garmin.com/app?ticket=ST-1-abc-sso").as_deref(),
+        Some("ST-1-abc-sso")
+    );
+    assert_eq!(
+        ticket_aus_url("https://connect.garmin.com/app?x=1&ticket=ST-2#top").as_deref(),
+        Some("ST-2")
+    );
+    assert!(ticket_aus_url("https://boese.example/app?ticket=ST-1").is_none());
+    assert!(ticket_aus_url("https://connect.garmin.com.boese.example/?ticket=ST-1").is_none());
+    assert!(ticket_aus_url("https://connect.garmin.com/app").is_none());
+    assert!(ticket_aus_url(&login_url()).is_none(), "die Anmeldeseite selbst ist kein Ticket");
+    assert!(login_url().contains("service=https%3A%2F%2Fconnect.garmin.com%2Fapp"));
+}
+
+#[test]
+fn ticket_tausch_probiert_die_naechste_client_id() {
+    let mock = MockHttp::new();
+    mock.route(
+        "https://diauth.garmin.com",
+        vec![
+            (400, "abgelehnt"),
+            (200, r#"{"access_token":"a1","refresh_token":"r1","expires_in":3600}"#),
+        ],
+    );
+    let t = sportpult_connectors::garmin::ticket_einloesen(&mock, "ST-1").unwrap();
+    assert_eq!(t.access_token, "a1");
+    assert_eq!(t.refresh_token.as_deref(), Some("r1"));
+    assert_eq!(t.client_id, "GARMIN_CONNECT_MOBILE_ANDROID_DI_2024Q4");
+}
+
+#[test]
+fn abgelaufenes_token_wird_erneuert_und_zum_sichern_gemeldet() {
+    let mock = MockHttp::new();
+    mock.route(
+        "https://diauth.garmin.com",
+        vec![(200, r#"{"access_token":"neu","refresh_token":"r2","expires_in":3600}"#)],
+    );
+    mock.route("https://connectapi.garmin.com/activitylist-service", vec![(200, "[]")]);
+    let c = GarminConnector::new(
+        Box::new(mock),
+        GarminTokens {
+            refresh_token: Some("r1".into()),
+            expires_at: Some(Utc::now() - chrono::Duration::hours(1)),
+            ..tokens()
+        },
+    );
+    let w = Window { from: "2026-02-01T00:00:00Z".into(), to: "2026-03-01T00:00:00Z".into() };
+    c.list(w).unwrap();
+    let r = c.rotated_tokens().expect("neue Tokens muessen gesichert werden");
+    assert_eq!((r.access_token.as_str(), r.refresh_token.as_str()), ("neu", "r2"));
+}
+
+#[test]
+fn abgelehnter_refresh_sagt_neu_verbinden_ohne_tokens_im_text() {
+    let mock = MockHttp::new();
+    mock.route("https://connectapi.garmin.com/activitylist-service", vec![(401, "")]);
+    mock.route("https://diauth.garmin.com", vec![(401, "GEHEIM")]);
+    let c = GarminConnector::new(
+        Box::new(mock),
+        GarminTokens { refresh_token: Some("GEHEIM-R".into()), ..tokens() },
+    );
+    let w = Window { from: "2026-02-01T00:00:00Z".into(), to: "2026-03-01T00:00:00Z".into() };
+    let e = c.list(w).unwrap_err().to_string();
+    assert!(e.contains("neu verbinden"), "{e}");
+    assert!(!e.contains("GEHEIM"), "{e}");
+}
+
+#[test]
+fn detail_kommt_aus_der_liste_ohne_weitere_anfrage() {
+    let mock = MockHttp::new();
+    let calls = mock.calls_handle();
+    mock.route(
+        "https://connectapi.garmin.com/activitylist-service",
+        vec![(200, r#"[{"activityId": 5, "activityName": "Test", "startTimeGMT": "2026-02-25 07:00:00", "duration": 1800.0, "distance": 5000.0, "averageHR": 141.6, "activityType": {"typeKey": "trail_running"}}]"#)],
+    );
+    let c = GarminConnector::new(Box::new(mock), tokens());
+    let w = Window { from: "2026-02-01T00:00:00Z".into(), to: "2026-03-01T00:00:00Z".into() };
+    c.list(w).unwrap();
+    let d = c.fetch_detail("5").unwrap();
+    assert_eq!(d.activity.sport_type, "running");
+    assert_eq!(d.activity.avg_heart_rate, Some(142), "Kommazahl wird gerundet");
+    assert_eq!(calls.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn einzelergebnis_mit_summary_dto_wird_gelesen() {
+    let mock = MockHttp::new();
+    mock.route(
+        "https://connectapi.garmin.com/activity-service/activity/6",
+        vec![(200, r#"{"activityId": 6, "activityTypeDTO": {"typeKey": "road_biking"}, "summaryDTO": {"startTimeGMT": "2026-02-25T07:00:00.0", "duration": 3600.0, "distance": 30000.0, "averageHR": 130.0}}"#)],
+    );
+    let d = GarminConnector::new(Box::new(mock), tokens()).fetch_detail("6").unwrap();
+    assert_eq!(d.activity.start_time, "2026-02-25T07:00:00Z");
+    assert_eq!(d.activity.sport_type, "cycling");
+    assert_eq!(d.activity.distance_m, Some(30000.0));
+}
+
+#[test]
+fn kraftsaetze_ohne_pausen_und_gewicht_in_kilogramm() {
+    let mock = MockHttp::new();
+    mock.route(
+        "https://connectapi.garmin.com/activity-service/activity/7/exerciseSets",
+        vec![(200, r#"{"exerciseSets": [
+            {"setType": "ACTIVE", "repetitionCount": 8, "weight": 42500.0, "duration": 30.0, "startTime": "2026-02-01T08:00:00.0",
+             "exercises": [{"category": "ROW", "name": null, "probability": 10.0}, {"category": "BENCH_PRESS", "name": "BARBELL_BENCH_PRESS", "probability": 90.0}]},
+            {"setType": "REST", "weight": -1.0, "exercises": []},
+            {"setType": "ACTIVE", "repetitionCount": 12, "weight": 0.0, "exercises": [{"category": "PUSH_UP", "name": null}]}
+        ]}"#)],
+    );
+    mock.route(
+        "https://connectapi.garmin.com/activity-service/activity/7",
+        vec![(200, r#"{"activityId": 7, "activityTypeDTO": {"typeKey": "strength_training"},
+            "summaryDTO": {"startTimeGMT": "2026-02-01T08:00:00.0", "duration": 1800.0}}"#)],
+    );
+    let d = GarminConnector::new(Box::new(mock), tokens()).fetch_detail("7").unwrap();
+    assert_eq!(d.strength_sets.len(), 2);
+    assert_eq!(d.strength_sets[0].exercise_raw.as_deref(), Some("Bankdrücken Langhantel"));
+    assert_eq!(d.strength_sets[0].weight_kg, Some(42.5));
+    assert_eq!(d.strength_sets[1].weight_kg, None, "0 g heisst ohne Zusatzgewicht");
+    assert_eq!(d.activity.source_sport.as_deref(), Some("strength_training"));
+}
+
+#[test]
+fn neues_profilbild_ist_keine_aenderung_umbenennen_schon() {
+    let liste = |bild: &str, name: &str| {
+        let mock = MockHttp::new();
+        let body = format!(
+            r#"[{{"activityId": 1, "startTimeGMT": "2026-02-10 07:00:00", "duration": 60.0, "ownerProfileImageUrlSmall": "{bild}",
+               "activityName": "{name}", "activityType": {{"typeKey": "stand_up_paddleboarding_v2"}}}}]"#
+        );
+        mock.route("https://connectapi.garmin.com/activitylist-service", vec![(200, body.as_str())]);
+        let c = GarminConnector::new(Box::new(mock), tokens());
+        let w = Window { from: "2026-02-01T00:00:00Z".into(), to: "2026-03-01T00:00:00Z".into() };
+        c.list(w).unwrap().remove(0)
+    };
+    let a = liste("a.png", "Runde");
+    assert_eq!(a.sport_type, "sup");
+    assert_eq!(a.hash, liste("b.png", "Runde").hash);
+    assert_ne!(a.hash, liste("a.png", "Andere Runde").hash);
+}
+
+#[test]
+fn originaldatei_oder_keine() {
+    let mock = MockHttp::new();
+    mock.route(
+        "https://connectapi.garmin.com/download-service/files/activity/5",
+        vec![(200, "ZIPDATEN"), (404, ""), (429, "")],
+    );
+    let c = GarminConnector::new(Box::new(mock), tokens());
+    assert_eq!(c.originaldatei("5").unwrap().as_deref(), Some(b"ZIPDATEN".as_slice()));
+    assert_eq!(c.originaldatei("5").unwrap(), None);
+    assert!(c.originaldatei("5").is_err(), "Ratenlimit bricht ab, statt die Datei als fehlend zu merken");
 }

@@ -25,3 +25,8 @@ sportpult-insights = { path = "../crates/insights" }
 sportpult-analysis = { path = "../crates/analysis" }
 sportpult-digest = { path = "../crates/digest" }
 sportpult-chat = { path = "../crates/chat" }
+sportpult-plan = { path = "../crates/plan" }
+anthropic = { version = "0.5", default-features = false, features = ["rustls"] }
+tauri-plugin-opener = "2"
+tauri-plugin-dialog = "2"
+zip = { version = "2", default-features = false, features = ["deflate"] }

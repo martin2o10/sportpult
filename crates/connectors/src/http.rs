@@ -28,6 +28,10 @@ pub enum HttpError {
 }
 
 pub trait HttpClient {
+    /// Dateiabruf. Status ausserhalb von 200 kommt mit leerem Inhalt zurueck.
+    fn get_bytes(&self, url: &str, headers: &[(&str, &str)]) -> Result<(u16, Vec<u8>), HttpError> {
+        self.get(url, headers).map(|r| (r.status, r.body.into_bytes()))
+    }
     fn get(&self, url: &str, headers: &[(&str, &str)]) -> Result<HttpResponse, HttpError>;
     fn post_form(
         &self,
@@ -81,7 +85,9 @@ pub fn sanitize_body(body: &str) -> String {
 
 fn map_call(result: Result<ureq::Response, ureq::Error>) -> Result<HttpResponse, HttpError> {
     match result {
-        Ok(resp) => {
+        // Auch 4xx/5xx ist eine Antwort: die Connectors entscheiden am Status
+        // (401 -> Token erneuern, 429 -> warten, inkl. retry-after-Header).
+        Ok(resp) | Err(ureq::Error::Status(_, resp)) => {
             let status = resp.status();
             let mut headers: Vec<(String, String)> = Vec::new();
             for name in resp.headers_names() {
@@ -98,18 +104,35 @@ fn map_call(result: Result<ureq::Response, ureq::Error>) -> Result<HttpResponse,
                 headers,
             })
         }
-        Err(ureq::Error::Status(code, resp)) => {
-            let body = resp.into_string().unwrap_or_default();
-            Err(HttpError::Status {
-                status: code,
-                body,
-            })
-        }
         Err(other) => Err(HttpError::Transport(other.to_string())),
     }
 }
 
+/// Obergrenze fuer eine Originaldatei.
+const MAX_DATEI: u64 = 100 * 1024 * 1024;
+
 impl HttpClient for UreqClient {
+    fn get_bytes(&self, url: &str, headers: &[(&str, &str)]) -> Result<(u16, Vec<u8>), HttpError> {
+        use std::io::Read;
+        let mut req = self.agent.get(url);
+        for (k, v) in headers {
+            req = req.set(k, v);
+        }
+        match req.call() {
+            Ok(resp) => {
+                let status = resp.status();
+                let mut daten = Vec::new();
+                resp.into_reader()
+                    .take(MAX_DATEI)
+                    .read_to_end(&mut daten)
+                    .map_err(|e| HttpError::Transport(e.to_string()))?;
+                Ok((status, daten))
+            }
+            Err(ureq::Error::Status(status, _)) => Ok((status, Vec::new())),
+            Err(e) => Err(HttpError::Transport(e.to_string())),
+        }
+    }
+
     fn get(&self, url: &str, headers: &[(&str, &str)]) -> Result<HttpResponse, HttpError> {
         let mut req = self.agent.get(url);
         for (k, v) in headers {

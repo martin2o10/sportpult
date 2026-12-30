@@ -1,8 +1,33 @@
 # Sportpult
 
-Sportpult ist eine lokal-first Desktop-App fuer deine Sport- und Gesundheitsdaten.
-Sie sammelt Daten aus mehreren Quellen (Garmin, Strava, Concept2 Online Logbook, spaeter weitere)
-und vereint sie in einem einheitlichen Schema in einer lokalen SQLite-Datenbank.
+Sportpult ist eine lokal-first Desktop-App fuer deine Sportdaten. Sie holt Aktivitaeten aus Garmin
+und dem Concept2 Logbook, vereint sie in einer lokalen SQLite-Datenbank, bewertet jede Einheit mit
+Blick auf deine Ziele, zeigt Bestleistungen und erstellt einen Trainingsplan als Text.
+
+## Loslegen (Windows)
+
+1. Installer aus dem letzten erfolgreichen Lauf unter Actions laden (Artefakt
+   `Sportpult-Windows-Installer`) und starten. Er ist nicht signiert, Windows warnt deshalb:
+   "Weitere Informationen", dann "Trotzdem ausfuehren".
+2. **Garmin** unter Verbindungen verbinden. Du meldest dich in einem Fenster auf der Garmin-Seite an,
+   die App speichert dein Passwort nicht. Danach laedt sie die letzten 10 Jahre und sichert im
+   Hintergrund die Originaldateien. Es ist keine offizielle Garmin-Schnittstelle, sie kann ausfallen.
+3. **Concept2** mit einem persoenlichen Token verbinden (Logbook: Edit Profile, Applications,
+   Concept2 Logbook API).
+4. Ziele, Zeit pro Woche, Einschraenkungen und Ausruestung eintragen.
+5. Plan erstellen: mit eigenem Claude-API-Key direkt in der App, sonst den Auftrag nach claude.ai
+   kopieren und die Antwort einfuegen. Rueckmeldungen ergeben eine neue Fassung, auf Wunsch nur fuer
+   eine Woche.
+
+**Abgleich:** Taeglich die letzten 30 Tage, woechentlich und per Knopf alle 10 Jahre. Aenderungen an alten
+Aktivitaeten kommen so an, Bewertung und Bestleistungen werden neu berechnet. In Garmin geloeschte
+Aktivitaeten bleiben lokal und werden markiert, entfernen musst du sie selbst.
+
+**An Claude** gehen nur beim Erstellen oder Kopieren des Plans: Ziele, Profil, Wochenumfang der letzten
+8 Wochen und die letzten Einheiten. Strava-Daten sind ausgenommen.
+
+**Datensicherung:** Unter Verbindungen, eine ZIP-Datei mit Datenbank und Originaldateien, ohne Zugaenge. Wie du sie
+zurueckspielst, steht in der Datei `LIESMICH.txt` darin.
 
 Es gibt keine eigene Cloud und kein Backend. Nur der Datenabruf von den Quellen braucht
 Internet, alles andere laeuft offline. Die App liest nur von den Quellen und schreibt niemals
@@ -25,6 +50,10 @@ sportpult/
 ├── crates/core/          Kernlogik: SQLite-Schema, Migrationen, Secret-Handling, Hash
 │   ├── migrations/       versionierte SQL-Migrationen
 │   └── tests/            deterministische Tests (Schema, Secrets)
+├── crates/connectors/    Garmin, Concept2, Strava (nur lesend)
+├── crates/sync/          Abgleich, Aenderungserkennung, Vereinigung der Quellen
+├── crates/analysis/      Bewertung je Einheit, Ziele, Bestleistungen
+├── crates/plan/          Trainingsprofil, Auftrag an Claude, Planfassungen
 ├── src-tauri/            Tauri-App (Commands, Config, Capabilities, Icons)
 ├── frontend/             HTML, CSS, JavaScript, sauber getrennt
 ├── tests/                Schema-Check mit node:sqlite (ohne externe Pakete)
@@ -43,7 +72,7 @@ von Sportpult (`sportpult.db`).
 
 ## Datenmodell
 
-Alle Tabellen werden in Migration 0001 angelegt:
+Die wichtigsten Tabellen:
 
 - `activity`: eine Zeile pro realer Aktivitaet (Startzeit, Dauer, Sportart, Quelle-Master, Distanz, Kalorien, Trainingseffekt u. a.)
 - `activity_source_link`: alle Quell-IDs einer Aktivitaet, UNIQUE auf (source, external_id)
@@ -55,6 +84,8 @@ Alle Tabellen werden in Migration 0001 angelegt:
 - `exercise` und `exercise_alias`: Uebungs-Mapping und Muskelgruppen, normalisierte Namen je Quelle
 - `daily_health`: Tagesgesundheitswerte (Gewicht in Gramm, Schlaf, Stress, HRV u. a.), Schluessel (date, source)
 - `activity_samples`: optionale Messwert-Zeitreihen pro Aktivitaet
+- `training_plan_text`: Planfassungen mit der Rueckmeldung, aus der sie entstanden sind
+- `original_file`: gesicherte Originaldateien (Ordner `originale` neben der Datenbank)
 - `goals`: Ziele mit Typ Richtungsziel (direction) oder Ereignisziel (event)
 - `guidelines`: Leitlinien-Regeln als Bedingung plus Aktion (JSON)
 - `planned_workouts`: geplante Einheiten
@@ -77,7 +108,7 @@ speichern JSON als Text.
 
 ## Tests
 
-- `cargo test -p sportpult-core`: Schema, Constraints, Secret-Handling, SHA-256
+- `cargo test --workspace`: alle Crates (die Tauri-App braucht unter Linux WebKitGTK)
 - `node tests/schema_check.mjs`: wendet die Migrationen auf eine In-Memory-Datenbank an und prueft Tabellen und Constraints
 - CI laeuft bei jedem Push und Pull Request (siehe `.github/workflows/ci.yml`)
 

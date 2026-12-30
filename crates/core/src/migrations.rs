@@ -13,6 +13,8 @@ pub fn all() -> Migrations<'static> {
         M::up(include_str!("../migrations/0005_app_meta.sql")),
         M::up(include_str!("../migrations/0006_activity_analysis.sql")),
         M::up(include_str!("../migrations/0007_erg_technique.sql")),
+        M::up(include_str!("../migrations/0008_training_plan.sql")),
+        M::up(include_str!("../migrations/0009_sportart_und_sicherung.sql")),
     ])
 }
 

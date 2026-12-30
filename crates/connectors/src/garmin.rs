@@ -1,56 +1,149 @@
-//! Garmin-Connector (M2): Personal API auf personal.connectapi.garmin.com.
+//! Garmin-Connector: liest Aktivitaeten von connectapi.garmin.com. Nur lesend.
 //!
-//! - 24h-JWT wird pro Sync-Lauf frisch geholt (SSO-Ticket gegen DI-OAuth-Token
-//!   bei diauth.garmin.com tauschen).
-//! - Aktivitaeten ueber /activitylist-service/activities/search/activities (Paging).
-//! - Dailies in 30-Tage-Fenstern, Stress max. 28 Tage zurueck, Gewicht in Gramm.
+//! Anmeldung: Der Nutzer meldet sich selbst auf der echten Garmin-Seite an
+//! (Browserfenster der App, inkl. MFA). Die App sieht das Passwort nie, sie
+//! faengt nur das Service-Ticket der Weiterleitung ab (`ticket_aus_url`) und
+//! tauscht es gegen ein Zugriffs- und ein Refresh-Token (`ticket_einloesen`).
+//! Das ist keine offizielle Garmin-Schnittstelle und kann jederzeit brechen.
+//!
+//! - Aktivitaeten ueber /activitylist-service/activities/search/activities
+//!   (Paging). Die Liste enthaelt alle Felder, die wir speichern; ein eigener
+//!   Detailabruf je Aktivitaet entfaellt damit (weniger Anfragen, weniger 429).
 //! - 429-Rate-Limit: Backoff mit mindestens 1 Sekunde Pause.
-//! - Nur lesend, schreibt nie zurueck.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::thread::sleep;
-use std::time::Duration;
 
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use serde_json::Value;
 use sportpult_core::hash::sha256_hex;
 use sportpult_core::rusqlite::{Connection, params};
-use sportpult_core::secrets::Secret;
-use sportpult_sync::{ActivityRef, Connector, Detail, NewActivity, SyncError, Window};
+use sportpult_sync::{ActivityRef, Connector, Detail, NewActivity, RotatedTokens, StrengthSetData, SyncError, Window};
 
 use crate::http::{HttpClient, HttpError, HttpResponse};
 
-const SSO_SIGNIN: &str = "https://sso.garmin.com/sso/signin";
-const SSO_SERVICE: &str = "https://connect.garmin.com/modern";
-const MODERN_TICKET: &str = "https://connect.garmin.com/modern?ticket=";
-// DI-OAuth2-Token-Austausch (service_ticket -> Bearer-JWT), Referenz:
-// cyberjunky/python-garminconnect Issue #348 (POST diauth .../di-oauth2-service/oauth/token
-// mit client_id=GARMIN_CONNECT_MOBILE_ANDROID_DI_2025Q2, grant_type=...service_ticket).
+const SSO_SIGNIN: &str = "https://sso.garmin.com/portal/sso/de-DE/sign-in";
+const SSO_CLIENT_ID: &str = "GarminConnect";
+/// Ziel der Weiterleitung nach der Anmeldung. Muss beim Tausch des Tickets
+/// exakt gleich angegeben werden, sonst lehnt Garmin das Ticket ab.
+const SSO_SERVICE: &str = "https://connect.garmin.com/app";
 const DIAUTH_TOKEN: &str = "https://diauth.garmin.com/di-oauth2-service/oauth/token";
-const DI_CLIENT_ID: &str = "GARMIN_CONNECT_MOBILE_ANDROID_DI_2025Q2";
+/// Garmin wechselt diese IDs gelegentlich; die erste akzeptierte gilt.
+/// Referenz: python-garminconnect 0.3.23, client/constants.py.
+const DI_CLIENT_IDS: &[&str] = &[
+    "GARMIN_CONNECT_MOBILE_ANDROID_DI_2025Q2",
+    "GARMIN_CONNECT_MOBILE_ANDROID_DI_2024Q4",
+    "GARMIN_CONNECT_MOBILE_ANDROID_DI",
+];
 const DI_GRANT_TYPE: &str =
     "https://connectapi.garmin.com/di-oauth2-service/oauth/grant/service_ticket";
-const DI_SERVICE_URL: &str = "https://sso.garmin.com/sso/embed";
 const USER_AGENT: &str = "sportpult/0.1 (lokal-first Desktop-App)";
-const API: &str = "https://personal.connectapi.garmin.com";
+const API: &str = "https://connectapi.garmin.com";
 const LIST_ACTIVITIES: &str = "/activitylist-service/activities/search/activities";
 const ACTIVITY_DETAIL: &str = "/activity-service/activity";
+const DOWNLOAD: &str = "/download-service/files/activity";
 const SOCIAL_PROFILE: &str = "/userprofile-service/socialProfile";
 const DAILY_SUMMARY: &str = "/usersummary-service/usersummary/daily";
 const STRESS_DAILY: &str = "/stress-service/stress/daily";
 const WEIGHT_RANGE: &str = "/weight-service/weight/dateranges";
 
-/// Minimale Pause bei HTTP 429 laut Sync-Vertrag.
-const MIN_BACKOFF: Duration = Duration::from_secs(1);
+/// Zugang nach der Anmeldung. Liegt nur im SecretStore.
+#[derive(Clone)]
+pub struct GarminTokens {
+    pub access_token: String,
+    pub refresh_token: Option<String>,
+    /// Client-ID, mit der das Ticket getauscht wurde (fuer den Refresh noetig).
+    pub client_id: String,
+    pub expires_at: Option<DateTime<Utc>>,
+}
+
+/// Adresse der Garmin-Anmeldeseite fuer das Browserfenster.
+pub fn login_url() -> String {
+    format!(
+        "{}?clientId={}&service={}",
+        SSO_SIGNIN,
+        SSO_CLIENT_ID,
+        urlencode(SSO_SERVICE)
+    )
+}
+
+/// Service-Ticket aus der Weiterleitung nach connect.garmin.com. None bei
+/// jeder anderen Adresse, damit nur Garmins eigene Antwort zaehlt.
+pub fn ticket_aus_url(url: &str) -> Option<String> {
+    let rest = url.strip_prefix("https://connect.garmin.com/")?;
+    let query = rest.split_once('?')?.1;
+    let query = query.split('#').next().unwrap_or("");
+    let ticket = query.split('&').find_map(|p| p.strip_prefix("ticket="))?;
+    ticket.starts_with("ST-").then(|| ticket.to_string())
+}
+
+/// Tauscht das Service-Ticket gegen Tokens.
+pub fn ticket_einloesen(http: &dyn HttpClient, ticket: &str) -> Result<GarminTokens, SyncError> {
+    let mut letzter = SyncError::connector("garmin", "Ticket-Tausch fehlgeschlagen");
+    for client_id in DI_CLIENT_IDS {
+        match token_anfrage(
+            http,
+            client_id,
+            &[
+                ("client_id", client_id),
+                ("service_ticket", ticket),
+                ("grant_type", DI_GRANT_TYPE),
+                ("service_url", SSO_SERVICE),
+            ],
+        ) {
+            Ok(t) => return Ok(t),
+            Err(e) => letzter = e,
+        }
+    }
+    Err(letzter)
+}
+
+fn token_anfrage(
+    http: &dyn HttpClient,
+    client_id: &str,
+    form: &[(&str, &str)],
+) -> Result<GarminTokens, SyncError> {
+    const PFAD: &str = "/di-oauth2-service/oauth/token";
+    let basic = format!("Basic {}", STANDARD.encode(format!("{}:", client_id)));
+    let resp = http
+        .post_form(
+            DIAUTH_TOKEN,
+            &[
+                ("Authorization", basic.as_str()),
+                ("Accept", "application/json"),
+                ("User-Agent", USER_AGENT),
+            ],
+            form,
+        )
+        .map_err(|e| crate::sanitize::err_http("garmin", PFAD, &e, true))?;
+    if resp.status != 200 {
+        return Err(crate::sanitize::err_status("garmin", PFAD, resp.status, "", true));
+    }
+    // Fehlertext ohne Inhalt: die Antwort enthaelt Tokens.
+    let v: Value = serde_json::from_str(&resp.body)
+        .map_err(|_| SyncError::connector("garmin", "Token-Antwort unlesbar"))?;
+    let access = v["access_token"]
+        .as_str()
+        .ok_or_else(|| SyncError::connector("garmin", "access_token fehlt"))?;
+    let expires_in = v["expires_in"].as_i64().unwrap_or(24 * 3600);
+    Ok(GarminTokens {
+        access_token: access.to_string(),
+        refresh_token: v["refresh_token"].as_str().map(str::to_string),
+        client_id: client_id.to_string(),
+        expires_at: Some(Utc::now() + ChronoDuration::seconds(expires_in)),
+    })
+}
 
 pub struct GarminConnector {
     http: Box<dyn HttpClient>,
-    email: String,
-    password: Secret,
-    jwt: RefCell<Option<String>>,
+    tokens: RefCell<GarminTokens>,
+    rotated: RefCell<Option<RotatedTokens>>,
+    /// Listeneintraege des Laufs, aus denen fetch_detail das Detail baut.
+    eintraege: RefCell<HashMap<String, Value>>,
     user_id: RefCell<Option<i64>>,
     max_retries: u32,
-    backoff: Duration,
 }
 
 /// Debug zeigt niemals Secrets (Review P7).
@@ -70,105 +163,71 @@ pub struct HealthReport {
 }
 
 impl GarminConnector {
-    pub fn new(http: Box<dyn HttpClient>, email: impl Into<String>, password: Secret) -> Self {
+    pub fn new(http: Box<dyn HttpClient>, tokens: GarminTokens) -> Self {
         Self {
             http,
-            email: email.into(),
-            password,
-            jwt: RefCell::new(None),
+            tokens: RefCell::new(tokens),
+            rotated: RefCell::new(None),
+            eintraege: RefCell::new(HashMap::new()),
             user_id: RefCell::new(None),
             max_retries: 3,
-            backoff: MIN_BACKOFF,
         }
     }
 
-    /// Holt bei Bedarf einen frischen 24h-JWT (SSO -> Ticket -> DI-OAuth-Token).
-    fn ensure_jwt(&self) -> Result<(), SyncError> {
-        if self.jwt.borrow().is_some() {
-            return Ok(());
+    /// Gueltiges Access-Token; laeuft es in den naechsten 5 Minuten ab, wird
+    /// es vorher erneuert.
+    fn access_token(&self) -> Result<String, SyncError> {
+        let bald = Utc::now() + ChronoDuration::minutes(5);
+        let abgelaufen = self.tokens.borrow().expires_at.map(|e| e <= bald).unwrap_or(false);
+        if abgelaufen {
+            self.erneuern()?;
         }
-        let signin_url = format!("{}?service={}", SSO_SIGNIN, urlencode(SSO_SERVICE));
-        let page = self
-            .http
-            .get(&signin_url, &[])
-            .map_err(|e| crate::sanitize::err_http("garmin", "/sso/signin", &e, true))?;
-        let csrf = extract_attr(&page.body, "name=\"CSRF_TOKEN\"", "value")
-            .ok_or_else(|| SyncError::connector("garmin", "CSRF_TOKEN nicht gefunden"))?;
-        let resp = self
-            .http
-            .post_form(
-                &signin_url,
-                &[
-                    ("Content-Type", "application/x-www-form-urlencoded"),
-                    ("User-Agent", USER_AGENT),
-                ],
-                &[
-                    ("_csrf", csrf.as_str()),
-                    ("username", self.email.as_str()),
-                    ("password", self.password.expose()),
-                    ("embed", "true"),
-                ],
-            )
-            .map_err(|e| crate::sanitize::err_http("garmin", "/sso/signin", &e, true))?;
-        // MFA erkennen und mit klarer Meldung abbrechen (kein stilles Scheitern)
-        let body_lower = resp.body.to_lowercase();
-        if body_lower.contains("mfa") || body_lower.contains("multi-factor") || body_lower.contains("verification code") {
-            return Err(SyncError::connector(
-                "garmin",
-                "MFA aktiv: bitte einmalig im Browser anmelden bzw. App-Passwort verwenden",
-            ));
-        }
-        if resp.status != 200 {
-            return Err(crate::sanitize::err_status(
-                "garmin",
-                "/sso/signin",
-                resp.status,
-                &resp.body,
-                true,
-            ));
-        }
-        let ticket = extract_ticket(&resp.body)
-            .ok_or_else(|| SyncError::connector("garmin", "SSO-Ticket nicht gefunden"))?;
-        let _ = self
-            .http
-            .get(&format!("{}{}", MODERN_TICKET, ticket), &[("User-Agent", USER_AGENT)]);
-        let token_resp = self
-            .http
-            .post_form(
-                DIAUTH_TOKEN,
-                &[("User-Agent", USER_AGENT)],
-                &[
-                    ("client_id", DI_CLIENT_ID),
-                    ("service_ticket", ticket.as_str()),
-                    ("grant_type", DI_GRANT_TYPE),
-                    ("service_url", DI_SERVICE_URL),
-                ],
-            )
-            .map_err(|e| crate::sanitize::err_http("garmin", "/di-oauth2-service/oauth/token", &e, true))?;
-        if token_resp.status != 200 {
-            return Err(crate::sanitize::err_status(
-                "garmin",
-                "/di-oauth2-service/oauth/token",
-                token_resp.status,
-                &token_resp.body,
-                true,
-            ));
-        }
-        let v: Value = serde_json::from_str(&token_resp.body)
-            .map_err(|e| SyncError::connector("garmin", format!("Token-JSON kaputt: {}", e)))?;
-        let access = v["access_token"]
-            .as_str()
-            .ok_or_else(|| SyncError::connector("garmin", "access_token fehlt"))?
-            .to_string();
-        *self.jwt.borrow_mut() = Some(access);
+        Ok(self.tokens.borrow().access_token.clone())
+    }
+
+    fn erneuern(&self) -> Result<(), SyncError> {
+        let alt = self.tokens.borrow().clone();
+        let neu_anmelden = || {
+            SyncError::connector("garmin", "Anmeldung abgelaufen: bitte Garmin neu verbinden")
+        };
+        let refresh = alt.refresh_token.ok_or_else(neu_anmelden)?;
+        let mut neu = token_anfrage(
+            self.http.as_ref(),
+            &alt.client_id,
+            &[
+                ("grant_type", "refresh_token"),
+                ("client_id", alt.client_id.as_str()),
+                ("refresh_token", refresh.as_str()),
+            ],
+        )
+        .map_err(|e| {
+            // Nur eine echte Ablehnung heisst "neu anmelden"; ein Netzfehler nicht.
+            let t = e.to_string();
+            if ["HTTP 400", "HTTP 401", "HTTP 403"].iter().any(|c| t.contains(c)) {
+                neu_anmelden()
+            } else {
+                e
+            }
+        })?;
+        let refresh_neu = neu.refresh_token.take().unwrap_or(refresh);
+        neu.refresh_token = Some(refresh_neu.clone());
+        *self.rotated.borrow_mut() = Some(RotatedTokens {
+            access_token: neu.access_token.clone(),
+            refresh_token: refresh_neu,
+            expires_at: neu.expires_at,
+        });
+        *self.tokens.borrow_mut() = neu;
         Ok(())
     }
 
     fn api_get(&self, path_and_query: &str) -> Result<Value, SyncError> {
-        self.ensure_jwt()?;
-        let jwt = self.jwt.borrow().clone().unwrap();
         let url = format!("{}{}", API, path_and_query);
-        let resp = self.request_with_backoff(&url, &jwt)?;
+        let mut resp = self.request_with_backoff(&url, &self.access_token()?)?;
+        if resp.status == 401 {
+            // Token serverseitig ungueltig: einmal erneuern und wiederholen.
+            self.erneuern()?;
+            resp = self.request_with_backoff(&url, &self.access_token()?)?;
+        }
         if resp.status != 200 {
             return Err(crate::sanitize::err_status(
                 "garmin",
@@ -223,6 +282,30 @@ impl GarminConnector {
                     let endpoint = url.strip_prefix(API).unwrap_or(url);
                     return Err(crate::sanitize::err_http("garmin", endpoint, &e, false));
                 }
+            }
+        }
+    }
+
+    /// Originaldatei der Aufzeichnung (ZIP mit FIT, GPX oder TCX). None, wenn
+    /// Garmin keine hat, z. B. bei von Hand eingetragenen Aktivitaeten.
+    pub fn originaldatei(&self, external_id: &str) -> Result<Option<Vec<u8>>, SyncError> {
+        let pfad = format!("{}/{}", DOWNLOAD, external_id);
+        let url = format!("{}{}", API, pfad);
+        let mut erneuert = false;
+        loop {
+            let auth = format!("Bearer {}", self.access_token()?);
+            let (status, daten) = self
+                .http
+                .get_bytes(&url, &[("Authorization", auth.as_str()), ("User-Agent", USER_AGENT)])
+                .map_err(|e| crate::sanitize::err_http("garmin", DOWNLOAD, &e, false))?;
+            match status {
+                200 if !daten.is_empty() => return Ok(Some(daten)),
+                200 | 204 | 404 => return Ok(None),
+                401 if !erneuert => {
+                    erneuert = true;
+                    self.erneuern()?;
+                }
+                _ => return Err(crate::sanitize::err_status("garmin", DOWNLOAD, status, "", false)),
             }
         }
     }
@@ -319,6 +402,10 @@ impl Connector for GarminConnector {
         "garmin"
     }
 
+    fn rotated_tokens(&self) -> Option<RotatedTokens> {
+        self.rotated.borrow().clone()
+    }
+
     fn list(&self, window: Window) -> Result<Vec<ActivityRef>, SyncError> {
         let from = parse_iso(&window.from).unwrap_or_else(|| Utc::now());
         let to = parse_iso(&window.to).unwrap_or_else(|| Utc::now());
@@ -360,6 +447,10 @@ impl Connector for GarminConnector {
                     .map(|i| i.to_string())
                     .or_else(|| e["activityId"].as_str().map(|s| s.to_string()))
                     .ok_or_else(|| SyncError::connector("garmin", "activityId fehlt"))?;
+                // Ohne Kontofelder: ein neues Profilbild ist keine Aenderung
+                // der Aktivitaet.
+                let e = ohne_konto(e);
+                self.eintraege.borrow_mut().insert(id.clone(), e.clone());
                 out.push(ActivityRef {
                     hash: sha256_hex(e.to_string().as_bytes()),
                     external_id: id,
@@ -384,42 +475,136 @@ impl Connector for GarminConnector {
     }
 
     fn fetch_detail(&self, external_id: &str) -> Result<Detail, SyncError> {
-        let v = self.api_get(&format!("{}/{}", ACTIVITY_DETAIL, external_id))?;
-        let raw = v.to_string();
-        let hash = sha256_hex(raw.as_bytes());
-        let start_gmt = v["startTimeGMT"].as_str().unwrap_or("").to_string();
-        // Unlesbare Zeit ist ein Datenfehler, kein Grund fuer Utc::now().
-        let t = sportpult_sync::sport::parse_time(&start_gmt).ok_or_else(|| SyncError::InvalidData {
-            src: "garmin".to_string(),
-            msg: format!("unlesbare startTimeGMT: '{}'", start_gmt),
-        })?;
-        Ok(Detail {
-            external_id: external_id.to_string(),
-            hash: hash.clone(),
-            raw_payload: raw,
-            erg: None,
-            strength_sets: vec![],
-            samples: vec![],
-            activity: NewActivity {
-                start_time: iso(t),
-                duration_s: v["elapsedDuration"]
-                    .as_f64()
-                    .or(v["duration"].as_f64())
-                    .unwrap_or(0.0),
-                sport_type: sportpult_sync::canonical_sport(
-                    v["activityType"]["typeKey"].as_str().unwrap_or(""),
-                )
-                .to_string(),
-                distance_m: v["distance"].as_f64(),
-                calories_kcal: v["calories"].as_f64(),
-                training_effect: v["aerobicTrainingEffect"].as_f64(),
-                name: v["activityName"].as_str().map(|s| s.to_string()),
-                avg_heart_rate: v["averageHR"].as_i64(),
-                max_heart_rate: v["maxHR"].as_i64(),
-                elevation_gain_m: v["elevationGain"].as_f64(),
-            },
-        })
+        let bekannt = self.eintraege.borrow().get(external_id).cloned();
+        let v = match bekannt {
+            Some(v) => v,
+            None => self.api_get(&format!("{}/{}", ACTIVITY_DETAIL, external_id))?,
+        };
+        let mut v = v;
+        if sportpult_sync::canonical_sport(typ(&v)) == "strength" {
+            let pfad = format!("{}/{}/exerciseSets", ACTIVITY_DETAIL, external_id);
+            match self.api_get(&pfad) {
+                Ok(s) => v["exerciseSets"] = s["exerciseSets"].clone(),
+                // Aktivitaet ohne aufgezeichnete Saetze
+                Err(e) if e.to_string().contains("HTTP 404") => {}
+                Err(e) => return Err(e),
+            }
+        }
+        detail_aus(external_id, &v)
     }
+}
+
+fn typ(v: &Value) -> &str {
+    v["activityType"]["typeKey"].as_str().or(v["activityTypeDTO"]["typeKey"].as_str()).unwrap_or("")
+}
+
+/// Listeneintrag ohne Angaben zum Konto (Name, Profilbild, Rollen).
+fn ohne_konto(e: &Value) -> Value {
+    let mut e = e.clone();
+    if let Some(o) = e.as_object_mut() {
+        o.retain(|k, _| !(k.starts_with("owner") || k.starts_with("user")));
+    }
+    e
+}
+
+/// Arbeitssaetze (ohne Pausen). Garmin liefert das Gewicht in Gramm, 0 oder -1
+/// heisst ohne Zusatzgewicht. Je Satz gilt die wahrscheinlichste Uebung.
+fn saetze(v: &Value, start: &str) -> Vec<StrengthSetData> {
+    let Some(liste) = v["exerciseSets"].as_array() else { return Vec::new() };
+    liste
+        .iter()
+        .filter(|s| s["setType"].as_str() == Some("ACTIVE"))
+        .enumerate()
+        .map(|(i, s)| {
+            let p = |x: &Value| x["probability"].as_f64().unwrap_or(0.0);
+            let uebung = s["exercises"].as_array().and_then(|e| e.iter().max_by(|a, b| p(a).total_cmp(&p(b))));
+            StrengthSetData {
+                exercise_raw: uebung
+                    .and_then(|u| u["name"].as_str().or(u["category"].as_str()))
+                    .filter(|n| !n.is_empty() && *n != "UNKNOWN")
+                    .map(uebungsname),
+                set_number: i as i64 + 1,
+                reps: s["repetitionCount"].as_i64(),
+                weight_kg: s["weight"].as_f64().filter(|g| *g > 0.0).map(|g| g / 1000.0),
+                rpe: None,
+                duration_s: s["duration"].as_f64(),
+                performed_at: s["startTime"]
+                    .as_str()
+                    .and_then(sportpult_sync::sport::parse_time)
+                    .map(iso)
+                    .unwrap_or_else(|| start.to_string()),
+            }
+        })
+        .collect()
+}
+
+/// Deutsche Namen der gaengigen Uebungen, sonst Garmins Name lesbar gemacht.
+fn uebungsname(roh: &str) -> String {
+    match roh {
+        "BENCH_PRESS" => "Bankdrücken",
+        "BARBELL_BENCH_PRESS" => "Bankdrücken Langhantel",
+        "DUMBBELL_BENCH_PRESS" => "Bankdrücken Kurzhantel",
+        "SQUAT" => "Kniebeuge",
+        "BARBELL_BACK_SQUAT" => "Kniebeuge Langhantel",
+        "BARBELL_FRONT_SQUAT" => "Frontkniebeuge",
+        "GOBLET_SQUAT" => "Goblet Squat",
+        "DEADLIFT" => "Kreuzheben",
+        "BARBELL_DEADLIFT" => "Kreuzheben Langhantel",
+        "ROMANIAN_DEADLIFT" => "Rumänisches Kreuzheben",
+        "PULL_UP" => "Klimmzug",
+        "LAT_PULLDOWN" => "Latzug",
+        "PUSH_UP" => "Liegestütz",
+        "PLANK" => "Unterarmstütz",
+        "LUNGE" => "Ausfallschritt",
+        "ROW" => "Rudern (Kraft)",
+        "SHOULDER_PRESS" => "Schulterdrücken",
+        "BARBELL_SHOULDER_PRESS" => "Schulterdrücken Langhantel",
+        "DUMBBELL_SHOULDER_PRESS" => "Schulterdrücken Kurzhantel",
+        "CURL" => "Bizepscurl",
+        "TRICEPS_EXTENSION" => "Trizepsstrecken",
+        "CALF_RAISE" => "Wadenheben",
+        "HIP_RAISE" => "Hüftheben",
+        "LATERAL_RAISE" => "Seitheben",
+        _ => return sportpult_core::sportart::lesbar(roh),
+    }
+    .to_string()
+}
+
+/// Normiert einen Listeneintrag (flach) oder ein Einzelergebnis. Letzteres
+/// traegt die Messwerte unter summaryDTO und die Sportart unter activityTypeDTO.
+fn detail_aus(external_id: &str, v: &Value) -> Result<Detail, SyncError> {
+    let feld = |k: &str| if v[k].is_null() { &v["summaryDTO"][k] } else { &v[k] };
+    let zahl = |k: &str| feld(k).as_f64();
+    let raw = v.to_string();
+    let start_gmt = feld("startTimeGMT").as_str().unwrap_or("");
+    // Unlesbare Zeit ist ein Datenfehler, kein Grund fuer Utc::now().
+    let t = sportpult_sync::sport::parse_time(start_gmt).ok_or_else(|| SyncError::InvalidData {
+        src: "garmin".to_string(),
+        msg: format!("unlesbare startTimeGMT: '{}'", start_gmt),
+    })?;
+    let typ = typ(v);
+    Ok(Detail {
+        external_id: external_id.to_string(),
+        hash: sha256_hex(raw.as_bytes()),
+        raw_payload: raw,
+        erg: None,
+        strength_sets: saetze(v, &iso(t)),
+        samples: vec![],
+        activity: NewActivity {
+            start_time: iso(t),
+            duration_s: zahl("elapsedDuration").or(zahl("duration")).unwrap_or(0.0),
+            sport_type: sportpult_sync::canonical_sport(typ).to_string(),
+            source_sport: Some(typ.to_lowercase()).filter(|s| !s.is_empty()),
+            distance_m: zahl("distance"),
+            calories_kcal: zahl("calories"),
+            training_effect: zahl("aerobicTrainingEffect").or(zahl("trainingEffect")),
+            name: v["activityName"].as_str().map(str::to_string),
+            // Garmin liefert den Puls als Kommazahl (z. B. 142.0).
+            avg_heart_rate: zahl("averageHR").map(|x| x.round() as i64),
+            max_heart_rate: zahl("maxHR").map(|x| x.round() as i64),
+            elevation_gain_m: zahl("elevationGain"),
+        },
+    })
 }
 
 /// Rohantwort der Gesundheits-Endpunkte in raw_payload (immer mitspeichern).
@@ -496,29 +681,6 @@ fn parse_iso(s: &str) -> Option<DateTime<Utc>> {
 
 fn iso(t: DateTime<Utc>) -> String {
     t.format("%Y-%m-%dT%H:%M:%SZ").to_string()
-}
-
-
-
-fn extract_attr(body: &str, marker: &str, attr: &str) -> Option<String> {
-    let pos = body.find(marker)?;
-    let rest = &body[pos..];
-    let key = format!("{}=\"", attr);
-    let start = rest.find(&key)? + key.len();
-    let end = rest[start..].find('"')? + start;
-    Some(rest[start..end].to_string())
-}
-
-fn extract_ticket(body: &str) -> Option<String> {
-    let pos = body.find("ticket=")?;
-    let rest = &body[pos + 7..];
-    let end = rest.find(|c: char| c == '"' || c == '&' || c == '\'').unwrap_or(rest.len());
-    let ticket = &rest[..end];
-    if ticket.starts_with("ST-") {
-        Some(ticket.to_string())
-    } else {
-        None
-    }
 }
 
 fn urlencode(s: &str) -> String {

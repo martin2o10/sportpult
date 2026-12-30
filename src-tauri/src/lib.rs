@@ -11,6 +11,7 @@ use sportpult_core::secrets::Secret;
 use tauri::{AppHandle, Emitter, Manager};
 
 mod scheduler;
+mod sicherung;
 
 /// Gemeinsamer App-State: eine Datenbankverbindung, serialisiert ueber Mutex.
 struct AppState {
@@ -18,6 +19,11 @@ struct AppState {
     db_path: String,
     scheduler_stop: Mutex<Option<Arc<AtomicBool>>>,
     telegram_stop: Mutex<Option<Arc<AtomicBool>>>,
+    /// Nur ein Abgleich zur Zeit. Er nutzt eine eigene Datenbankverbindung,
+    /// damit die Oberflaeche waehrend langer Laeufe bedienbar bleibt.
+    sync_lock: Mutex<()>,
+    /// Laeuft gerade die Sicherung der Garmin-Originaldateien?
+    originale_aktiv: AtomicBool,
 }
 
 fn state_conn<'a>(
@@ -51,6 +57,11 @@ fn secret_value(app: &AppHandle, key: &str) -> Result<String, String> {
         .ok_or_else(|| format!("Secret '{}' ist nicht gesetzt", key))
 }
 
+/// Eigene Verbindung fuer lange Laeufe (WAL, Leser werden nicht blockiert).
+fn eigene_verbindung(app: &AppHandle) -> Result<rusqlite::Connection, String> {
+    db::open(std::path::Path::new(&app.state::<AppState>().db_path)).map_err(|e| e.to_string())
+}
+
 /// Oeffnet die lokale SQLite-Datenbank im Benutzerprofil (legt sie beim ersten
 /// Start an) und gibt den Pfad zurueck.
 #[tauri::command]
@@ -80,53 +91,49 @@ fn secret_is_set(app: AppHandle, key: String) -> Result<bool, String> {
 
 /// Erlaubte Secret-Schluessel (Allowlist, Review P7a).
 pub const ALLOWED_SECRET_KEYS: &[&str] = &[
-    "garmin_email",
-    "garmin_password",
     "strava_client_id",
     "strava_client_secret",
     "strava_refresh_token",
     "strava_access_token",
     "strava_token_expires_at",
-    "concept2_client_id",
-    "concept2_client_secret",
-    "concept2_refresh_token",
-    "concept2_access_token",
-    "concept2_token_expires_at",
+    "concept2_personal_token",
     "telegram_bot_token",
     "telegram_chat_id",
     "mistral_api_key",
+    "anthropic_api_key",
 ];
 
-/// Automatischer Sync einer Quelle (30d Lookback) plus Vereinigung.
-/// Laeuft in spawn_blocking, Fortschritt per Event "sync-progress".
-#[tauri::command]
-async fn sync_run(app: AppHandle, source: String) -> Result<serde_json::Value, String> {
-    let app2 = app.clone();
-    let src = source.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let _ = app2.emit("sync-progress", serde_json::json!({"source": src, "phase": "start"}));
-        let result = (|| -> Result<serde_json::Value, String> {
-            let conn = state_conn(&app2)?;
-            sync_pipeline(&app2, &conn, &src, false)
-        })();
-        let _ = app2.emit("sync-progress", serde_json::json!({"source": src, "phase": "done"}));
-        result
-    })
-    .await
-    .map_err(|e| e.to_string())?
+/// Wie weit ein Abgleich zurueckreicht.
+#[derive(Clone, Copy, PartialEq)]
+enum Zeitraum {
+    Tage30,
+    /// Garmin: die letzten 10 Jahre, sonst die gesamte Historie. Die Liste
+    /// kostet je 100 Aktivitaeten eine Anfrage, Details nur bei Aenderungen.
+    Alles,
 }
 
+const GARMIN_JAHRE: u32 = 10;
+
+/// Abgleich einer Quelle plus Vereinigung und Analyse. Von Hand immer ueber den
+/// ganzen Zeitraum, damit auch Korrekturen an alten Aktivitaeten ankommen.
+/// Fortschritt per Event "sync-progress".
+#[tauri::command]
+async fn sync_run(app: AppHandle, source: String) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || run_sync(&app, &source, Zeitraum::Alles))
+        .await
+        .map_err(|e| e.to_string())?
+}
 
 /// Gemeinsamer Ablauf fuer manuellen Sync (sync_run) und Zeitplaner:
-/// Sync (30 oder 90 Tage), rotierte OAuth-Tokens sichern, Vereinigung,
+/// Sync, rotierte OAuth-Tokens sichern, Vereinigung,
 /// Aktivitaets-Analyse der neuen Einheiten und Telegram-Push (Issue #4).
-/// Beim allerersten erfolgreichen Sync einer Quelle wird nicht analysiert:
-/// das ist Altbestand und landet nur im Wochen-Digest (Laermschutz).
+/// Der allererste Sync einer Quelle holt alles und bewertet still nur die
+/// letzten 30 Tage: der Rest ist Altbestand (Laermschutz).
 fn sync_pipeline(
     app: &AppHandle,
     conn: &rusqlite::Connection,
     src: &str,
-    extended: bool,
+    zeitraum: Zeitraum,
 ) -> Result<serde_json::Value, String> {
     let first_sync: bool = conn
         .query_row(
@@ -140,10 +147,17 @@ fn sync_pipeline(
     let connector = build_connector(conn, src)?;
     let engine = sportpult_sync::SyncEngine::new(conn);
     let opts = sportpult_sync::SyncOptions::default();
-    let sync_result = if extended {
-        engine.sync_source_extended(connector.as_ref(), &opts)
-    } else {
-        engine.sync_source(connector.as_ref(), &opts)
+    let zeitraum = if first_sync { Zeitraum::Alles } else { zeitraum };
+    let sync_result = match zeitraum {
+        Zeitraum::Tage30 => engine.sync_source(connector.as_ref(), &opts),
+        Zeitraum::Alles => {
+            let anfang = if src == "garmin" {
+                opts.now - chrono::Months::new(12 * GARMIN_JAHRE)
+            } else {
+                chrono::DateTime::from_timestamp(946_684_800, 0).unwrap() // 2000-01-01
+            };
+            engine.resync_range(connector.as_ref(), anfang, opts.now, &opts)
+        }
     };
     // Rotierte Tokens auch dann sichern, wenn der Lauf danach scheitert:
     // das alte Refresh-Token ist nach der Rotation ungueltig.
@@ -153,12 +167,22 @@ fn sync_pipeline(
     let merge = sportpult_sync::MergeEngine::new(conn).run().map_err(|e| e.to_string())?;
     // Analyse nach der Vereinigung, damit durch Merge geloeschte IDs
     // uebersprungen werden.
+    let analyse = sportpult_analysis::AnalysisEngine::new(conn);
+    // In der Quelle geaenderte Aktivitaeten neu bewerten, sofern es schon eine
+    // Bewertung gab. Die alte Fassung bleibt verkettet.
+    let geaendert = ids_mit(conn, &report.changed_ids, "SELECT 1 FROM activity_analysis WHERE activity_id = ?1")?;
+    analyse.analyze_still(&geaendert, opts.now).map_err(|e| e.to_string())?;
+    // Nachtraeglich gefundene alte Aktivitaeten sind Altbestand wie beim ersten Lauf.
+    let neu = ids_mit(
+        conn,
+        &report.new_ids,
+        "SELECT 1 FROM activity WHERE id = ?1 AND start_time >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-30 days')",
+    )?;
     let (analysis_json, backlog) = if first_sync {
-        (serde_json::json!({"analyzed": 0, "skipped": [], "pushed": 0, "overflow": 0}), report.new_ids.len())
+        let n = analyse.analyze_still(&neu, opts.now).map_err(|e| e.to_string())?;
+        (serde_json::json!({"analyzed": n, "skipped": [], "pushed": 0, "overflow": 0}), report.new_ids.len() - n)
     } else {
-        let analysis = sportpult_analysis::AnalysisEngine::new(conn)
-            .analyze_new(&report.new_ids, chrono::Utc::now())
-            .map_err(|e| e.to_string())?;
+        let analysis = analyse.analyze_new(&neu, opts.now).map_err(|e| e.to_string())?;
         let pushed = push_analyses(conn, &analysis);
         (
             serde_json::json!({
@@ -167,7 +191,7 @@ fn sync_pipeline(
                 "pushed": pushed,
                 "overflow": analysis.overflow,
             }),
-            0,
+            report.new_ids.len() - neu.len(),
         )
     };
     Ok(serde_json::json!({
@@ -175,7 +199,7 @@ fn sync_pipeline(
             "source": report.source, "listed": report.listed, "new": report.new,
             "changed": report.changed, "unchanged": report.unchanged,
             "details_fetched": report.details_fetched, "upserted": report.upserted,
-            "invalid": report.invalid, "failed": report.failed,
+            "invalid": report.invalid, "failed": report.failed, "missing": report.missing,
             "window_from": report.window_from, "window_to": report.window_to,
         },
         "merge": {
@@ -185,6 +209,18 @@ fn sync_pipeline(
         "analysis": analysis_json,
         "backlog_not_analyzed": backlog,
     }))
+}
+
+/// Die IDs, fuer die `sql` (ein Parameter: die ID) eine Zeile liefert.
+fn ids_mit(conn: &rusqlite::Connection, ids: &[i64], sql: &str) -> Result<Vec<i64>, String> {
+    let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for id in ids {
+        if stmt.exists([id]).map_err(|e| e.to_string())? {
+            out.push(*id);
+        }
+    }
+    Ok(out)
 }
 
 /// Rotierte OAuth-Tokens sofort lokal sichern (P8), nie loggen.
@@ -236,96 +272,30 @@ fn push_analyses(conn: &rusqlite::Connection, analysis: &sportpult_analysis::Ana
     pushed
 }
 
-/// Woechentlicher Erweiterungslauf (90 Tage) fuer eine Quelle.
-#[tauri::command]
-async fn sync_extended(app: AppHandle, source: String) -> Result<serde_json::Value, String> {
-    let app2 = app.clone();
-    let src = source.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let conn = state_conn(&app2)?;
-        let connector = build_connector(&conn, &src)?;
-        let result = sportpult_sync::SyncEngine::new(&conn)
-            .sync_source_extended(connector.as_ref(), &Default::default());
-        persist_rotated(&conn, connector.as_ref());
-        let report = result.map_err(|e| e.to_string())?;
-        Ok(serde_json::json!({
-            "source": report.source, "listed": report.listed, "new": report.new,
-            "changed": report.changed, "unchanged": report.unchanged,
-            "details_fetched": report.details_fetched, "upserted": report.upserted,
-            "invalid": report.invalid, "failed": report.failed,
-            "window_from": report.window_from, "window_to": report.window_to,
-        }))
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-/// Manueller Neuabgleich eines Zeitraums ("Zeitraum neu abgleichen").
-/// from/to als RFC 3339; Pruefung: from < to, to nicht in der Zukunft.
-#[tauri::command]
-async fn resync_range(app: AppHandle, source: String, from: String, to: String) -> Result<serde_json::Value, String> {
-    let app2 = app.clone();
-    let (src, from, to) = (source.clone(), from.clone(), to.clone());
-    tauri::async_runtime::spawn_blocking(move || {
-        let conn = state_conn(&app2)?;
-        let connector = build_connector(&conn, &src)?;
-        let from = chrono::DateTime::parse_from_rfc3339(&from)
-            .map_err(|e| format!("from ungueltig: {}", e))?
-            .with_timezone(&chrono::Utc);
-        let to = chrono::DateTime::parse_from_rfc3339(&to)
-            .map_err(|e| format!("to ungueltig: {}", e))?
-            .with_timezone(&chrono::Utc);
-        let opts = sportpult_sync::SyncOptions::default();
-        let result = sportpult_sync::SyncEngine::new(&conn)
-            .resync_range(connector.as_ref(), from, to, &opts);
-        persist_rotated(&conn, connector.as_ref());
-        let report = result.map_err(|e| e.to_string())?;
-        Ok(serde_json::json!({
-            "source": report.source, "listed": report.listed, "new": report.new,
-            "changed": report.changed, "unchanged": report.unchanged,
-            "details_fetched": report.details_fetched, "upserted": report.upserted,
-            "invalid": report.invalid, "failed": report.failed,
-            "window_from": report.window_from, "window_to": report.window_to,
-        }))
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-/// Garmin-Gesundheitsdaten (Dailies/Stress/Gewicht) fuer 30 Tage syncen.
-#[tauri::command]
-async fn garmin_health_sync(app: AppHandle) -> Result<serde_json::Value, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let conn = state_conn(&app)?;
-        let c = sportpult_connectors::garmin::GarminConnector::new(
-            Box::new(sportpult_connectors::http::UreqClient::new()),
-            secret_in(&conn, "garmin_email")?,
-            Secret::new(secret_in(&conn, "garmin_password")?),
-        );
-        let now = chrono::Utc::now();
-        let from = now - chrono::Duration::days(30);
-        let report = c.sync_health(&conn, from, now).map_err(|e| e.to_string())?;
-        Ok(serde_json::json!({
-            "days": report.days, "weight_entries": report.weight_entries,
-            "errors": report.errors,
-        }))
-    })
-    .await
-    .map_err(|e| e.to_string())?
+fn garmin_connector(conn: &rusqlite::Connection) -> Result<sportpult_connectors::garmin::GarminConnector, String> {
+    use sportpult_connectors::garmin::{GarminConnector, GarminTokens};
+    Ok(GarminConnector::new(
+        Box::new(sportpult_connectors::http::UreqClient::new()),
+        GarminTokens {
+            access_token: secret_in(conn, "garmin_access_token")
+                .map_err(|_| "Garmin ist noch nicht verbunden".to_string())?,
+            refresh_token: secret_in(conn, "garmin_refresh_token").ok(),
+            client_id: secret_in(conn, "garmin_client_id")?,
+            expires_at: secret_in(conn, "garmin_token_expires_at")
+                .ok()
+                .and_then(|s| chrono::DateTime::parse_from_rfc3339(&s).ok())
+                .map(|d| d.with_timezone(&chrono::Utc)),
+        },
+    ))
 }
 
 /// Baut den Connector zur Quelle inkl. Credentials aus dem SecretStore.
 fn build_connector(conn: &rusqlite::Connection, source: &str) -> Result<Box<dyn sportpult_sync::Connector>, String> {
     use sportpult_connectors::concept2::Concept2Connector;
-    use sportpult_connectors::garmin::GarminConnector;
     use sportpult_connectors::http::UreqClient;
     use sportpult_connectors::strava::StravaConnector;
     match source {
-        "garmin" => Ok(Box::new(GarminConnector::new(
-            Box::new(UreqClient::new()),
-            secret_in(conn, "garmin_email")?,
-            Secret::new(secret_in(conn, "garmin_password")?),
-        ))),
+        "garmin" => Ok(Box::new(garmin_connector(conn)?)),
         "strava" => Ok(Box::new(StravaConnector::new(
             Box::new(UreqClient::new()),
             secret_in(conn, "strava_client_id")?,
@@ -337,16 +307,10 @@ fn build_connector(conn: &rusqlite::Connection, source: &str) -> Result<Box<dyn 
                 .and_then(|s| chrono::DateTime::parse_from_rfc3339(&s).ok())
                 .map(|d| d.with_timezone(&chrono::Utc)),
         ))),
-        "concept2" => Ok(Box::new(Concept2Connector::new(
+        "concept2" => Ok(Box::new(Concept2Connector::mit_token(
             Box::new(UreqClient::new()),
-            secret_in(conn, "concept2_client_id")?,
-            Secret::new(secret_in(conn, "concept2_client_secret")?),
-            secret_in(conn, "concept2_access_token").ok(),
-            Some(secret_in(conn, "concept2_refresh_token")?),
-            secret_in(conn, "concept2_token_expires_at")
-                .ok()
-                .and_then(|s| chrono::DateTime::parse_from_rfc3339(&s).ok())
-                .map(|d| d.with_timezone(&chrono::Utc)),
+            secret_in(conn, "concept2_personal_token")
+                .map_err(|_| "Concept2 ist noch nicht verbunden".to_string())?,
         ))),
         other => Err(format!("unbekannte Quelle: {}", other)),
     }
@@ -443,26 +407,47 @@ async fn chat_ask(app: AppHandle, input: String) -> Result<String, String> {
     .map_err(|e| e.to_string())?
 }
 
-/// Aktivitaeten als Liste fürs Frontend.
+/// Aktivitaeten fuer die Oberflaeche, neueste zuerst, mit aktueller Analyse.
+/// `sport` filtert auf die grobe Sportart, `id` auf eine einzelne Aktivitaet.
 #[tauri::command]
-fn activities_list(app: AppHandle, limit: i64) -> Result<serde_json::Value, String> {
+fn activities_list(
+    app: AppHandle,
+    limit: i64,
+    offset: Option<i64>,
+    sport: Option<String>,
+    id: Option<i64>,
+) -> Result<serde_json::Value, String> {
     let conn = state_conn(&app)?;
     let mut stmt = conn
         .prepare(
-            "SELECT id, start_time, sport_type, source_master, distance_m, duration_s, calories_kcal
-             FROM activity ORDER BY start_time DESC LIMIT ?1",
+            "SELECT a.id, a.start_time, a.sport_type, a.source_master, a.distance_m, a.duration_s, a.calories_kcal,
+                    a.name, a.avg_heart_rate, a.elevation_gain_m, a.source_sport,
+                    (SELECT COUNT(*) > 0 AND SUM(missing_since IS NULL) = 0 FROM activity_source_link l WHERE l.activity_id = a.id),
+                    (SELECT verdict FROM activity_analysis x WHERE x.activity_id = a.id AND x.superseded_by IS NULL ORDER BY x.id DESC LIMIT 1),
+                    (SELECT basis FROM activity_analysis x WHERE x.activity_id = a.id AND x.superseded_by IS NULL ORDER BY x.id DESC LIMIT 1)
+             FROM activity a WHERE (?3 IS NULL OR a.sport_type = ?3) AND (?4 IS NULL OR a.id = ?4)
+             ORDER BY a.start_time DESC LIMIT ?1 OFFSET ?2",
         )
         .map_err(|e| e.to_string())?;
     let rows: Vec<serde_json::Value> = stmt
-        .query_map([limit], |r| {
+        .query_map(rusqlite::params![limit.clamp(1, 500), offset.unwrap_or(0).max(0), sport, id], |r| {
+            let sport: String = r.get(2)?;
+            let genau: Option<String> = r.get(10)?;
             Ok(serde_json::json!({
                 "id": r.get::<_, i64>(0)?,
                 "start_time": r.get::<_, String>(1)?,
-                "sport_type": r.get::<_, String>(2)?,
+                "sport_name": sportpult_core::sportart::bezeichnung(&sport, genau.as_deref()),
+                "sport_type": sport,
                 "source_master": r.get::<_, String>(3)?,
                 "distance_m": r.get::<_, Option<f64>>(4)?,
                 "duration_s": r.get::<_, f64>(5)?,
                 "calories_kcal": r.get::<_, Option<f64>>(6)?,
+                "name": r.get::<_, Option<String>>(7)?,
+                "avg_heart_rate": r.get::<_, Option<i64>>(8)?,
+                "elevation_gain_m": r.get::<_, Option<f64>>(9)?,
+                "missing": r.get::<_, bool>(11)?,
+                "verdict": r.get::<_, Option<String>>(12)?,
+                "basis": r.get::<_, Option<String>>(13)?.and_then(|b| serde_json::from_str::<serde_json::Value>(&b).ok()),
             }))
         })
         .map_err(|e| e.to_string())?
@@ -538,7 +523,7 @@ fn review_resolve(app: AppHandle, id: i64, action: String) -> Result<bool, Strin
 }
 
 /// Startet den Hintergrund-Scheduler (automatischer Pull als Default:
-/// taeglich 30d-Sync + Insights, woechentlich 90d + Digest).
+/// taeglich 30 Tage + Insights, woechentlich alles + Digest).
 #[tauri::command]
 fn scheduler_start(app: AppHandle) -> Result<bool, String> {
     let state = app.state::<AppState>();
@@ -552,6 +537,7 @@ fn scheduler_start(app: AppHandle) -> Result<bool, String> {
     std::thread::spawn(move || {
         while !stop.load(Ordering::Relaxed) {
             run_scheduler_tick(&app2);
+            originale_starten(&app2);
             // alle 60 Minuten pruefen
             for _ in 0..60 {
                 if stop.load(Ordering::Relaxed) {
@@ -613,15 +599,18 @@ fn run_scheduler_tick(app: &AppHandle) {
     let _ = app.emit("scheduler", serde_json::json!({"jobs": format!("{:?}", jobs)}));
     let daily = jobs.contains(&scheduler::Job::DailySync);
     let weekly = jobs.contains(&scheduler::Job::WeeklyExtended);
+    let mut fehler = false;
     if daily || weekly {
         for source in ["garmin", "strava", "concept2"] {
             if source_configured(app, source) {
                 let app2 = app.clone();
                 let src = source.to_string();
-                let _ = std::thread::spawn(move || {
-                    let _ = run_sync(&app2, &src, weekly);
+                let ok = std::thread::spawn(move || {
+                    let zeitraum = if weekly { Zeitraum::Alles } else { Zeitraum::Tage30 };
+                    run_sync(&app2, &src, zeitraum).is_ok()
                 })
                 .join();
+                fehler |= !matches!(ok, Ok(true));
             }
         }
     }
@@ -644,6 +633,10 @@ fn run_scheduler_tick(app: &AppHandle) {
             }
         }
     }
+    // Nach einem Fehler (z. B. kein Internet) beim naechsten Tick noch einmal.
+    if fehler {
+        return;
+    }
     if let Ok(conn) = state_conn(app) {
         if daily {
             app_meta_set(&conn, "scheduler_last_daily", &now.to_rfc3339());
@@ -654,20 +647,432 @@ fn run_scheduler_tick(app: &AppHandle) {
     }
 }
 
-/// Ist eine Quelle eingerichtet? Garmin ueber Passwort, Strava/Concept2
-/// ueber ihr Refresh-Token (vorher galt "Garmin-Passwort gesetzt" fuer alle).
-fn source_configured(app: &AppHandle, source: &str) -> bool {
+/// Schluessel, an dem man erkennt, dass eine Quelle verbunden ist.
+fn verbindungs_schluessel(source: &str) -> &'static str {
     match source {
-        "garmin" => secret_value(app, "garmin_password").is_ok(),
-        other => secret_value(app, &format!("{}_refresh_token", other)).is_ok(),
+        "garmin" => "garmin_access_token",
+        "concept2" => "concept2_personal_token",
+        "claude" => "anthropic_api_key",
+        _ => "strava_refresh_token",
     }
 }
 
-/// Zeitplaner-Lauf einer Quelle: derselbe Ablauf wie sync_run (Tokens
-/// sichern, Vereinigung, Analyse, Push).
-fn run_sync(app: &AppHandle, source: &str, extended: bool) -> Result<(), String> {
+fn source_configured(app: &AppHandle, source: &str) -> bool {
+    secret_value(app, verbindungs_schluessel(source)).is_ok()
+}
+
+/// Ein Abgleich, von Hand oder vom Zeitplaner: Tokens sichern, Vereinigung,
+/// Analyse, Push.
+fn run_sync(app: &AppHandle, source: &str, zeitraum: Zeitraum) -> Result<serde_json::Value, String> {
+    let state = app.state::<AppState>();
+    let _nur_einer = state.sync_lock.lock().map_err(|e| e.to_string())?;
+    let _ = app.emit("sync-progress", serde_json::json!({"source": source, "phase": "start"}));
+    let ergebnis = eigene_verbindung(app).and_then(|conn| sync_pipeline(app, &conn, source, zeitraum));
+    let _ = app.emit(
+        "sync-progress",
+        serde_json::json!({"source": source, "phase": "done", "error": ergebnis.as_ref().err()}),
+    );
+    if source == "garmin" && ergebnis.is_ok() {
+        originale_starten(app);
+    }
+    ergebnis
+}
+
+fn daten_ordner(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    app.path().app_data_dir().map_err(|e| e.to_string())
+}
+
+/// Sichert fehlende Garmin-Originaldateien im Hintergrund, neueste zuerst.
+/// Laeuft in kleinen Paketen und gibt dazwischen den Abgleich frei. Nach einem
+/// Abbruch (Netz, Ratenlimit, App beendet) geht es beim naechsten Start weiter.
+fn originale_starten(app: &AppHandle) {
+    if !source_configured(app, "garmin") || app.state::<AppState>().originale_aktiv.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let fehler = loop {
+            match originale_paket(&app, 10) {
+                Ok(0) => break None,
+                Ok(_) => {
+                    let _ = app.emit("originale", serde_json::json!({"phase": "laeuft"}));
+                    std::thread::sleep(std::time::Duration::from_millis(500));
+                }
+                Err(e) => break Some(e),
+            }
+        };
+        app.state::<AppState>().originale_aktiv.store(false, Ordering::SeqCst);
+        let _ = app.emit("originale", serde_json::json!({"phase": "fertig", "error": fehler}));
+    });
+}
+
+/// Holt bis zu `n` Originaldateien. Liefert, wie viele bearbeitet wurden.
+fn originale_paket(app: &AppHandle, n: usize) -> Result<usize, String> {
+    let state = app.state::<AppState>();
+    let _nur_einer = state.sync_lock.lock().map_err(|e| e.to_string())?;
+    let conn = eigene_verbindung(app)?;
+    let offen: Vec<(String, String)> = conn
+        .prepare(
+            "SELECT l.external_id, substr(a.start_time, 1, 10) FROM activity_source_link l
+             JOIN activity a ON a.id = l.activity_id
+             LEFT JOIN original_file o ON o.source = l.source AND o.external_id = l.external_id
+             WHERE l.source = 'garmin' AND l.missing_since IS NULL AND o.external_id IS NULL
+             ORDER BY a.start_time DESC LIMIT ?1",
+        )
+        .and_then(|mut s| s.query_map([n as i64], |r| Ok((r.get(0)?, r.get(1)?)))?.collect())
+        .map_err(|e| e.to_string())?;
+    if offen.is_empty() {
+        return Ok(0);
+    }
+    let garmin = garmin_connector(&conn)?;
+    let basis = daten_ordner(app)?.join(sicherung::ORIGINALE);
+    let ergebnis = offen.iter().try_for_each(|(id, tag)| {
+        // Die ID landet im Dateinamen.
+        if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(format!("unerwartete Aktivitaets-ID: {id}"));
+        }
+        let daten = garmin.originaldatei(id).map_err(|e| e.to_string())?;
+        let relativ = format!("{}/{}_{}.zip", &tag[..4], tag, id);
+        if let Some(d) = &daten {
+            let ziel = basis.join(&relativ);
+            std::fs::create_dir_all(basis.join(&tag[..4])).map_err(|e| e.to_string())?;
+            let teil = ziel.with_extension("teil");
+            std::fs::write(&teil, d).map_err(|e| e.to_string())?;
+            std::fs::rename(&teil, &ziel).map_err(|e| e.to_string())?;
+        }
+        conn.execute(
+            "INSERT OR REPLACE INTO original_file (source, external_id, path, byte_size) VALUES ('garmin', ?1, ?2, ?3)",
+            rusqlite::params![id, daten.as_ref().map(|_| relativ), daten.as_ref().map(|d| d.len() as i64)],
+        )
+        .map_err(|e| e.to_string())?;
+        // Ruecksicht auf Garmins Ratenlimit
+        std::thread::sleep(std::time::Duration::from_millis(700));
+        Ok(())
+    });
+    persist_rotated(&conn, &garmin);
+    ergebnis.map(|_| offen.len())
+}
+
+/// Stand der Originaldateien fuer die Oberflaeche.
+#[tauri::command]
+fn originals_status(app: AppHandle) -> Result<serde_json::Value, String> {
+    let (gesamt, erledigt, dateien, bytes): (i64, i64, i64, i64) = state_conn(&app)?
+        .query_row(
+            "SELECT COUNT(*), COUNT(o.external_id), COUNT(o.path), COALESCE(SUM(o.byte_size), 0)
+             FROM activity_source_link l
+             LEFT JOIN original_file o ON o.source = l.source AND o.external_id = l.external_id
+             WHERE l.source = 'garmin'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({
+        "total": gesamt, "done": erledigt, "files": dateien, "bytes": bytes,
+        "running": app.state::<AppState>().originale_aktiv.load(Ordering::SeqCst),
+        "folder": daten_ordner(&app)?.display().to_string(),
+    }))
+}
+
+#[tauri::command]
+fn open_data_folder(app: AppHandle) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    let dir = daten_ordner(&app)?.display().to_string();
+    app.opener().open_path(dir, None::<&str>).map_err(|e| e.to_string())
+}
+
+/// Sichert alles in eine Datei an einem selbst gewaehlten Ort. Liefert Pfad und
+/// Groesse oder null, wenn der Nutzer abbricht.
+#[tauri::command]
+async fn backup_create(app: AppHandle) -> Result<Option<serde_json::Value>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    tauri::async_runtime::spawn_blocking(move || {
+        let name = format!("Sportpult-Sicherung-{}.zip", chrono::Local::now().format("%Y-%m-%d"));
+        let Some(ziel) = app
+            .dialog()
+            .file()
+            .set_title("Sicherung speichern")
+            .set_file_name(name)
+            .add_filter("ZIP-Datei", &["zip"])
+            .blocking_save_file()
+        else {
+            return Ok(None);
+        };
+        let ziel = ziel.into_path().map_err(|e| e.to_string())?;
+        // Waehrend der Sicherung kein Abgleich, damit Datenbank und Dateien passen.
+        let state = app.state::<AppState>();
+        let _nur_einer = state.sync_lock.lock().map_err(|e| e.to_string())?;
+        let conn = eigene_verbindung(&app)?;
+        let bytes = sicherung::schreiben(&conn, &daten_ordner(&app)?, &ziel)?;
+        app_meta_set(&conn, "last_backup", &chrono::Utc::now().to_rfc3339());
+        Ok(Some(serde_json::json!({"path": ziel.display().to_string(), "bytes": bytes})))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn backup_last(app: AppHandle) -> Result<Option<String>, String> {
+    Ok(app_meta_get(&*state_conn(&app)?, "last_backup"))
+}
+
+/// Persoenliche Bestleistungen aus dem aktuellen Datenstand.
+#[tauri::command]
+fn records_list(app: AppHandle) -> Result<Vec<sportpult_analysis::bestleistungen::Bestleistung>, String> {
+    sportpult_analysis::bestleistungen::berechnen(&*state_conn(&app)?).map_err(|e| e.to_string())
+}
+
+/// Entfernt eine Aktivitaet, die es in der Quelle nicht mehr gibt.
+#[tauri::command]
+async fn activity_remove(app: AppHandle, id: i64) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let _nur_einer = state.sync_lock.lock().map_err(|e| e.to_string())?;
+        let conn = eigene_verbindung(&app)?;
+        let basis = daten_ordner(&app)?.join(sicherung::ORIGINALE);
+        for datei in sportpult_sync::engine::entfernen(&conn, id).map_err(|e| e.to_string())? {
+            let _ = std::fs::remove_file(basis.join(datei));
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+const GARMIN_FENSTER: &str = "garmin-login";
+
+/// Oeffnet Garmins eigene Anmeldeseite in einem Fenster. Die App sieht weder
+/// E-Mail noch Passwort, nur das Ticket der Weiterleitung danach. Ergebnis per
+/// Event "garmin-connected" mit {ok, error}.
+#[tauri::command]
+async fn garmin_connect(app: AppHandle) -> Result<(), String> {
+    use sportpult_connectors::garmin;
+    if let Some(w) = app.get_webview_window(GARMIN_FENSTER) {
+        return w.set_focus().map_err(|e| e.to_string());
+    }
+    let url: tauri::Url = garmin::login_url().parse().map_err(|_| "Adresse ungueltig".to_string())?;
+    let app2 = app.clone();
+    let erledigt = AtomicBool::new(false);
+    tauri::WebviewWindowBuilder::new(&app, GARMIN_FENSTER, tauri::WebviewUrl::External(url))
+        .title("Bei Garmin anmelden")
+        .inner_size(560.0, 780.0)
+        .on_navigation(move |url| {
+            let Some(ticket) = garmin::ticket_aus_url(url.as_str()) else { return true };
+            // Ein Ticket gilt nur einmal: nicht laden, sondern selbst einloesen.
+            if !erledigt.swap(true, Ordering::Relaxed) {
+                let app = app2.clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    let r = garmin_abschliessen(&app, &ticket);
+                    if let Some(w) = app.get_webview_window(GARMIN_FENSTER) {
+                        let _ = w.close();
+                    }
+                    let _ = app.emit(
+                        "garmin-connected",
+                        serde_json::json!({"ok": r.is_ok(), "error": r.err()}),
+                    );
+                });
+            }
+            false
+        })
+        .build()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn garmin_abschliessen(app: &AppHandle, ticket: &str) -> Result<(), String> {
+    let http = sportpult_connectors::http::UreqClient::new();
+    let t = sportpult_connectors::garmin::ticket_einloesen(&http, ticket).map_err(|e| e.to_string())?;
     let conn = state_conn(app)?;
-    sync_pipeline(app, &conn, source, extended).map(|_| ())
+    let store = secrets::default_store(&conn);
+    let ablauf = t.expires_at.map(|e| e.to_rfc3339());
+    for (key, wert) in [
+        ("garmin_client_id", Some(t.client_id)),
+        ("garmin_refresh_token", t.refresh_token),
+        ("garmin_token_expires_at", ablauf),
+        ("garmin_access_token", Some(t.access_token)),
+    ] {
+        match wert {
+            Some(w) => store.set(key, &Secret::new(w)),
+            None => store.delete(key),
+        }
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Prueft den persoenlichen Concept2-Token und speichert ihn nur, wenn er gilt.
+#[tauri::command]
+async fn concept2_connect(app: AppHandle, token: String) -> Result<(), String> {
+    let token = token.trim().to_string();
+    if token.is_empty() {
+        return Err("Bitte den Token einfügen".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        sportpult_connectors::concept2::Concept2Connector::mit_token(
+            Box::new(sportpult_connectors::http::UreqClient::new()),
+            token.clone(),
+        )
+        .pruefen()
+        .map_err(|e| e.to_string())?;
+        let conn = state_conn(&app)?;
+        let store = secrets::default_store(&conn);
+        store.set("concept2_personal_token", &Secret::new(token)).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Zugang loeschen. Bereits geholte Trainingsdaten bleiben erhalten.
+#[tauri::command]
+async fn disconnect(app: AppHandle, source: String) -> Result<(), String> {
+    let keys: &[&str] = match source.as_str() {
+        "garmin" => &[
+            "garmin_access_token",
+            "garmin_refresh_token",
+            "garmin_token_expires_at",
+            "garmin_client_id",
+        ],
+        "concept2" => &["concept2_personal_token"],
+        "claude" => &["anthropic_api_key"],
+        _ => return Err("unbekannte Verbindung".into()),
+    };
+    let conn = state_conn(&app)?;
+    let store = secrets::default_store(&conn);
+    for k in keys {
+        store.delete(k).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Stand der Verbindungen fuer die Oberflaeche, ohne Secrets.
+#[tauri::command]
+async fn connections(app: AppHandle) -> Result<serde_json::Value, String> {
+    let conn = state_conn(&app)?;
+    let mut out = serde_json::Map::new();
+    for source in ["garmin", "concept2", "claude"] {
+        let verbunden = secret_in(&conn, verbindungs_schluessel(source)).is_ok();
+        let (erfolg, fehler, anzahl) = conn
+            .query_row(
+                "SELECT (SELECT last_success_at FROM sync_state WHERE source = ?1),
+                        (SELECT CASE WHEN last_success_at IS NULL OR last_error_at > last_success_at THEN last_error END
+                         FROM sync_state WHERE source = ?1),
+                        (SELECT COUNT(*) FROM activity_source_link WHERE source = ?1)",
+                [source],
+                |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, i64>(2)?)),
+            )
+            .map_err(|e| e.to_string())?;
+        out.insert(
+            source.into(),
+            serde_json::json!({"connected": verbunden, "last_success_at": erfolg, "last_error": fehler, "activities": anzahl}),
+        );
+    }
+    Ok(out.into())
+}
+
+/// Oeffnet eine der fest hinterlegten Seiten im Standardbrowser.
+#[tauri::command]
+fn open_link(app: AppHandle, ziel: String) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    let url = match ziel.as_str() {
+        "concept2" => "https://log.concept2.com/profile",
+        "claude-keys" => "https://platform.claude.com/settings/keys",
+        "claude" => "https://claude.ai/new",
+        _ => return Err("unbekanntes Ziel".into()),
+    };
+    app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn profile_get(app: AppHandle) -> Result<sportpult_plan::Trainingsprofil, String> {
+    sportpult_plan::profil::laden(&*state_conn(&app)?).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn profile_save(app: AppHandle, profile: sportpult_plan::Trainingsprofil) -> Result<(), String> {
+    sportpult_plan::profil::speichern(&*state_conn(&app)?, &profile).map_err(|e| e.to_string())
+}
+
+/// Umfang der letzten Wochen je Sportart.
+#[tauri::command]
+fn weeks_overview(app: AppHandle, weeks: i64) -> Result<Vec<sportpult_plan::wochen::Woche>, String> {
+    let heute = chrono::Local::now().date_naive();
+    sportpult_plan::wochen::uebersicht(&*state_conn(&app)?, heute, weeks.clamp(1, 104), false)
+        .map_err(|e| e.to_string())
+}
+
+/// Alle Planfassungen, neueste zuerst.
+#[tauri::command]
+fn plan_list(app: AppHandle) -> Result<Vec<sportpult_plan::fassungen::Fassung>, String> {
+    sportpult_plan::fassungen::alle(&*state_conn(&app)?).map_err(|e| e.to_string())
+}
+
+/// Rueckmeldung, auf Wunsch nur fuer eine Woche ("diese" oder "naechste").
+fn rueckmeldung(feedback: Option<String>, woche: Option<String>) -> Result<Option<String>, String> {
+    let Some(text) = feedback.filter(|f| !f.trim().is_empty()) else { return Ok(None) };
+    let montag = sportpult_plan::wochen::montag(chrono::Local::now().date_naive());
+    match woche.as_deref() {
+        None => Ok(Some(text)),
+        Some("diese") => Ok(Some(sportpult_plan::auftrag::nur_woche(montag, &text))),
+        Some("naechste") => Ok(Some(sportpult_plan::auftrag::nur_woche(montag + chrono::Duration::weeks(1), &text))),
+        Some(_) => Err("unbekannte Woche".into()),
+    }
+}
+
+/// Auftrag zum Kopieren nach claude.ai (ohne API-Key nutzbar).
+#[tauri::command]
+fn plan_prompt(app: AppHandle, feedback: Option<String>, week: Option<String>) -> Result<String, String> {
+    let feedback = rueckmeldung(feedback, week)?;
+    let heute = chrono::Local::now().date_naive();
+    sportpult_plan::auftrag::bauen(&*state_conn(&app)?, heute, feedback.as_deref())
+        .map(|a| sportpult_plan::auftrag::zum_kopieren(&a))
+        .map_err(|e| e.to_string())
+}
+
+/// Speichert eine eingefuegte oder von Hand geaenderte Fassung.
+#[tauri::command]
+fn plan_save(app: AppHandle, content: String, origin: String, feedback: Option<String>, week: Option<String>) -> Result<i64, String> {
+    let feedback = rueckmeldung(feedback, week)?;
+    if origin != "eingefuegt" && origin != "bearbeitet" {
+        return Err("Herkunft unbekannt".into());
+    }
+    sportpult_plan::fassungen::speichern(&*state_conn(&app)?, &content, &origin, feedback.as_deref())
+        .map_err(|e| e.to_string())
+}
+
+/// Erstellt den Plan direkt mit Claude oder passt ihn an die Rueckmeldung an.
+#[tauri::command]
+async fn plan_generate(app: AppHandle, feedback: Option<String>, week: Option<String>) -> Result<i64, String> {
+    let feedback = rueckmeldung(feedback, week)?;
+    // Verbindung vor dem Warten auf Claude wieder freigeben.
+    let (key, auftrag) = {
+        let conn = state_conn(&app)?;
+        let key = secret_in(&conn, "anthropic_api_key")
+            .map_err(|_| "Kein Claude-API-Key hinterlegt".to_string())?;
+        let heute = chrono::Local::now().date_naive();
+        let auftrag = sportpult_plan::auftrag::bauen(&conn, heute, feedback.as_deref())
+            .map_err(|e| e.to_string())?;
+        (key, auftrag)
+    };
+    let client = anthropic::Client::new(key).map_err(|e| e.to_string())?;
+    let plan = sportpult_plan::claude::plan_erstellen(&client, &auftrag)
+        .await
+        .map_err(|e| e.to_string())?;
+    let conn = state_conn(&app)?;
+    sportpult_plan::fassungen::speichern(&conn, &plan, "claude", feedback.as_deref())
+        .map_err(|e| e.to_string())
+}
+
+/// Legt den aktuellen Plan als Textdatei im Download-Ordner ab.
+#[tauri::command]
+fn plan_export(app: AppHandle) -> Result<String, String> {
+    let plan = sportpult_plan::fassungen::aktuelle(&*state_conn(&app)?)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Noch kein Plan vorhanden".to_string())?;
+    let dir = app.path().download_dir().map_err(|e| e.to_string())?;
+    let datei = dir.join(format!("Trainingsplan-Fassung-{}.txt", plan.id));
+    // BOM und CRLF, damit auch aeltere Windows-Programme Umlaute richtig zeigen.
+    std::fs::write(&datei, format!("\u{feff}{}\r\n", plan.content.replace('\n', "\r\n")))
+        .map_err(|e| e.to_string())?;
+    Ok(datei.display().to_string())
 }
 
 /// Startet den Telegram-Bot (Long-Polling) im Hintergrund.
@@ -795,6 +1200,8 @@ fn goal_set_status(app: AppHandle, id: i64, status: String) -> Result<bool, Stri
 
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             let path = db::default_db_path(&dir);
@@ -804,6 +1211,8 @@ pub fn run() {
                 db_path: path.display().to_string(),
                 scheduler_stop: Mutex::new(None),
                 telegram_stop: Mutex::new(None),
+                sync_lock: Mutex::new(()),
+                originale_aktiv: AtomicBool::new(false),
             });
             Ok(())
         })
@@ -812,9 +1221,25 @@ pub fn run() {
             secret_set,
             secret_is_set,
             sync_run,
-            sync_extended,
-            resync_range,
-            garmin_health_sync,
+            garmin_connect,
+            concept2_connect,
+            disconnect,
+            connections,
+            open_link,
+            profile_get,
+            profile_save,
+            weeks_overview,
+            plan_list,
+            plan_prompt,
+            plan_save,
+            plan_generate,
+            plan_export,
+            originals_status,
+            open_data_folder,
+            backup_create,
+            backup_last,
+            records_list,
+            activity_remove,
             merge_run,
             insights_run,
             insight_accept,

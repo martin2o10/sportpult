@@ -89,3 +89,19 @@ Dieses Protokoll ist die zentrale Uebergabe-Stelle fuer alle KI-Sessions, die an
 - Branch feature/analyse-ziele (Basis main nach PR #7/#8): (1) Neues Modul ziele.rs: Saisonziel = goals.type 'event' mit Datum, Zielzeit (metric time_s), Strecke und Wochenrahmen in config; Richtung = 'direction'. Ein vergangenes Saisonziel zaehlt nicht mehr. Speichern, Status, Liste fuer die UI. (2) bewertung.rs: Gut / Besser machen / Info, jeder Punkt mit Bezug und Quelle; Text fuer Telegram und UI, suggestions = Verbesserungen. (3) Evaluatoren: Laufumfang-Warnung >30 % in 2 Wochen, FIRST-Wochenstruktur, Anteil schneller als Zielpace, e1RM- und Wiederholungs-Bestwerte, Saetze je Muskelgruppe, Arbeit pro Schlag am Erg, eigener Wochenrahmen. Regeln und Quellen in docs/sportwissen.md, Abschnitt "Regeln der Analyse". (4) Tauri: goals_list, goal_save, goal_set_status; Push-Text "Analyse Lauf/Kraft/Erg". (5) UI: Abschnitte Analysen und Ziele. (6) Digest zeigt das Saisonziel.
 - Tests: 11 neue im analysis-Crate (ziele_bewertung.rs), alle bisherigen gruen.
 - Offen: Planbezug (welche Einheit war locker/hart gewollt) erst mit Trainingsplaenen; KI-Formulierung mit Claude (Issue #6); Pulszonen als Einstellung.
+
+### 2026-12-30, 09:57 UTC (Claude Code)
+- Neues erstes Ziel von Martin: auf kurzem Weg eine benutzbare Desktop-App. Umgesetzt auf Branch feature/erste-version.
+- **Garmin-Login neu (W4):** Der bisherige Login mit E-Mail und Passwort konnte nicht funktionieren (veraltete Endpunkte). Jetzt meldet sich der Nutzer in einem Fenster auf der echten Garmin-Seite an (inkl. MFA). Die App faengt nur das Service-Ticket der Weiterleitung ab und tauscht es gegen Access- und Refresh-Token. Referenz: python-garminconnect 0.3.23. Inoffiziell, **noch nicht mit einem echten Konto getestet**.
+- **Concept2:** persoenlicher Token aus dem Logbook statt client_id/secret, beim Verbinden geprueft.
+- **HTTP-Client:** 4xx/5xx kamen als Fehler statt als Antwort zurueck. Damit griffen Token-Erneuerung (401) und Warten (429) im echten Betrieb nie, nur in den Tests. Behoben.
+- **Historie:** Erster Abgleich, Knopf und woechentlicher Lauf gehen bei Garmin 10 Jahre zurueck, taeglich 30 Tage. Aenderungen in der Quelle loesen Update, neue Bewertung und neue Bestleistungen aus. In der Quelle Geloeschtes wird vermerkt (missing_since), nie automatisch entfernt. Vereinigung von O(n^2) auf Zeitfenster umgestellt.
+- **Originaldateien:** Garmin-ZIPs im Hintergrund in den Ordner originale (Tabelle original_file), in kleinen Paketen, nach Abbruch fortsetzbar.
+- **Sportarten:** source_sport haelt die genaue Bezeichnung (Gravel, Rennrad, Mountainbike, Yoga, SUP), Unbekanntes behaelt seinen Namen. Kraftsaetze kommen aus exerciseSets.
+- **Bestleistungen:** neues Modul bestleistungen.rs, bei jeder Abfrage aus dem Datenstand berechnet.
+- **Trainingsplan als Text:** neues Crate sportpult-plan (Profil, Auftrag, Fassungen, Claude ueber das offizielle Rust-SDK). Ohne API-Key per Kopieren und Einfuegen. Rueckmeldung ab jetzt oder nur fuer eine Woche. Strava-Daten gehen nie in den Auftrag.
+- **Datensicherung** als ZIP ohne Zugaenge. **UI** neu mit sechs Ansichten. **CI** baut den Windows-Installer (NSIS, nicht signiert).
+- Migrationen 0008 (training_plan_text) und 0009 (source_sport, missing_since, original_file).
+- Aus der UI genommen, Commands bleiben: Strava, Insights, Review, Wochen-Digest, Telegram, Chat (noch Mistral, Issue #6).
+- Bekannte Luecken: Die Endpunkte in GarminConnector::sync_health sind veraltet und werden nicht mehr aufgerufen. review_resolve 'merged' setzt nur den Status. Windows-Installer ist nicht signiert.
+- Naechster Schritt: erster echter Lauf mit Garmin und Concept2 durch Martin. Danach zweiter Meilenstein: Strava-Historie, Import von FIT-Dateien und Garmin-Export, Schlaf und Ruhepuls im Plan, Schuh-Kilometer, Chat auf Claude (#6).
