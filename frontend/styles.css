@@ -36,8 +36,12 @@ body {
 
 .marke {
   margin: 0 0.75rem 1.25rem;
-  font: 650 1.3rem/1.2 "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
-  color: #fff;
+}
+
+.marke img {
+  display: block;
+  width: 9.5rem;
+  height: auto;
 }
 
 .leiste a {
