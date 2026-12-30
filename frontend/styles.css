@@ -1,6 +1,9 @@
 :root {
   color-scheme: dark;
-  accent-color: var(--akzent);
+}
+
+[data-design="hell"] {
+  color-scheme: light;
 }
 
 * {
@@ -19,6 +22,7 @@ body {
   font: 1rem/1.5 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   background: var(--seite);
   color: var(--tinte);
+  accent-color: var(--akzent-text);
 }
 
 /* Leiste */
@@ -38,11 +42,13 @@ body {
   margin: 0 0.75rem 1.25rem;
 }
 
-.marke img {
+/* Das Logo ist einfarbig und bekommt seine Farbe vom Design. */
+.marke span {
   display: block;
-  width: 100%;
-  height: auto;
   max-width: 10.5rem;
+  aspect-ratio: 562 / 98;
+  background: var(--akzent-gross);
+  mask: url("logo.svg") center / contain no-repeat;
 }
 
 .leiste a {
@@ -53,13 +59,13 @@ body {
 }
 
 .leiste a:hover {
-  color: #fff;
+  color: var(--tinte);
 }
 
 .leiste a[aria-current] {
   background: var(--flaeche);
-  box-shadow: inset 3px 0 var(--akzent);
-  color: #fff;
+  box-shadow: inset 3px 0 var(--akzent-text);
+  color: var(--tinte);
 }
 
 .abgleich {
@@ -70,6 +76,11 @@ body {
 .abgleich button {
   width: 100%;
   font-weight: 600;
+}
+
+.abgleich button.leise {
+  margin-top: 0.75rem;
+  font-weight: 400;
 }
 
 .abgleich p {
@@ -175,7 +186,7 @@ button {
   font: inherit;
   font-size: 0.95rem;
   padding: 0.45rem 0.95rem;
-  border: 1px solid var(--akzent);
+  border: 1px solid var(--akzent-rand);
   border-radius: 6px;
   background: var(--akzent);
   color: var(--auf-akzent);
@@ -201,7 +212,7 @@ button.text {
   padding: 0;
   border: 0;
   background: none;
-  color: var(--akzent);
+  color: var(--akzent-text);
   text-decoration: underline;
   text-underline-offset: 0.15em;
 }
@@ -212,11 +223,11 @@ button:disabled {
 }
 
 main a {
-  color: var(--akzent);
+  color: var(--akzent-text);
 }
 
 :focus-visible {
-  outline: 2px solid var(--akzent);
+  outline: 2px solid var(--akzent-text);
   outline-offset: 2px;
 }
 
@@ -322,7 +333,7 @@ fieldset.wahl {
 .kennzahlen strong {
   display: block;
   font: 650 1.7rem/1.35 "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
-  color: var(--akzent);
+  color: var(--akzent-gross);
 }
 
 .kennzahlen .hinweis {
@@ -712,7 +723,7 @@ progress {
   width: 100%;
   max-width: 32rem;
   margin-top: 1rem;
-  accent-color: var(--akzent);
+  accent-color: var(--akzent-text);
 }
 
 .nur-vorlesen {
@@ -776,6 +787,7 @@ progress {
 }
 
 @media (forced-colors: active) {
+  .marke span,
   .punkt,
   .legende i,
   .art i,

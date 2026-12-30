@@ -36,7 +36,7 @@ jobs:
         with:
           node-version: 24
       - name: Syntax pruefen
-        run: node --check frontend/app.js && node --check frontend/teilen.js && node --check frontend/szenen.js
+        run: node --check frontend/app.js && node --check frontend/design.js && node --check frontend/teilen.js && node --check frontend/szenen.js
       - name: Zeitraeume der teilbaren Bilder pruefen
         run: TZ=Europe/Berlin node tests/teilen_check.mjs
 
