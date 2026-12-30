@@ -35,10 +35,10 @@ function rauschen(start) {
     return v[i & 255] * (1 - u) + v[(i + 1) & 255] * u;
   };
 }
-/// Schroffer Berggrat.
+/// Berggrat mit wenigen ruhigen Gipfeln.
 function grat(start, f) {
   const [n, m, k] = [0, 7, 13].map((d) => rauschen(start + d));
-  return (x) => 0.68 * (1 - Math.abs(2 * n(x * f) - 1)) + 0.2 * (1 - Math.abs(2 * m(x * f * 2.7) - 1)) + 0.09 * k(x * f * 8) + 0.03 * k(x * f * 21);
+  return (x) => 0.76 * (1 - Math.abs(2 * n(x * f) - 1) ** 1.15) + 0.2 * (1 - Math.abs(2 * m(x * f * 2.7) - 1)) + 0.03 * k(x * f * 6);
 }
 /// Sanfte Huegel.
 function huegel(start, f) {
@@ -134,13 +134,6 @@ function pinsel(c, W, H, p) {
     }
     c.fill();
   };
-  const wald = (hoehe, start, n, h, t) => {
-    const z = zufall(start);
-    for (let i = 0; i < n; i++) {
-      const x = z() * W;
-      tanne(x, hoehe(x) + 8, h * (0.6 + 0.7 * z()), ferne(t));
-    }
-  };
   const wasser = (y) => {
     c.fillStyle = verlauf(y, H, [0, mischen(p.unten, p.mitte, 0.25)], [0.35, mischen(p.mitte, p.oben, 0.3)], [1, p.nah]);
     c.fillRect(0, y, W, H - y);
@@ -161,12 +154,6 @@ function pinsel(c, W, H, p) {
     punkte.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y)));
     c.stroke();
   };
-  const vieleck = (punkte, fuell) => {
-    c.fillStyle = fuell;
-    c.beginPath();
-    punkte.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y)));
-    c.fill();
-  };
   /// Schattenriss: Nullpunkt an den Fuessen, eine Person ist rund 100 hoch.
   const figur = (x, y, s, malen, drehung = 0) => {
     c.save();
@@ -178,20 +165,20 @@ function pinsel(c, W, H, p) {
     c.restore();
   };
   const kopf = (x, y, r = 8) => kreis(x, y, r, p.nah);
-  return { verlauf, ferne, kasten, kreis, schein, sonne, flaeche, kette, tanne, wald, wasser, glanz, strich, vieleck, figur, kopf };
+  return { verlauf, kasten, kreis, schein, sonne, flaeche, kette, tanne, wasser, glanz, strich, figur, kopf };
 }
 
 // Je Motiv eine Funktion. `hor` ist der Horizont, `bis` die Oberkante der
 // Schrift am unteren Rand, `z` der Pinsel, `d` die Daten des Bildes.
 const SZENEN = {
   berge({ W, hor, z, d, s }) {
-    z.sonne(W * 0.72, hor - 190, 88);
-    z.kette(0.08, hor + 40, 300, s + 1, 3.1);
-    z.kette(0.3, hor + 120, 270, s + 2, 2.6);
-    z.wald(z.kette(0.47, hor + 230, 190, s + 5, 2.2), s, 46, 58, 0.58);
+    z.sonne(W * 0.72, hor - 175, 80);
+    z.kette(0.08, hor + 40, 270, s + 1, 2.4);
+    z.kette(0.3, hor + 130, 250, s + 2, 2.1);
+    z.kette(0.5, hor + 220, 170, s + 5, 1.8);
     const vorn = (x) => hor + 330 - 150 * Math.exp(-(((x - W * 0.3) / (W * 0.33)) ** 2)) - 10 * Math.sin(x / 70);
     z.flaeche(vorn);
-    for (const [x, h] of [[0.62, 150], [0.69, 205], [0.76, 165], [0.84, 250], [0.92, 190], [0.99, 270], [0.02, 190]]) z.tanne(W * x, vorn(W * x) + 34, h);
+    for (const [x, h] of [[0.8, 150], [0.87, 215], [0.95, 175]]) z.tanne(W * x, vorn(W * x) + 34, h);
     if (!d.figur) return;
     z.figur(W * 0.31, vorn(W * 0.31) + 4, 1.75, () => {
       z.kopf(11, -92);
@@ -204,10 +191,10 @@ const SZENEN = {
   },
 
   rad({ c, W, hor, z, s }) {
-    z.sonne(W * 0.3, hor - 150, 96);
-    z.kette(0.15, hor + 20, 170, s + 1, 2.4);
-    z.kette(0.34, hor + 110, 170, s + 2, 2, huegel);
-    z.wald(z.kette(0.55, hor + 200, 170, s + 4, 1.7, huegel), s, 14, 60, 0.62);
+    z.sonne(W * 0.3, hor - 140, 80);
+    z.kette(0.15, hor + 20, 160, s + 1, 2, huegel);
+    z.kette(0.34, hor + 110, 150, s + 2, 1.7, huegel);
+    z.kette(0.55, hor + 200, 150, s + 4, 1.4, huegel);
     const vorn = (x) => hor + 300 - 170 * (Math.max(x, 0) / W) ** 1.5 + 14 * Math.sin(x / 160);
     z.flaeche(vorn);
     for (const [x, h] of [[60, 150], [125, 110], [W - 60, 170]]) z.tanne(x, vorn(x) + 10, h);
@@ -231,9 +218,9 @@ const SZENEN = {
   },
 
   see({ c, W, hor, z, s, p, bis }, breite) {
-    z.sonne(W * 0.5, hor - 70, 120);
-    z.kette(0.22, hor + 30, 190, s + 1, 2.6);
-    z.wald(z.kette(0.5, hor + 20, 95, s + 3, 3), s, 40, 34, 0.55);
+    z.sonne(W * 0.5, hor - 70, 105);
+    z.kette(0.22, hor + 30, 170, s + 1, 2);
+    z.kette(0.5, hor + 16, 75, s + 3, 2.4);
     z.wasser(hor);
     z.glanz(W * 0.5, hor, 130, bis);
     const y = hor + 190;
@@ -280,15 +267,15 @@ const SZENEN = {
   /// Der Boden liegt so hoch, dass die Uebungen darunter Platz haben; die
   /// Hantel fuellt, was bis zu den Zahlen frei bleibt.
   kraft({ c, W, H, z, s, p, boden, zahlenBis }) {
-    const k = Math.min(1, (boden - zahlenBis - 30) / 356);
+    const k = Math.min(0.62, (boden - zahlenBis - 30) / 356);
     const mitte = boden - 178 * k;
-    z.sonne(W / 2, Math.max(boden - 260 * k, zahlenBis + 20 + 250 * k), 250 * k);
-    z.kette(0.3, boden - 60 * k, 210 * k, s + 1, 2.6);
+    z.sonne(W / 2, Math.max(boden - 215, zahlenBis + 195), Math.min(150, (boden - zahlenBis) / 2.6));
+    z.kette(0.3, boden - 60 * k, 190 * k, s + 1, 2);
     c.fillStyle = p.nah;
     c.fillRect(0, boden, W, H - boden);
     c.fillStyle = durchsichtig(p.unten, 0.35);
     c.fillRect(0, boden, W, 3);
-    const stange = 480 + 60 * k;
+    const stange = 520 * k;
     z.kasten(W / 2 - stange, mitte - 9 * k, 2 * stange, 18 * k, 9 * k, p.nah);
     for (const seite of [1, -1]) {
       const scheibe = (a, b, h, r, fuell = p.nah) => z.kasten(W / 2 + k * (seite > 0 ? a : -a - b), mitte - (k * h) / 2, k * b, k * h, k * r, fuell);
@@ -302,10 +289,10 @@ const SZENEN = {
   },
 
   yoga({ c, W, H, hor, z, s, p, bis }) {
-    z.sonne(W * 0.5, hor - 20, 235);
+    z.sonne(W * 0.5, hor - 30, 205);
     z.kette(0.2, hor + 40, 110, s + 1, 2, huegel);
     z.wasser(hor + 20);
-    z.glanz(W * 0.5, hor + 20, 200, bis);
+    z.glanz(W * 0.5, hor + 20, 180, bis);
     const y = hor + 230;
     c.fillStyle = p.nah;
     c.beginPath();
@@ -325,50 +312,61 @@ const SZENEN = {
     });
   },
 
-  /// Sieben Berge, je hoeher, desto laenger das Training an dem Tag.
   woche({ c, W, hor, z, d, s, p, story }) {
-    const B = W / 7;
+    const B = (W - 2 * RAND) / 7;
+    const mitte = (i) => RAND + B * (i + 0.5);
     const max = Math.max(...d.tage);
     const frei = d.tage.slice(1, 6);
-    z.sonne((W * (frei.indexOf(Math.min(...frei)) + 1.5)) / 7, hor - 200, 80);
-    z.kette(0.14, hor + 60, 220, s + 1, 2.8);
-    z.kette(0.3, hor + 150, 170, s + 2, 2.4);
+    z.sonne(mitte(frei.indexOf(Math.min(...frei)) + 1), hor - 170, 66);
+    z.kette(0.14, hor + 60, 170, s + 1, 1.9);
     const basis = hor + 262;
-    const n = rauschen(s);
-    const hell = mischen(p.unten, p.mitte, 0.35);
-    const dunkel = mischen(p.mitte, p.nah, 0.62);
     d.tage.map((t, i) => [t / max, i]).filter(([t]) => t).sort((a, b) => b[0] - a[0]).forEach(([t, i]) => {
-      const h = 110 + (story ? 440 : 350) * t;
-      const b = B * (0.75 + 0.55 * t);
-      const k = B * (i + 0.5) + (n(i * 3.3) - 0.5) * 24;
-      const links = [], rechts = [], kante = [];
-      for (let j = 0; j <= 14; j++) {
-        const f = j / 14;
-        const y = basis - h * (1 - f);
-        const innen = j && j < 14;
-        const w = innen ? (n(i * 20 + j * 1.7) - 0.5) * 60 * f : 0;
-        links.push([k - b * f + w, y]);
-        rechts.push([k + b * f + w, y]);
-        kante.unshift([k + (innen ? (n(i * 31 + j * 1.3) - 0.5) * j * 12 : 0) - j * 2, y]);
-      }
-      z.vieleck([...links, ...kante], z.verlauf(basis - h, basis, [0, mischen(dunkel, p.nah, 0.1)], [1, mischen(dunkel, p.nah, 0.75)]));
-      z.vieleck([...rechts, ...kante], z.verlauf(basis - h, basis, [0, hell], [1, mischen(hell, p.nah, 0.8)]));
+      const h = 90 + (story ? 420 : 330) * t;
+      const b = B * (0.8 + 0.5 * t);
+      const x = mitte(i);
+      const y = basis - h;
+      // Flanke von der Spitze zum Fuss, leicht geschwungen.
+      const flanke = (m) => c.bezierCurveTo(x + m * b * 0.2, y + h * 0.24, x + m * b * 0.5, basis - h * 0.3, x + m * b, basis);
+      const zurueck = (m) => c.bezierCurveTo(x + m * b * 0.5, basis - h * 0.3, x + m * b * 0.2, y + h * 0.24, x, y);
+      const umriss = () => {
+        c.beginPath();
+        c.moveTo(x, y);
+        flanke(1);
+        c.lineTo(x - b, basis);
+        zurueck(-1);
+      };
+      const grund = mischen(p.mitte, p.nah, 0.5);
+      c.fillStyle = z.verlauf(y, basis, [0, grund], [1, mischen(grund, p.nah, 0.75)]);
+      umriss();
+      c.fill();
+      const hell = mischen(p.unten, p.mitte, 0.4);
+      c.fillStyle = z.verlauf(y, basis, [0, hell], [1, mischen(hell, p.nah, 0.8)]);
+      c.beginPath();
+      c.moveTo(x, y);
+      flanke(1);
+      c.lineTo(x + b * 0.1, basis);
+      c.bezierCurveTo(x - b * 0.22, basis - h * 0.3, x + b * 0.14, basis - h * 0.6, x, y);
+      c.fill();
+      c.save();
+      umriss();
+      c.clip();
       const sh = h * 0.2;
-      const r = b * 0.235;
-      z.vieleck([[0, 0], [0.98, 1], [0.55, 0.72], [0.2, 1.12], [-0.25, 0.75], [-0.6, 1.05], [-0.98, 1]].map(([x, y]) => [k + r * x, basis - h + sh * y]), p.sonne);
+      c.fillStyle = p.sonne;
+      c.beginPath();
+      c.moveTo(x - b, y - 2);
+      c.lineTo(x + b, y - 2);
+      c.lineTo(x + b, y + sh);
+      c.bezierCurveTo(x + b * 0.2, y + sh * 0.6, x + b * 0.12, y + sh * 1.5, x, y + sh * 0.95);
+      c.bezierCurveTo(x - b * 0.1, y + sh * 0.5, x - b * 0.14, y + sh * 1.3, x - b, y + sh);
+      c.fill();
+      c.restore();
     });
-    const vorn = (x) => basis - 14 - 16 * n(x / 170);
-    z.flaeche(vorn);
-    const r = zufall(s);
-    for (let i = 0; i < 34; i++) {
-      const x = r() * W;
-      z.tanne(x, vorn(x) + 8, 30 + r() * 50);
-    }
-    c.font = schrift(34, true);
+    z.flaeche((x) => basis - 12 - 8 * Math.sin(x / 210), p.nah);
+    c.font = schrift(32, true);
     c.textAlign = 'center';
     d.tage.forEach((t, i) => {
-      c.fillStyle = t ? p.tinte : durchsichtig(p.tinte, 0.45);
-      c.fillText(['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'][i], B * (i + 0.5), basis + 70);
+      c.fillStyle = t ? p.tinte : durchsichtig(p.tinte, 0.4);
+      c.fillText(['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'][i], mitte(i), basis + 66);
     });
   },
 
@@ -386,14 +384,14 @@ const SZENEN = {
       const k = i + d.erster;
       const x = W / 2 + ((k % 7) - 3) * breit;
       const y = (story ? 800 : 590) + Math.floor(k / 7) * hoch;
-      if (!t) return z.kreis(x, y, 5, durchsichtig(p.tinte, 0.35));
-      const g = 15 + 27 * Math.sqrt(t / max);
-      z.schein(x, y, g * 0.7, g * 2, 0.45);
+      if (!t) return z.kreis(x, y, 4, durchsichtig(p.tinte, 0.3));
+      const g = 7 + 22 * (t / max);
+      z.schein(x, y, g * 0.8, g * 1.6, 0.25);
       z.kreis(x, y, g, t === max ? p.akzent : p.sonne);
     });
     const y = H - (story ? 500 : 230);
     z.kette(0.45, y + 20, 150, s + 1, 2.8);
-    z.wald(z.kette(0.7, y + 80, 110, s + 2, 2.3), s, 40, 50, 0.75);
+    z.kette(0.7, y + 80, 110, s + 2, 1.8);
     z.flaeche((x) => y + 20 - 24 * Math.sin(x / 300));
   },
 
@@ -584,6 +582,6 @@ function zeichneBild(canvas, W, H, p, d) {
   if (d.fuss) {
     const px = Math.max(28, Math.min(36, (36 * (innen - rechts)) / misst(d.fuss, 36, true)));
     misst('', px, true);
-    text(umbruch(c, d.fuss, innen - rechts + 1, 1)[0], M, u, px, { fett: true, fuell: p.akzent });
+    text(umbruch(c, d.fuss, innen - rechts + 1, 1)[0], M, u, px * 0.92, { fuell: durchsichtig(p.tinte, 0.85) });
   }
 }

@@ -127,3 +127,6 @@ Dieses Protokoll ist die zentrale Uebergabe-Stelle fuer alle KI-Sessions, die an
 ### 2026-12-30, 19:04 UTC (Claude Code)
 - Martin moechte zwischen dunklem und hellem Design umstellen koennen. Branch feature/hell-dunkel, Version 0.2.2. Knopf unten im Menue, Voreinstellung bleibt Dunkel, die Wahl liegt im localStorage (frontend/design.js) und stellt auch die Titelleiste um.
 - Das helle Design ueberschreibt die Farben in farben.css erst am <body>. cssFarbe() in teilen.js liest vom <html>, darum bleiben die Teilen-Bilder in beiden Designs gleich.
+
+### 2026-12-30, 19:25 UTC (Claude Code)
+- Teilen-Bilder ruhiger, passend zum schlichten Logo (Martins Wahl per Karte, die Figuren bleiben). Branch feature/bilder-ruhiger, Version 0.2.3: glattere Berge und weniger Baeume, Woche mit geschwungenen Gipfeln, kleinere Monde und Hantel, Datum weiss statt gold. Nur frontend/szenen.js.
