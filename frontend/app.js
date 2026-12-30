@@ -175,10 +175,11 @@ async function ladeUebersicht() {
   ]);
   zeigeSchritte(ziele, profil, plaene);
   zeigeCountdown(ziele);
+  zeigeDieseWoche(wochen[wochen.length - 1], profil);
   zeigeWochen(wochen);
   const box = $('#letzte');
   box.textContent = '';
-  if (letzte.length) box.append(einheitKopf(letzte[0]), analyse(letzte[0]));
+  if (letzte.length) box.append(...einheitGross(letzte[0]), analyse(letzte[0]));
   else box.append(el('p', { className: 'hinweis' }, 'Noch keine Aktivitäten geladen.'));
 }
 
@@ -204,13 +205,25 @@ function zeigeCountdown(ziele) {
   const box = $('#countdown');
   box.textContent = '';
   const heute = new Date().setHours(0, 0, 0, 0);
-  for (const z of ziele) {
+  const nachDatum = [...ziele].sort((a, b) => (a.target_date || '').localeCompare(b.target_date || ''));
+  for (const z of nachDatum) {
     if (z.status !== 'active' || !z.target_date) continue;
     const tage = Math.round((new Date(z.target_date + 'T00:00') - heute) / 864e5);
     if (tage < 0) continue;
     const wert = tage >= 21 ? [Math.floor(tage / 7), 'Wochen'] : [tage, tage === 1 ? 'Tag' : 'Tage'];
-    box.append(el('p', {}, el('strong', {}, String(wert[0])), el('span', {}, `${wert[1]} bis ${z.title}`, el('small', {}, datum(z.target_date + 'T00:00')))));
+    box.append(el('strong', {}, wert.join(' ')), el('p', { className: 'hinweis' }, `${z.title}, ${datum(z.target_date + 'T00:00')}`));
   }
+  if (!box.children.length) box.append(el('p', { className: 'hinweis' }, 'Kein Ziel mit Datum. ', el('a', { href: '#ziele' }, 'Ziel eintragen')));
+}
+
+function zeigeDieseWoche(woche, profil) {
+  const { stunden_von: von, stunden_bis: bis } = profil;
+  const h = (n) => zahl(n, n % 1 ? 1 : 0);
+  const ziel = von && bis && von !== bis ? `${h(von)} bis ${h(bis)}` : von || bis ? h(von || bis) : '';
+  $('#diese-woche').replaceChildren(
+    el('strong', {}, zahl((woche?.dauer_s || 0) / 3600, 1) + ' h'),
+    ...(ziel ? [el('p', { className: 'hinweis' }, `Ziel ${ziel} h`)] : []),
+  );
 }
 
 function zeigeWochen(wochen) {
@@ -227,7 +240,7 @@ function zeigeWochen(wochen) {
   });
   const benutzt = SPORT.filter(([s]) => gruppen.some((g) => g[s]));
 
-  const B = 720, H = 220, links = 34, unten = 24, oben = 18;
+  const B = 880, H = 190, balken = 32, links = 34, unten = 24, oben = 18;
   const max = Math.max(...wochen.map((w) => w.dauer_s / 3600));
   const schritt = [0.5, 1, 2, 5, 10, 20].find((s) => max / s <= 5) || 50;
   const decke = Math.ceil(max / schritt) * schritt;
@@ -241,7 +254,7 @@ function zeigeWochen(wochen) {
     );
   }
   wochen.forEach((w, i) => {
-    const x = links + i * breite + (breite - 24) / 2;
+    const x = links + i * breite + (breite - balken) / 2;
     let summe = 0;
     const teile = SPORT.filter(([s]) => gruppen[i][s]);
     teile.forEach(([s], n) => {
@@ -253,11 +266,11 @@ function zeigeWochen(wochen) {
       const r = oberste ? Math.min(4, hoehe) : 0;
       bild.append(svg('path', {
         class: 'f-' + s,
-        d: `M${x},${von}V${top + r}Q${x},${top} ${x + r},${top}H${x + 24 - r}Q${x + 24},${top} ${x + 24},${top + r}V${von}Z`,
+        d: `M${x},${von}V${top + r}Q${x},${top} ${x + r},${top}H${x + balken - r}Q${x + balken},${top} ${x + balken},${top + r}V${von}Z`,
       }));
     });
-    if (i % 2 === 1) bild.append(svg('text', { x: x + 12, y: H - 6, 'text-anchor': 'middle' }, w.montag.slice(8) + '.' + w.montag.slice(5, 7) + '.'));
-    if (i === wochen.length - 1 && summe) bild.append(svg('text', { x: x + 12, y: y(summe) - 6, 'text-anchor': 'middle', class: 'wert' }, zahl(summe, 1) + ' h'));
+    if (i % 2 === 1) bild.append(svg('text', { x: x + balken / 2, y: H - 6, 'text-anchor': 'middle' }, w.montag.slice(8) + '.' + w.montag.slice(5, 7) + '.'));
+    if (i === wochen.length - 1 && summe) bild.append(svg('text', { x: x + balken / 2, y: y(summe) - 6, 'text-anchor': 'middle', class: 'wert' }, zahl(summe, 1) + ' h'));
     const feld = svg('rect', { x: links + i * breite, y: 0, width: breite, height: H - unten, class: 'treffer', tabindex: 0, 'aria-label': wochenText(w).join(', ') });
     const zeigen = () => zeigeTooltip(feld, wochenText(w));
     feld.addEventListener('pointerenter', zeigen);
@@ -310,6 +323,24 @@ function werte(a) {
     a.avg_heart_rate ? 'Puls ' + a.avg_heart_rate : '',
     a.calories_kcal ? zahl(a.calories_kcal) + ' kcal' : '',
   ].filter(Boolean);
+}
+
+/// Grosse Darstellung fuer die Startseite, hoechstens vier Messwerte.
+function einheitGross(a) {
+  const min = Math.round(a.duration_s / 60);
+  const messwerte = [
+    a.distance_m ? [km(a.distance_m).replace(' km', ''), 'km'] : null,
+    min < 60 ? [String(min), 'Minuten'] : [dauer(a.duration_s).replace(' h', ''), 'Stunden'],
+    a.elevation_gain_m >= 1 ? [zahl(a.elevation_gain_m), 'Höhenmeter'] : null,
+    a.avg_heart_rate ? [String(a.avg_heart_rate), 'Puls'] : null,
+    a.calories_kcal ? [zahl(a.calories_kcal), 'kcal'] : null,
+  ].filter(Boolean).slice(0, 4);
+  const eigenerName = a.name && a.name !== a.sport_name;
+  return [
+    el('p', { className: 'titel' }, eigenerName ? a.name : a.sport_name),
+    el('p', { className: 'hinweis art' }, el('i', { className: 'b-' + farbgruppe(a.sport_type) }), (eigenerName ? a.sport_name + ', ' : '') + datumLang(a.start_time)),
+    el('dl', { className: 'messwerte' }, ...messwerte.map(([wert, einheit]) => el('div', {}, el('dt', {}, einheit), el('dd', {}, wert)))),
+  ];
 }
 
 function einheitKopf(a) {
