@@ -4,12 +4,13 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Sportpult</title>
+    <script src="design.js"></script>
     <link rel="stylesheet" href="farben.css" />
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
     <nav class="leiste" aria-label="Bereiche">
-      <p class="marke"><img src="logo.svg" alt="Sportpult" width="562" height="98" /></p>
+      <p class="marke"><span role="img" aria-label="Sportpult"></span></p>
       <a href="#uebersicht">Übersicht</a>
       <a href="#aktivitaeten">Aktivitäten</a>
       <a href="#bestleistungen">Bestleistungen</a>
@@ -20,6 +21,7 @@
       <div class="abgleich">
         <button id="btn-abgleich">Abgleichen</button>
         <p id="abgleich-text" role="status" aria-live="polite"></p>
+        <button id="btn-design" class="leise"></button>
       </div>
     </nav>
 

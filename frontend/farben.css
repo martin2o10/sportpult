@@ -1,6 +1,8 @@
 /* Farben von Sportpult, einzige Stelle dafuer. Die Oberflaeche nutzt sie per
    var(--name), die Teilen-Bilder per cssFarbe('name') in teilen.js.
-   Nur die Fensterfarbe beim Start steht noch einmal in tauri.conf.json. */
+   Nur die Fensterfarbe beim Start steht noch einmal in tauri.conf.json.
+   :root ist das dunkle Design. Das helle ueberschreibt die Werte erst am <body>.
+   cssFarbe() liest vom <html>, darum bleiben die Teilen-Bilder immer dunkel. */
 :root {
   --seite: #0b0916;
   --flaeche: #141026;
@@ -11,6 +13,9 @@
   --leise: #a39dbd;
   --akzent: #f4c66a;
   --auf-akzent: #0b0916;
+  --akzent-rand: #f4c66a;
+  --akzent-text: #f4c66a;
+  --akzent-gross: #f4c66a;
   --gut: #63c98a;
   --warnung: #f29a72;
 
@@ -28,4 +33,29 @@
   --himmel-mitte: #573a7c;
   --himmel-unten: #f2be72;
   --sonne: #fff1d4;
+}
+
+[data-design="hell"] body {
+  --seite: #f6f4fb;
+  --flaeche: #ffffff;
+  --leiste: #eae6f5;
+  --linie: #d9d3ea;
+  --rand: #857da3;
+  --tinte: #17122b;
+  --leise: #5f587a;
+  --akzent-rand: #c08a1e;
+  /* Gold als Schrift braucht auf Hell einen dunkleren Ton, Logo und grosse
+     Zahlen duerfen etwas heller sein. */
+  --akzent-text: #7f5600;
+  --akzent-gross: #a06c00;
+  --gut: #1a7340;
+  --warnung: #a8390f;
+
+  --running: #c68704;
+  --cycling: #5b53e6;
+  --rowing: #07a4a4;
+  --strength: #d02b31;
+  --yoga: #b02aa8;
+  --sup: #14772e;
+  --other: #6b6872;
 }

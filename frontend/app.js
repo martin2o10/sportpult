@@ -769,6 +769,12 @@ window.addEventListener('DOMContentLoaded', async () => {
     const t = $('#wochen .rollen');
     if (t) t.hidden = !an;
   };
+  const designKnopf = () => ($('#btn-design').textContent = istHell() ? 'Dunkles Design' : 'Helles Design');
+  designKnopf();
+  $('#btn-design').onclick = () => {
+    setzeDesign(!istHell());
+    designKnopf();
+  };
   window.addEventListener('hashchange', zeigeAnsicht);
 
   const { listen } = window.__TAURI__.event;

@@ -123,3 +123,7 @@ Dieses Protokoll ist die zentrale Uebergabe-Stelle fuer alle KI-Sessions, die an
 - Werte je Sportart hat Martin gewaehlt: Laufen und Rad km, Zeit, Tempo, Hoehenmeter; Rudern km, Zeit, Tempo, Schlagfrequenz; Kraft Gesamtzeit und Uebungen mit Saetzen und Wiederholungen (Gewicht zuschaltbar, anfangs aus); Yoga Minuten und Mal pro Woche/Monat; SUP km und Zeit; Zeitraeume Stunden, Einheiten, km, Hoehenmeter, Sportarten. Bestleistungen erscheinen zusaetzlich.
 - share_activity liefert dafuer Schlagfrequenz, Haeufigkeit und Kraftsaetze; das Diagramm der letzten zehn Einheiten entfaellt.
 - Neues Logo "S im P" (von Martin gewaehlt) ersetzt "Pult", Branch feature/logo-sp, Version 0.2.1: frontend/logo.svg im Menue und auf den Teilen-Bildern, rundes App-Symbol aus src-tauri/icons/icon.svg.
+
+### 2026-12-30, 19:04 UTC (Claude Code)
+- Martin moechte zwischen dunklem und hellem Design umstellen koennen. Branch feature/hell-dunkel, Version 0.2.2. Knopf unten im Menue, Voreinstellung bleibt Dunkel, die Wahl liegt im localStorage (frontend/design.js) und stellt auch die Titelleiste um.
+- Das helle Design ueberschreibt die Farben in farben.css erst am <body>. cssFarbe() in teilen.js liest vom <html>, darum bleiben die Teilen-Bilder in beiden Designs gleich.
