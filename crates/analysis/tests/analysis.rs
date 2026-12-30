@@ -125,10 +125,9 @@ fn erg_fortschritt_vergleicht_mit_letzter_einheit() {
     let res = engine.analyze(a2, now()).unwrap().unwrap();
 
     assert_eq!(res.kind, "erg");
-    assert!(res.verdict.contains("200 W"), "Verdict: {}", res.verdict);
-    assert!(res.verdict.contains("+20 W"), "Delta zur Vorwoche fehlt: {}", res.verdict);
+    assert!(res.verdict.contains("Das sind 200 Watt nach zuvor 180."), "{}", res.verdict);
     assert_eq!(res.basis["previous_splits_500m_s"][0], 140.0);
-    assert!(res.verdict.contains("8,0 s schneller"), "Split-Vergleich fehlt: {}", res.verdict);
+    assert!(res.verdict.contains("8,0 Sekunden pro 500 m schneller als bei deiner letzten ähnlichen Einheit"), "Split-Vergleich fehlt: {}", res.verdict);
     assert_eq!(res.basis["technik_quelle"], "nur PM5-Bluetooth");
 }
 
@@ -152,16 +151,16 @@ fn erg_pace_streuung_aus_logbook_schlagdaten() {
         .unwrap();
     }
     let res = AnalysisEngine::new(&conn).analyze(a1, now()).unwrap().unwrap();
-    assert!(res.verdict.contains("Pace-Streuung 2,0 s/500 m ueber 40 Schlaege."), "Verdict: {}", res.verdict);
+    assert!(res.verdict.contains("im Mittel um 2,0 Sekunden pro 500 m"), "Verdict: {}", res.verdict);
     // keine unbelegte Wertung der Streuung
-    assert!(!res.verdict.contains("gleichmaessig"), "Verdict: {}", res.verdict);
-    assert!(!res.verdict.contains("Zuglaenge"), "keine Technikwerte ohne PM5-Quelle: {}", res.verdict);
+    assert!(!res.verdict.contains("gleichmäßig"), "Verdict: {}", res.verdict);
+    assert!(!res.verdict.contains("Zuglänge"), "keine Technikwerte ohne PM5-Quelle: {}", res.verdict);
 }
 
 #[test]
 fn erg_technikwerte_ohne_absolute_zielbereiche() {
     let conn = db::open_in_memory().unwrap();
-    let a1 = insert_activity(&conn, 1, "2026-12-10T08:00:00Z", "rowing", Some(2000.0));
+    insert_activity(&conn, 1, "2026-12-10T08:00:00Z", "rowing", Some(2000.0));
     let a2 = insert_activity(&conn, 2, "2026-12-14T08:00:00Z", "rowing", Some(2000.0));
     // a1: Peak-Position 38 % (unter 40-45 %), Zuglaenge 130 cm, Kraft 400 N
     conn.execute(
@@ -181,14 +180,14 @@ fn erg_technikwerte_ohne_absolute_zielbereiche() {
     let engine = AnalysisEngine::new(&conn);
     let res = engine.analyze(a2, now()).unwrap().unwrap();
 
-    assert!(res.verdict.contains("Peak-Position 42,0 %"), "{}", res.verdict);
-    assert!(res.verdict.contains("Zuglaenge 140,0 cm"), "{}", res.verdict);
+    assert!(res.verdict.contains("nach 42 % des Zugs"), "{}", res.verdict);
+    assert!(res.verdict.contains("Zuglänge lag bei 140 cm"), "{}", res.verdict);
     // Faktencheck 20.12.2026: keine Zielbereiche ohne Quelle
     assert!(!res.verdict.contains("Zielbereich"), "{}", res.verdict);
     assert!(!res.verdict.contains("Referenzbereich"), "{}", res.verdict);
     assert!(!res.verdict.contains("Kleshnev"), "{}", res.verdict);
-    assert!(res.verdict.contains("Spitzenkraft 430 N"), "{}", res.verdict);
-    assert!(res.verdict.contains("+30 N"), "Kraft-Delta fehlt: {}", res.verdict);
+    assert!(res.verdict.contains("Zugkraft lag bei 430 Newton"), "{}", res.verdict);
+    assert!(res.verdict.contains("zuvor bei 400"), "Kraft-Vergleich fehlt: {}", res.verdict);
     assert_eq!(res.basis["peak_force_position_pct"], 42.0);
 }
 
@@ -276,7 +275,7 @@ fn regelbasiert_vollstaendig_ohne_mistral_key() {
     let engine = AnalysisEngine::new(&conn);
     let res = engine.analyze(id, now()).unwrap().unwrap();
 
-    assert!(res.verdict.contains("Zielbezug"), "Ziel fehlt: {}", res.verdict);
+    assert!(res.verdict.contains("Deine Ziele"), "Ziel fehlt: {}", res.verdict);
     assert!(res.verdict.contains("Langstrecken-Trailrunning"));
     // Basis ist valides JSON mit Zahlen
     assert!(res.basis.is_object());
@@ -300,7 +299,7 @@ fn lauf_pace_in_minuten_pro_km() {
     let id = insert_activity(&conn, 1, "2026-12-14T08:00:00Z", "running", Some(5000.0));
     conn.execute("UPDATE activity SET duration_s = 1500 WHERE id = ?1", params![id]).unwrap();
     let res = AnalysisEngine::new(&conn).analyze(id, now()).unwrap().unwrap();
-    assert!(res.verdict.contains("Schnitt 5:00 min/km"), "Verdict: {}", res.verdict);
+    assert!(res.verdict.contains("im Schnitt 5:00 pro km"), "Verdict: {}", res.verdict);
     assert_eq!(res.basis["pace_min_per_km"], "5:00");
     assert_eq!(res.basis["pace_s_per_km"], 300.0);
 
@@ -331,8 +330,8 @@ fn erg_vergleicht_nur_mit_aehnlichen_einheiten() {
     )
     .unwrap();
     let res = AnalysisEngine::new(&conn).analyze(a2, now()).unwrap().unwrap();
-    assert!(res.verdict.contains("Keine vergleichbare fruehere Einheit"), "Verdict: {}", res.verdict);
+    assert!(res.verdict.contains("keine ähnliche Einheit zum Vergleichen"), "Verdict: {}", res.verdict);
     assert!(!res.verdict.contains("langsamer"), "lockere Einheit darf nicht gegen Test verglichen werden: {}", res.verdict);
-    assert!(!res.verdict.contains("W zur mittleren Leistung"), "Verdict: {}", res.verdict);
+    assert!(!res.verdict.contains("Watt nach zuvor"), "Verdict: {}", res.verdict);
     assert_eq!(res.basis["previous_splits_500m_s"].as_array().unwrap().len(), 0);
 }

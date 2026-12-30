@@ -11,6 +11,7 @@ use sportpult_core::secrets::Secret;
 use sportpult_connectors::zugang;
 use tauri::{AppHandle, Emitter, Manager};
 
+mod ansichten;
 mod scheduler;
 mod sicherung;
 
@@ -382,53 +383,14 @@ async fn chat_ask(app: AppHandle, input: String) -> Result<String, String> {
     .map_err(|e| e.to_string())?
 }
 
-/// Aktivitaeten fuer die Oberflaeche, neueste zuerst, mit aktueller Analyse.
-/// `sport` filtert auf die grobe Sportart, `id` auf eine einzelne Aktivitaet.
+/// Aktivitaeten mit Suche und Filtern, dazu Anzahl und Summen aller Treffer.
 #[tauri::command]
-fn activities_list(
-    app: AppHandle,
-    limit: i64,
-    offset: Option<i64>,
-    sport: Option<String>,
-    id: Option<i64>,
-) -> Result<serde_json::Value, String> {
-    let conn = state_conn(&app)?;
-    let mut stmt = conn
-        .prepare(
-            "SELECT a.id, a.start_time, a.sport_type, a.source_master, a.distance_m, a.duration_s, a.calories_kcal,
-                    a.name, a.avg_heart_rate, a.elevation_gain_m, a.source_sport,
-                    (SELECT COUNT(*) > 0 AND SUM(missing_since IS NULL) = 0 FROM activity_source_link l WHERE l.activity_id = a.id),
-                    (SELECT verdict FROM activity_analysis x WHERE x.activity_id = a.id AND x.superseded_by IS NULL ORDER BY x.id DESC LIMIT 1),
-                    (SELECT basis FROM activity_analysis x WHERE x.activity_id = a.id AND x.superseded_by IS NULL ORDER BY x.id DESC LIMIT 1)
-             FROM activity a WHERE (?3 IS NULL OR a.sport_type = ?3) AND (?4 IS NULL OR a.id = ?4)
-             ORDER BY a.start_time DESC LIMIT ?1 OFFSET ?2",
-        )
-        .map_err(|e| e.to_string())?;
-    let rows: Vec<serde_json::Value> = stmt
-        .query_map(rusqlite::params![limit.clamp(1, 500), offset.unwrap_or(0).max(0), sport, id], |r| {
-            let sport: String = r.get(2)?;
-            let genau: Option<String> = r.get(10)?;
-            Ok(serde_json::json!({
-                "id": r.get::<_, i64>(0)?,
-                "start_time": r.get::<_, String>(1)?,
-                "sport_name": sportpult_core::sportart::bezeichnung(&sport, genau.as_deref()),
-                "sport_type": sport,
-                "source_master": r.get::<_, String>(3)?,
-                "distance_m": r.get::<_, Option<f64>>(4)?,
-                "duration_s": r.get::<_, f64>(5)?,
-                "calories_kcal": r.get::<_, Option<f64>>(6)?,
-                "name": r.get::<_, Option<String>>(7)?,
-                "avg_heart_rate": r.get::<_, Option<i64>>(8)?,
-                "elevation_gain_m": r.get::<_, Option<f64>>(9)?,
-                "missing": r.get::<_, bool>(11)?,
-                "verdict": r.get::<_, Option<String>>(12)?,
-                "basis": r.get::<_, Option<String>>(13)?.and_then(|b| serde_json::from_str::<serde_json::Value>(&b).ok()),
-            }))
-        })
-        .map_err(|e| e.to_string())?
-        .collect::<Result<_, _>>()
-        .map_err(|e| e.to_string())?;
-    Ok(serde_json::json!(rows))
+async fn activities_list(app: AppHandle, filter: sportpult_analysis::liste::Filter) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        sportpult_analysis::liste::suche(&eigene_verbindung(&app)?, &filter).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Sync-Status aller Quellen (ohne Secrets).
@@ -544,6 +506,8 @@ fn scheduler_start(app: AppHandle) -> Result<bool, String> {
     let app2 = app.clone();
     std::thread::spawn(move || {
         doppelte_aufraeumen(&app2);
+        ansichten::nach_update(&app2);
+        ansichten::dateien_auswerten(&app2);
         while !stop.load(Ordering::Relaxed) {
             run_scheduler_tick(&app2);
             originale_starten(&app2);
@@ -713,77 +677,55 @@ fn originale_starten(app: &AppHandle) {
                 Ok(0) => break None,
                 Ok(_) => {
                     let _ = app.emit("originale", serde_json::json!({"phase": "laeuft"}));
+                    ansichten::dateien_auswerten(&app);
                     std::thread::sleep(std::time::Duration::from_millis(500));
                 }
                 Err(e) => break Some(e),
             }
         };
+        ansichten::dateien_auswerten(&app);
+        // Der Grund bleibt gespeichert, damit ihn die Oberflaeche auch spaeter zeigt.
+        if let Ok(conn) = eigene_verbindung(&app) {
+            app_meta_set(&conn, ORIGINALE_FEHLER, fehler.as_deref().unwrap_or(""));
+        }
         app.state::<AppState>().originale_aktiv.store(false, Ordering::SeqCst);
-        let _ = app.emit("originale", serde_json::json!({"phase": "fertig", "error": fehler}));
+        let _ = app.emit("originale", serde_json::json!({"phase": "fertig"}));
     });
 }
+
+const ORIGINALE_FEHLER: &str = "originale_fehler";
 
 /// Holt bis zu `n` Originaldateien. Liefert, wie viele bearbeitet wurden.
 fn originale_paket(app: &AppHandle, n: usize) -> Result<usize, String> {
     let state = app.state::<AppState>();
     let _nur_einer = state.sync_lock.lock().unwrap_or_else(|e| e.into_inner());
     let conn = eigene_verbindung(app)?;
-    let offen: Vec<(String, String)> = conn
-        .prepare(
-            "SELECT l.external_id, substr(a.start_time, 1, 10) FROM activity_source_link l
-             JOIN activity a ON a.id = l.activity_id
-             LEFT JOIN original_file o ON o.source = l.source AND o.external_id = l.external_id
-             WHERE l.source = 'garmin' AND l.missing_since IS NULL AND o.external_id IS NULL
-             ORDER BY a.start_time DESC LIMIT ?1",
-        )
-        .and_then(|mut s| s.query_map([n as i64], |r| Ok((r.get(0)?, r.get(1)?)))?.collect())
-        .map_err(|e| e.to_string())?;
-    if offen.is_empty() {
-        return Ok(0);
-    }
     let garmin = garmin_connector(&conn)?;
     let basis = daten_ordner(app)?.join(sicherung::ORIGINALE);
-    let ergebnis = offen.iter().try_for_each(|(id, tag)| {
-        // Die ID landet im Dateinamen.
-        if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
-            return Err(format!("unerwartete Aktivitaets-ID: {id}"));
-        }
-        let daten = garmin.originaldatei(id).map_err(|e| e.to_string())?;
-        let relativ = format!("{}/{}_{}.zip", &tag[..4], tag, id);
-        if let Some(d) = &daten {
-            let ziel = basis.join(&relativ);
-            std::fs::create_dir_all(basis.join(&tag[..4])).map_err(|e| e.to_string())?;
-            let teil = ziel.with_extension("teil");
-            std::fs::write(&teil, d).map_err(|e| e.to_string())?;
-            std::fs::rename(&teil, &ziel).map_err(|e| e.to_string())?;
-        }
-        conn.execute(
-            "INSERT OR REPLACE INTO original_file (source, external_id, path, byte_size) VALUES ('garmin', ?1, ?2, ?3)",
-            rusqlite::params![id, daten.as_ref().map(|_| relativ), daten.as_ref().map(|d| d.len() as i64)],
-        )
-        .map_err(|e| e.to_string())?;
-        // Ruecksicht auf Garmins Ratenlimit
-        std::thread::sleep(std::time::Duration::from_millis(700));
-        Ok(())
-    });
+    let pause = std::time::Duration::from_millis(700);
+    let ergebnis = sportpult_connectors::originale::paket(&conn, &garmin, &basis, n, pause);
     zugang::rotierte_sichern(&conn, &garmin);
-    ergebnis.map(|_| offen.len())
+    ergebnis
 }
 
 /// Stand der Originaldateien fuer die Oberflaeche.
 #[tauri::command]
 fn originals_status(app: AppHandle) -> Result<serde_json::Value, String> {
-    let (gesamt, erledigt, dateien, bytes): (i64, i64, i64, i64) = state_conn(&app)?
+    let conn = state_conn(&app)?;
+    let (gesamt, erledigt, dateien, bytes, abgelehnt): (i64, i64, i64, i64, i64) = conn
         .query_row(
-            "SELECT COUNT(*), COUNT(o.external_id), COUNT(o.path), COALESCE(SUM(o.byte_size), 0)
+            "SELECT COUNT(*), COUNT(o.external_id), COUNT(o.path), COALESCE(SUM(o.byte_size), 0),
+                    (SELECT COUNT(*) FROM original_fehler WHERE source = 'garmin')
              FROM activity_source_link l
              LEFT JOIN original_file o ON o.source = l.source AND o.external_id = l.external_id
              WHERE l.source = 'garmin'",
             [],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
         )
         .map_err(|e| e.to_string())?;
     Ok(serde_json::json!({
+        "refused": abgelehnt,
+        "error": app_meta_get(&conn, ORIGINALE_FEHLER).filter(|e| !e.is_empty()),
         "total": gesamt, "done": erledigt, "files": dateien, "bytes": bytes,
         "running": app.state::<AppState>().originale_aktiv.load(Ordering::SeqCst),
         "folder": daten_ordner(&app)?.display().to_string(),
@@ -835,7 +777,7 @@ fn backup_last(app: AppHandle) -> Result<Option<String>, String> {
 /// Persoenliche Bestleistungen aus dem aktuellen Datenstand.
 #[tauri::command]
 fn records_list(app: AppHandle) -> Result<Vec<sportpult_analysis::bestleistungen::Bestleistung>, String> {
-    sportpult_analysis::bestleistungen::berechnen(&*state_conn(&app)?).map_err(|e| e.to_string())
+    sportpult_analysis::bestleistungen::berechnen(&*state_conn(&app)?, chrono::Utc::now()).map_err(|e| e.to_string())
 }
 
 /// Tageswerte fuer ein teilbares Bild, beide Tage eingeschlossen.
@@ -1020,6 +962,7 @@ fn open_link(app: AppHandle, ziel: String) -> Result<(), String> {
         "concept2" => "https://log.concept2.com/profile",
         "claude-keys" => "https://platform.claude.com/settings/keys",
         "claude" => "https://claude.ai/new",
+        "versionen" => "https://github.com/martin2o10/sportpult/releases",
         _ => return Err("unbekanntes Ziel".into()),
     };
     app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
@@ -1071,20 +1014,26 @@ fn plan_prompt(app: AppHandle, feedback: Option<String>, week: Option<String>) -
         .map_err(|e| e.to_string())
 }
 
+/// Speichert den Plan und traegt seine Einheiten in den Kalender ein.
+fn plan_ablegen(conn: &rusqlite::Connection, text: &str, origin: &str, feedback: Option<&str>) -> Result<serde_json::Value, String> {
+    let id = sportpult_plan::fassungen::speichern(conn, text, origin, feedback).map_err(|e| e.to_string())?;
+    let n = sportpult_plan::kalender::uebernehmen(conn, text, chrono::Local::now().date_naive()).map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({"id": id, "calendar": n}))
+}
+
 /// Speichert eine eingefuegte oder von Hand geaenderte Fassung.
 #[tauri::command]
-fn plan_save(app: AppHandle, content: String, origin: String, feedback: Option<String>, week: Option<String>) -> Result<i64, String> {
+fn plan_save(app: AppHandle, content: String, origin: String, feedback: Option<String>, week: Option<String>) -> Result<serde_json::Value, String> {
     let feedback = rueckmeldung(feedback, week)?;
     if origin != "eingefuegt" && origin != "bearbeitet" {
         return Err("Herkunft unbekannt".into());
     }
-    sportpult_plan::fassungen::speichern(&*state_conn(&app)?, &content, &origin, feedback.as_deref())
-        .map_err(|e| e.to_string())
+    plan_ablegen(&*state_conn(&app)?, &content, &origin, feedback.as_deref())
 }
 
 /// Erstellt den Plan direkt mit Claude oder passt ihn an die Rueckmeldung an.
 #[tauri::command]
-async fn plan_generate(app: AppHandle, feedback: Option<String>, week: Option<String>) -> Result<i64, String> {
+async fn plan_generate(app: AppHandle, feedback: Option<String>, week: Option<String>) -> Result<serde_json::Value, String> {
     let feedback = rueckmeldung(feedback, week)?;
     // Verbindung vor dem Warten auf Claude wieder freigeben.
     let (key, auftrag) = {
@@ -1101,8 +1050,7 @@ async fn plan_generate(app: AppHandle, feedback: Option<String>, week: Option<St
         .await
         .map_err(|e| e.to_string())?;
     let conn = state_conn(&app)?;
-    sportpult_plan::fassungen::speichern(&conn, &plan, "claude", feedback.as_deref())
-        .map_err(|e| e.to_string())
+    plan_ablegen(&conn, &plan, "claude", feedback.as_deref())
 }
 
 /// Legt den aktuellen Plan als Textdatei im Download-Ordner ab.
@@ -1246,6 +1194,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             let path = db::default_db_path(&dir);
@@ -1305,7 +1254,19 @@ pub fn run() {
             analysis_regenerate,
             goals_list,
             goal_save,
-            goal_set_status
+            goal_set_status,
+            ansichten::activity_detail,
+            ansichten::activity_own_save,
+            ansichten::analysis_overview,
+            ansichten::goal_route,
+            ansichten::goal_route_choose,
+            ansichten::goal_route_remove,
+            ansichten::calendar_range,
+            ansichten::calendar_save,
+            ansichten::calendar_delete,
+            ansichten::app_info,
+            ansichten::update_check,
+            ansichten::update_install
         ])
         .run(tauri::generate_context!())
         .expect("Fehler beim Start von Sportpult");

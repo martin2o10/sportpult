@@ -53,7 +53,7 @@ fn einheit_liefert_saetze_in_reihenfolge_und_schlagfrequenz() {
     let conn = db::open_in_memory().unwrap();
     einheit(&conn, 1, "2025-03-03T12:00:00Z", "strength", "garmin", 600.0, "{}");
     conn.execute_batch(
-        "INSERT INTO exercise (id, canonical_name) VALUES (1, 'testübung langhantel'), (2, 'ohne alias');
+        "INSERT INTO exercise (id, canonical_name) VALUES (1, 'Testübung Langhantel'), (2, 'ohne alias');
          INSERT INTO exercise_alias (exercise_id, source, raw_name) VALUES (1, 'garmin', 'Testübung Langhantel');
          INSERT INTO strength_set (activity_id, exercise_id, set_number, reps, weight_kg, performed_at, source) VALUES
            (1, NULL, 3, NULL, NULL, 'x', 'garmin'), (1, 2, 2, 8, NULL, 'x', 'garmin'), (1, 1, 1, 10, 20.0, 'x', 'garmin');

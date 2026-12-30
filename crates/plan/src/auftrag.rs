@@ -15,6 +15,9 @@ Du bist ein erfahrener Ausdauer- und Krafttrainer und schreibst einen persönlic
 So arbeitest du:
 - Richte den Plan nach den Zielen, dem Zeitrahmen und der Zahl der Einheiten. Überschreite beides nicht. Wenn der Rahmen für ein Ziel knapp ist, sag das offen und setze Prioritäten.
 - Beginne beim tatsächlichen Umfang der letzten Wochen, nicht bei einem Wunschwert. Steigere den Laufumfang um höchstens 30 % innerhalb von zwei Wochen und plane regelmäßig leichtere Wochen ein.
+- Maßstab ist die aktuelle Form aus den letzten Wochen. Frühere Rekorde sind nicht aufgeführt. Nennt sie der Nutzer selbst, leite daraus keine Tempovorgaben ab.
+- Beachte die Angaben zu Gefühl und Anstrengung bei den letzten Einheiten. Wirkten mehrere davon ungewöhnlich schwer, plane vorsichtiger.
+- Ist zu einem Ziel ein Höhenprofil angegeben, bereite gezielt darauf vor, etwa mit Bergläufen, Bergab-Läufen und langen Läufen in ähnlichem Gelände.
 - Halte den größten Teil der Ausdauerzeit locker. Lege keine zwei harten Tage hintereinander und keine schwere Beinkraft direkt vor den langen Lauf.
 - Rudern auf dem Ergometer und Radfahren zählen als Ausdauertraining und können Laufeinheiten ergänzen. SUP zählt als lockere Ausdauer. Yoga zählt als Beweglichkeit und Erholung und ersetzt keine Krafteinheit; plane es ein, wenn es in den Aufzeichnungen oder Wünschen vorkommt.
 - Ganzheitliches Krafttraining deckt über die Woche Beine, Hüfte, Drücken, Ziehen und Rumpf ab. Nenne Übung, Sätze, Wiederholungen und Anstrengung (Wiederholungen in Reserve).
@@ -28,6 +31,7 @@ Aufbau:
 3. Die nächsten vier Wochen, Woche für Woche ab dem genannten Startmontag. Je Einheit eine Zeile mit Wochentag, Art, Dauer, Intensität und Inhalt.
 4. Die Krafteinheiten im Detail, einmal ausgeschrieben.
 5. Woran man merkt, dass angepasst werden sollte.
+6. Zum Schluss eine Zeile, in der nur KALENDER steht. Danach je Einheit der nächsten vier Wochen genau eine Zeile in der Form: JJJJ-MM-TT | Sportart | Minuten | Kurzbeschreibung. Als Sportart nur Laufen, Radfahren, Rudern, Krafttraining, Yoga, SUP oder Schwimmen. Keine Ruhetage. Die App trägt diese Zeilen in den Kalender ein.
 
 Schreibe reinen Text ohne Markdown-Zeichen und ohne Tabellen. Überschriften stehen allein in einer Zeile. Gib nur den Plan aus, keine Einleitung und keine Rückfragen.";
 
@@ -85,8 +89,9 @@ fn daten(conn: &Connection, heute: NaiveDate) -> Result<String, PlanFehler> {
     }
     t += "\nLETZTE EINHEITEN\n";
     let mut stmt = conn.prepare(
-        "SELECT a.start_time, a.sport_type, a.duration_s, a.distance_m, a.avg_heart_rate, e.avg_power_w, e.stroke_rate_avg, a.source_sport
-         FROM activity a LEFT JOIN erg_detail e ON e.activity_id = a.id
+        "SELECT a.start_time, a.sport_type, a.zeit_s, a.distance_m, a.avg_heart_rate, e.avg_power_w, e.stroke_rate_avg, a.source_sport,
+                w.gefuehl, w.anstrengung, w.notiz, COALESCE(w.wettkampf, 0)
+         FROM einheit a LEFT JOIN erg_detail e ON e.activity_id = a.id LEFT JOIN aktivitaet_eigen w ON w.activity_id = a.id
          WHERE a.source_master <> 'strava' ORDER BY a.start_time DESC LIMIT 12",
     )?;
     let zeilen = stmt.query_map([], |r| {
@@ -99,10 +104,11 @@ fn daten(conn: &Connection, heute: NaiveDate) -> Result<String, PlanFehler> {
             r.get::<_, Option<f64>>(5)?,
             r.get::<_, Option<f64>>(6)?,
             r.get::<_, Option<String>>(7)?,
+            (r.get::<_, Option<usize>>(8)?, r.get::<_, Option<i64>>(9)?, r.get::<_, Option<String>>(10)?, r.get::<_, bool>(11)?),
         ))
     })?;
     for z in zeilen {
-        let (start, sport, dauer, distanz, puls, watt, spm, genau) = z?;
+        let (start, sport, dauer, distanz, puls, watt, spm, genau, (gefuehl, anstrengung, notiz, wettkampf)) = z?;
         let tag = DateTime::parse_from_rfc3339(&start)
             .map(|d| d.with_timezone(&Local).format("%Y-%m-%d").to_string())
             .unwrap_or(start);
@@ -119,9 +125,61 @@ fn daten(conn: &Connection, heute: NaiveDate) -> Result<String, PlanFehler> {
         if let Some(s) = spm {
             t += &format!(", {s:.0} Schläge/min");
         }
+        if wettkampf {
+            t += ", Wettkampf";
+        }
+        if let Some(g) = gefuehl.and_then(|g| ["schlecht", "eher schlecht", "mittel", "gut", "sehr gut"].get(g.wrapping_sub(1))) {
+            t += &format!(", Gefühl {g}");
+        }
+        if let Some(a) = anstrengung {
+            t += &format!(", Anstrengung {a} von 10");
+        }
+        if let Some(n) = notiz {
+            t += &format!(", Notiz: {}", n.replace('\n', " "));
+        }
         t.push('\n');
     }
+    t += &form(conn, heute)?;
     Ok(t)
+}
+
+/// Aktuelle Form aus den letzten 12 bis 16 Wochen. Aeltere Bestwerte gehoeren
+/// nicht in den Auftrag, sonst haelt Claude sie fuer den heutigen Stand.
+fn form(conn: &Connection, heute: NaiveDate) -> Result<String, PlanFehler> {
+    let jetzt = heute.and_hms_opt(23, 59, 59).unwrap_or_default().and_utc();
+    let mut t = String::new();
+    if let Some(p) = sportpult_analysis::prognose::berechnen(conn, 10_000.0, jetzt)? {
+        let strava: bool = conn.query_row("SELECT source_master = 'strava' FROM activity WHERE id = ?1", [p.activity_id], |r| r.get(0))?;
+        if !strava {
+            t += &format!("- Laufen, beste Leistung der letzten 16 Wochen: {} in {} am {}\n", p.basis_name, hms(p.basis_s), &p.basis_start[..10]);
+        }
+    }
+    let ab = heute - chrono::Duration::days(84);
+    let mut stmt = conn.prepare(
+        "SELECT e.canonical_name, s.weight_kg, s.reps, COUNT(*) OVER (PARTITION BY e.id) n FROM strength_set s
+         JOIN exercise e ON e.id = s.exercise_id JOIN activity a ON a.id = s.activity_id
+         WHERE a.start_time >= ?1 AND a.source_master <> 'strava' AND s.weight_kg > 0 AND s.reps > 0
+         ORDER BY n DESC, e.id, s.weight_kg * (1 + s.reps / 30.0) DESC",
+    )?;
+    let mut namen: Vec<String> = Vec::new();
+    for z in stmt.query_map([ab.to_string()], |r| Ok((r.get::<_, String>(0)?, r.get::<_, f64>(1)?, r.get::<_, i64>(2)?)))? {
+        let (name, kg, wdh) = z?;
+        if namen.len() < 12 && !namen.contains(&name) {
+            t += &format!("- {name}, stärkster Satz der letzten 12 Wochen: {kg} kg x {wdh}\n");
+            namen.push(name);
+        }
+    }
+    Ok(if t.is_empty() { t } else { format!("\nAKTUELLE FORM\n{t}") })
+}
+
+/// Hoehenprofil der Wettkampfstrecke, falls eine hinterlegt ist.
+fn strecke(conn: &Connection, ziel: &Value) -> Result<String, PlanFehler> {
+    let Some(s) = ziel["id"].as_i64().map(|id| sportpult_analysis::renntag::laden(conn, id)).transpose()?.flatten() else { return Ok(String::new()) };
+    let teile: Vec<String> = sportpult_verlauf::strecke::einteilung(&s, 3600.0, None, if s.distanz_m > 15_000.0 { 5000.0 } else { 1000.0 })
+        .iter()
+        .map(|a| format!("km {:.0}-{:.0}: +{:.0}/-{:.0}", a.von_m / 1000.0, a.bis_m / 1000.0, a.auf_m, a.ab_m))
+        .collect();
+    Ok(format!("  Strecke: {:.1} km, {:.0} Höhenmeter bergauf, {:.0} bergab. Profil in Metern: {}\n", s.distanz_m / 1000.0, s.auf_m, s.ab_m, teile.join("; ")))
 }
 
 /// Kennzeichnet eine Rueckmeldung, die nur fuer eine Woche gilt.
@@ -153,6 +211,7 @@ pub fn bauen(conn: &Connection, heute: NaiveDate, feedback: Option<&str>) -> Res
     for z in &ziele {
         t += &ziel_zeile(z);
         t.push('\n');
+        t += &strecke(conn, z)?;
     }
 
     let p = profil::laden(conn)?;

@@ -55,28 +55,27 @@ impl Bewertung {
     }
 
     fn zeile(p: &Punkt) -> String {
-        match &p.quelle {
-            Some(q) => format!("- {}: {} [{}]", p.label, p.text, q),
-            None => format!("- {}: {}", p.label, p.text),
-        }
+        let label = if p.bezug == Bezug::Allgemein { String::new() } else { format!("{}: ", p.label) };
+        let quelle = p.quelle.as_ref().map(|q| format!(" [{q}]")).unwrap_or_default();
+        format!("- {label}{}{quelle}", p.text)
     }
 
-    /// Text fuer Telegram und UI.
+    /// Text fuer Telegram; die App zeigt die Punkte einzeln.
     pub fn render(&self, kopf: &str, zielzeile: Option<&str>) -> String {
         let mut out = vec![kopf.to_string()];
         if !self.gut.is_empty() {
-            out.push("Gut:".to_string());
+            out.push("Das war gut:".to_string());
             out.extend(self.gut.iter().map(Self::zeile));
         }
         if !self.besser.is_empty() {
-            out.push("Besser machen:".to_string());
+            out.push("Das geht besser:".to_string());
             out.extend(self.besser.iter().map(Self::zeile));
         }
-        if self.gut.is_empty() && self.besser.is_empty() {
-            out.push("Noch keine Bewertung: dafuer fehlen Vergleichsdaten oder ein Ziel.".to_string());
+        if self.gut.is_empty() && self.besser.is_empty() && self.hinweise.is_empty() {
+            out.push("Für eine Einordnung fehlen noch Vergleichswerte aus den letzten Wochen oder ein Ziel.".to_string());
         }
         for h in &self.hinweise {
-            out.push(format!("Info: {}", h));
+            out.push(h.clone());
         }
         if let Some(z) = zielzeile {
             out.push(z.to_string());

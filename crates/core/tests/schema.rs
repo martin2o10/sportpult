@@ -25,6 +25,10 @@ const EXPECTED_TABLES: &[&str] = &[
     "raw_payload_history",
     "app_meta",
     "activity_analysis",
+    "datei_auswertung",
+    "original_fehler",
+    "aktivitaet_eigen",
+    "ziel_strecke",
 ];
 
 #[test]

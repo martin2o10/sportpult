@@ -16,6 +16,7 @@ pub fn all() -> Migrations<'static> {
         M::up(include_str!("../migrations/0008_training_plan.sql")),
         M::up(include_str!("../migrations/0009_sportart_und_sicherung.sql")),
         M::up(include_str!("../migrations/0010_nebenquelle.sql")),
+        M::up(include_str!("../migrations/0011_verlaeufe_und_eigene_angaben.sql")),
     ])
 }
 

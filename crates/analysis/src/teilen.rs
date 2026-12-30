@@ -1,19 +1,11 @@
-//! Zahlen fuer teilbare Bilder. Garmins `duration` zaehlt ohne Pausen, so wie
-//! Garmin Connect die Zeit anzeigt. activity.duration_s ist dagegen die
-//! Gesamtzeit mit Pausen und wuerde ein falsches Tempo ergeben.
+//! Zahlen fuer teilbare Bilder. Zeiten zaehlen ohne Pausen (Sicht `einheit`),
+//! so wie Garmin Connect sie anzeigt.
 
 use std::collections::BTreeMap;
 
 use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, Weekday};
 use serde::Serialize;
 use sportpult_core::rusqlite::{Connection, Error, OptionalExtension};
-
-/// Zeit ohne Pausen in Sekunden; nur fuer Aktivitaeten, deren Werte aus Garmin
-/// stammen, sonst die gespeicherte Dauer.
-const AKTIV: &str = "CASE WHEN a.source_master = 'garmin' THEN COALESCE((
-        SELECT COALESCE(NULLIF(json_extract(p.payload, '$.duration'), 0), NULLIF(json_extract(p.payload, '$.summaryDTO.duration'), 0))
-        FROM activity_source_link l JOIN raw_payload p ON p.source = l.source AND p.external_id = l.external_id
-        WHERE l.activity_id = a.id AND l.source = 'garmin' LIMIT 1), a.duration_s) ELSE a.duration_s END";
 
 /// Summe eines Tages in einer groben Sportart.
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -29,11 +21,11 @@ pub struct Tageswert {
 
 /// Alle Tage von `von` bis `bis` (beide eingeschlossen, Ortszeit) mit Training.
 pub fn zeitraum(conn: &Connection, von: NaiveDate, bis: NaiveDate) -> Result<Vec<Tageswert>, Error> {
-    let mut stmt = conn.prepare(&format!(
-        "SELECT a.start_time, a.sport_type, {AKTIV}, COALESCE(a.distance_m, 0), COALESCE(a.elevation_gain_m, 0),
+    let mut stmt = conn.prepare(
+        "SELECT a.start_time, a.sport_type, a.zeit_s, COALESCE(a.distance_m, 0), COALESCE(a.elevation_gain_m, 0),
                 COALESCE(a.calories_kcal, 0)
-         FROM activity a WHERE a.start_time >= ?1 AND a.start_time < ?2"
-    ))?;
+         FROM einheit a WHERE a.start_time >= ?1 AND a.start_time < ?2",
+    )?;
     // Ein Tag Reserve auf beiden Seiten, weil start_time UTC ist.
     let grenze = |d: NaiveDate| d.format("%Y-%m-%d").to_string();
     let zeilen = stmt.query_map((grenze(von - Duration::days(1)), grenze(bis + Duration::days(2))), |r| {
@@ -92,10 +84,8 @@ pub struct Einheit {
 pub fn einheit(conn: &Connection, id: i64) -> Result<Option<Einheit>, Error> {
     let bezug: Option<(String, String, f64, Option<f64>)> = conn
         .query_row(
-            &format!(
-                "SELECT a.start_time, a.sport_type, {AKTIV}, e.stroke_rate_avg
-                 FROM activity a LEFT JOIN erg_detail e ON e.activity_id = a.id WHERE a.id = ?1"
-            ),
+            "SELECT a.start_time, a.sport_type, a.zeit_s, e.stroke_rate_avg
+             FROM einheit a LEFT JOIN erg_detail e ON e.activity_id = a.id WHERE a.id = ?1",
             [id],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
@@ -115,10 +105,8 @@ pub fn einheit(conn: &Connection, id: i64) -> Result<Option<Einheit>, Error> {
             }
         }
     }
-    // Der Rohname der Quelle hat die richtige Gross- und Kleinschreibung.
     let mut stmt = conn.prepare(
-        "SELECT COALESCE((SELECT x.raw_name FROM exercise_alias x WHERE x.exercise_id = s.exercise_id AND x.source = s.source LIMIT 1),
-                         e.canonical_name), s.reps, s.weight_kg
+        "SELECT e.canonical_name, s.reps, s.weight_kg
          FROM strength_set s LEFT JOIN exercise e ON e.id = s.exercise_id
          WHERE s.activity_id = ?1 ORDER BY s.set_number, s.id",
     )?;

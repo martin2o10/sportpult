@@ -30,7 +30,7 @@ Urteile: **belegt** (Quelle stuetzt es), **Konvention** (verbreitete Trainerprax
 - Zonen (UT2 usw.) sind Konvention mit verschiedenen Definitionen (HFmax oder Herzfrequenzreserve) [FMR], [WCBC]; die App muss eine waehlen und anzeigen.
 
 ### Laufen
-- Etwa 70-90 % der Ausdauerzeit locker ist bei Ausdauersportlern ueblich; polarisierte Verteilung half auch Freizeitlaeufern [Stoeggl 2015].
+- Etwa 70-90 % der Ausdauerzeit locker ist bei Ausdauersportlern ueblich; polarisierte Verteilung half auch Freizeitlaeufern [Stöggl 2015].
 - 3 Laeufe pro Woche plus 2 Cross-Training-Einheiten (Rad, Rudern) reichen fuer Marathons [FIRST].
 - Kein Prozentwert fuer die Umfangssteigerung ist belegt (10-%-Regel ohne Effekt, Buist 2008); Warnschwelle: mehr als 30 % in 2 Wochen [Nielsen 2014], [Ramskov 2018].
 - Riegel-Prognose ist fuer Freizeit-Marathons im Median etwa 10 min zu schnell [Vickers 2016].
@@ -56,7 +56,7 @@ Jede Analyse sagt "Gut" und "Besser machen", jeweils mit Bezug: Allgemein, Saiso
 | e1RM-Bestwert je Uebung (Epley, 1-10 Wdh.), Wiederholungs-Bestwert ohne Zusatzgewicht | Allgemein | gut | [LeSuer 1997] |
 | Saetze je Muskelgruppe (7 Tage) | Allgemein | nur Info, Zielmenge haengt vom Plan ab | - |
 | Laeufe pro Woche (4-Wochen-Schnitt) gegen 3; Rad/Erg zaehlen als Cross-Training gegen 2 | Saisonziel Lauf | ja | [FIRST] |
-| Anteil Laufzeit schneller als Zielpace (4 Wochen, ab 3 Laeufen): ueber 30 % "besser machen". Schneller als Wettkampfpace ist sicher nicht locker; der Anteil ist also eine Untergrenze fuer harte Zeit | Saisonziel Lauf | ja | [Stoeggl 2015] |
+| Anteil Laufzeit schneller als Zielpace (4 Wochen, ab 3 Laeufen): ueber 30 % "besser machen". Schneller als Wettkampfpace ist sicher nicht locker; der Anteil ist also eine Untergrenze fuer harte Zeit | Saisonziel Lauf | ja | [Stöggl 2015] |
 | Pace gegen Zielpace der Einheit | Saisonziel | nur Info (ohne Plan unklar, ob locker oder schnell gewollt) | Rechnung |
 | Kraft parallel zum Ausdauerziel | Saisonziel | gut | [Berryman 2018] |
 | Wochenstunden und Trainingstage gegen den eigenen Rahmen | Saisonziel | nur bei Ueberschreitung | eigene Vorgabe |
@@ -79,7 +79,7 @@ Bewusst noch nicht bewertet, weil der Planbezug fehlt: ob eine Einheit locker, l
 - [Nielsen 2014] https://vbn.aau.dk/da/publications/excessive-progression-in-weekly-running-distance-and-risk-of-runn
 - [Ramskov 2018] https://vbn.aau.dk/ws/files/284775170/e000333.full.pdf
 - [Vickers 2016] https://pmc.ncbi.nlm.nih.gov/articles/PMC5000509
-- [Stoeggl 2015] https://pmc.ncbi.nlm.nih.gov/articles/PMC4621419/
+- [Stöggl 2015] https://pmc.ncbi.nlm.nih.gov/articles/PMC4621419/
 - [Berryman 2018] https://pubmed.ncbi.nlm.nih.gov/28459360/
 - [Lundberg 2022] https://pmc.ncbi.nlm.nih.gov/articles/PMC9474354
 - [LeSuer 1997] LeSuer et al., Accuracy of prediction equations for predicting 1RM performance, J Strength Cond Res 11(4), 1997: https://www.unm.edu/~rrobergs/478PredictionAccuracy.pdf

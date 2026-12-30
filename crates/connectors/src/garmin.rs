@@ -11,6 +11,7 @@
 //!   Detailabruf je Aktivitaet entfaellt damit (weniger Anfragen, weniger 429).
 //! - 429-Rate-Limit: Backoff mit mindestens 1 Sekunde Pause.
 
+use sportpult_core::uebungen;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::thread::sleep;
@@ -162,6 +163,16 @@ pub struct HealthReport {
     pub errors: Vec<String>,
 }
 
+/// Antwort auf die Frage nach einer Originaldatei.
+#[derive(Debug, PartialEq)]
+pub enum Datei {
+    Da(Vec<u8>),
+    /// Garmin hat keine, z. B. bei von Hand eingetragenen Aktivitaeten.
+    Keine,
+    /// Nur diese Datei gibt Garmin gerade nicht heraus (HTTP-Status).
+    Abgelehnt(u16),
+}
+
 impl GarminConnector {
     pub fn new(http: Box<dyn HttpClient>, tokens: GarminTokens) -> Self {
         Self {
@@ -286,27 +297,29 @@ impl GarminConnector {
         }
     }
 
-    /// Originaldatei der Aufzeichnung (ZIP mit FIT, GPX oder TCX). None, wenn
-    /// Garmin keine hat, z. B. bei von Hand eingetragenen Aktivitaeten.
-    pub fn originaldatei(&self, external_id: &str) -> Result<Option<Vec<u8>>, SyncError> {
-        let pfad = format!("{}/{}", DOWNLOAD, external_id);
-        let url = format!("{}{}", API, pfad);
+    /// Originaldatei der Aufzeichnung (ZIP mit FIT, GPX oder TCX). Err heisst,
+    /// dass gerade gar nichts zu holen ist (Netz, Anmeldung, Ratenlimit).
+    pub fn originaldatei(&self, external_id: &str) -> Result<Datei, SyncError> {
+        let url = format!("{}{}/{}", API, DOWNLOAD, external_id);
         let mut erneuert = false;
         loop {
             let auth = format!("Bearer {}", self.access_token()?);
             let (status, daten) = self
                 .http
-                .get_bytes(&url, &[("Authorization", auth.as_str()), ("User-Agent", USER_AGENT)])
-                .map_err(|e| crate::sanitize::err_http("garmin", DOWNLOAD, &e, false))?;
-            match status {
-                200 if !daten.is_empty() => return Ok(Some(daten)),
-                200 | 204 | 404 => return Ok(None),
+                .get_bytes(&url, &[("Authorization", auth.as_str()), ("User-Agent", USER_AGENT), ("Accept", "*/*")])
+                .map_err(|_| SyncError::connector("garmin", "Garmin ist gerade nicht erreichbar"))?;
+            return match status {
+                200 if !daten.is_empty() => Ok(Datei::Da(daten)),
+                200 | 204 | 404 => Ok(Datei::Keine),
                 401 if !erneuert => {
                     erneuert = true;
                     self.erneuern()?;
+                    continue;
                 }
-                _ => return Err(crate::sanitize::err_status("garmin", DOWNLOAD, status, "", false)),
-            }
+                401 => Err(SyncError::connector("garmin", "Garmin lehnt die Anmeldung ab. Bitte neu anmelden")),
+                429 => Err(SyncError::connector("garmin", "Garmin hat zu viele Anfragen gezählt und macht eine Pause (429)")),
+                _ => Ok(Datei::Abgelehnt(status)),
+            };
         }
     }
 
@@ -519,10 +532,11 @@ fn saetze(v: &Value, start: &str) -> Vec<StrengthSetData> {
             let p = |x: &Value| x["probability"].as_f64().unwrap_or(0.0);
             let uebung = s["exercises"].as_array().and_then(|e| e.iter().max_by(|a, b| p(a).total_cmp(&p(b))));
             StrengthSetData {
-                exercise_raw: uebung
-                    .and_then(|u| u["name"].as_str().or(u["category"].as_str()))
-                    .filter(|n| !n.is_empty() && *n != "UNKNOWN")
-                    .map(uebungsname),
+                exercise_raw: uebung.and_then(|u| {
+                    let feld = |k: &str| u[k].as_str().filter(|n| !n.is_empty() && *n != "UNKNOWN");
+                    let kategorie = feld("category");
+                    Some(uebungen::name(feld("name").or(kategorie)?, kategorie))
+                }),
                 set_number: i as i64 + 1,
                 reps: s["repetitionCount"].as_i64(),
                 weight_kg: s["weight"].as_f64().filter(|g| *g > 0.0).map(|g| g / 1000.0),
@@ -536,38 +550,6 @@ fn saetze(v: &Value, start: &str) -> Vec<StrengthSetData> {
             }
         })
         .collect()
-}
-
-/// Deutsche Namen der gaengigen Uebungen, sonst Garmins Name lesbar gemacht.
-fn uebungsname(roh: &str) -> String {
-    match roh {
-        "BENCH_PRESS" => "Bankdrücken",
-        "BARBELL_BENCH_PRESS" => "Bankdrücken Langhantel",
-        "DUMBBELL_BENCH_PRESS" => "Bankdrücken Kurzhantel",
-        "SQUAT" => "Kniebeuge",
-        "BARBELL_BACK_SQUAT" => "Kniebeuge Langhantel",
-        "BARBELL_FRONT_SQUAT" => "Frontkniebeuge",
-        "GOBLET_SQUAT" => "Goblet Squat",
-        "DEADLIFT" => "Kreuzheben",
-        "BARBELL_DEADLIFT" => "Kreuzheben Langhantel",
-        "ROMANIAN_DEADLIFT" => "Rumänisches Kreuzheben",
-        "PULL_UP" => "Klimmzug",
-        "LAT_PULLDOWN" => "Latzug",
-        "PUSH_UP" => "Liegestütz",
-        "PLANK" => "Unterarmstütz",
-        "LUNGE" => "Ausfallschritt",
-        "ROW" => "Rudern (Kraft)",
-        "SHOULDER_PRESS" => "Schulterdrücken",
-        "BARBELL_SHOULDER_PRESS" => "Schulterdrücken Langhantel",
-        "DUMBBELL_SHOULDER_PRESS" => "Schulterdrücken Kurzhantel",
-        "CURL" => "Bizepscurl",
-        "TRICEPS_EXTENSION" => "Trizepsstrecken",
-        "CALF_RAISE" => "Wadenheben",
-        "HIP_RAISE" => "Hüftheben",
-        "LATERAL_RAISE" => "Seitheben",
-        _ => return sportpult_core::sportart::lesbar(roh),
-    }
-    .to_string()
 }
 
 /// Normiert einen Listeneintrag (flach) oder ein Einzelergebnis. Letzteres

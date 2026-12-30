@@ -9,6 +9,7 @@
 pub mod auftrag;
 pub mod claude;
 pub mod fassungen;
+pub mod kalender;
 pub mod profil;
 pub mod wochen;
 

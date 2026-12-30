@@ -1,0 +1,15 @@
+[package]
+name = "sportpult-verlauf"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Liest Originaldateien (FIT, GPX, TCX) und rechnet daraus Verlaeufe, schnellste Abschnitte und Renneinteilung. Ohne Netz und ohne Datenbank."
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+fitparser = "0.12"
+roxmltree = "0.21"
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+zip = { version = "2", default-features = false, features = ["deflate"] }
