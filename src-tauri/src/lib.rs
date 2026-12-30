@@ -827,10 +827,10 @@ fn share_period(app: AppHandle, from: chrono::NaiveDate, to: chrono::NaiveDate) 
     sportpult_analysis::teilen::zeitraum(&*state_conn(&app)?, from, to).map_err(|e| e.to_string())
 }
 
-/// Die Aktivitaet und bis zu neun fruehere derselben Sportart, aelteste zuerst.
+/// Zusatzwerte einer Einheit: Zeit ohne Pausen, Schlagfrequenz, Haeufigkeit, Kraftsaetze.
 #[tauri::command]
-fn share_activity(app: AppHandle, id: i64) -> Result<Vec<sportpult_analysis::teilen::Vergleichswert>, String> {
-    sportpult_analysis::teilen::vergleich(&*state_conn(&app)?, id, 10).map_err(|e| e.to_string())
+fn share_activity(app: AppHandle, id: i64) -> Result<Option<sportpult_analysis::teilen::Einheit>, String> {
+    sportpult_analysis::teilen::einheit(&*state_conn(&app)?, id).map_err(|e| e.to_string())
 }
 
 /// Speichert ein in der Oberflaeche gezeichnetes PNG an einem selbst gewaehlten
