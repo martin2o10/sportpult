@@ -41,6 +41,12 @@
   --zone4: #f0b45a;
   --zone5: #ff8f6b;
 
+  /* Schlafphasen */
+  --tief: #7b68e0;
+  --leicht: #b4a8f0;
+  --rem: #3fb6b9;
+  --wach: #e58f7a;
+
   --menue: var(--leiste);
   --menue-tinte: #f3f0fa;
   --menue-leise: #b3adcc;
@@ -88,6 +94,11 @@
   --zone3: #b08432;
   --zone4: #b86400;
   --zone5: #c2371c;
+
+  --tief: #3f35a8;
+  --leicht: #8f84dd;
+  --rem: #068e8e;
+  --wach: #d0662b;
 
   --menue: #1b1538;
   --menue-aktiv: #352b63;

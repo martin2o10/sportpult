@@ -20,7 +20,6 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use serde_json::Value;
 use sportpult_core::hash::sha256_hex;
-use sportpult_core::rusqlite::{Connection, params};
 use sportpult_sync::{ActivityRef, Connector, Detail, NewActivity, RotatedTokens, StrengthSetData, SyncError, Window};
 
 use crate::http::{HttpClient, HttpError, HttpResponse};
@@ -46,9 +45,6 @@ const LIST_ACTIVITIES: &str = "/activitylist-service/activities/search/activitie
 const ACTIVITY_DETAIL: &str = "/activity-service/activity";
 const DOWNLOAD: &str = "/download-service/files/activity";
 const SOCIAL_PROFILE: &str = "/userprofile-service/socialProfile";
-const DAILY_SUMMARY: &str = "/usersummary-service/usersummary/daily";
-const STRESS_DAILY: &str = "/stress-service/stress/daily";
-const WEIGHT_RANGE: &str = "/weight-service/weight/dateranges";
 
 /// Zugang nach der Anmeldung. Liegt nur im SecretStore.
 #[derive(Clone)]
@@ -143,7 +139,7 @@ pub struct GarminConnector {
     rotated: RefCell<Option<RotatedTokens>>,
     /// Listeneintraege des Laufs, aus denen fetch_detail das Detail baut.
     eintraege: RefCell<HashMap<String, Value>>,
-    user_id: RefCell<Option<i64>>,
+    name: RefCell<Option<String>>,
     max_retries: u32,
 }
 
@@ -154,13 +150,6 @@ impl std::fmt::Debug for GarminConnector {
             .field("source", &"garmin")
             .finish_non_exhaustive()
     }
-}
-
-pub struct HealthReport {
-    pub days: usize,
-    pub weight_entries: usize,
-    /// Fehlgeschlagene Abrufe (Datum + sanitizierter Fehler), nicht geschluckt.
-    pub errors: Vec<String>,
 }
 
 /// Antwort auf die Frage nach einer Originaldatei.
@@ -180,7 +169,7 @@ impl GarminConnector {
             tokens: RefCell::new(tokens),
             rotated: RefCell::new(None),
             eintraege: RefCell::new(HashMap::new()),
-            user_id: RefCell::new(None),
+            name: RefCell::new(None),
             max_retries: 3,
         }
     }
@@ -300,7 +289,12 @@ impl GarminConnector {
     /// Originaldatei der Aufzeichnung (ZIP mit FIT, GPX oder TCX). Err heisst,
     /// dass gerade gar nichts zu holen ist (Netz, Anmeldung, Ratenlimit).
     pub fn originaldatei(&self, external_id: &str) -> Result<Datei, SyncError> {
-        let url = format!("{}{}/{}", API, DOWNLOAD, external_id);
+        self.roh(&format!("{}/{}", DOWNLOAD, external_id))
+    }
+
+    /// Unveraenderte Antwort auf einen Abruf. Eine Absage ist kein Abbruch.
+    pub(crate) fn roh(&self, pfad: &str) -> Result<Datei, SyncError> {
+        let url = format!("{API}{pfad}");
         let mut erneuert = false;
         loop {
             let auth = format!("Bearer {}", self.access_token()?);
@@ -323,90 +317,18 @@ impl GarminConnector {
         }
     }
 
-    fn garmin_user_id(&self) -> Result<i64, SyncError> {
-        if let Some(id) = *self.user_id.borrow() {
-            return Ok(id);
+    /// Garmins Anzeigename, Teil der Adresse vieler Gesundheitswerte.
+    pub(crate) fn anzeigename(&self) -> Result<String, SyncError> {
+        if let Some(n) = self.name.borrow().clone() {
+            return Ok(n);
         }
         let v = self.api_get(SOCIAL_PROFILE)?;
-        let id = v["id"]
-            .as_i64()
-            .ok_or_else(|| SyncError::connector("garmin", "user id fehlt im Profil"))?;
-        *self.user_id.borrow_mut() = Some(id);
-        Ok(id)
-    }
-
-    /// Gesundheitsdaten (Dailies, Stress, Gewicht) in daily_health schreiben.
-    /// Dailies in 30-Tage-Fenstern, Stress max. 28 Tage, Gewicht in Gramm.
-    pub fn sync_health(
-        &self,
-        conn: &Connection,
-        from: DateTime<Utc>,
-        to: DateTime<Utc>,
-    ) -> Result<HealthReport, SyncError> {
-        let uid = self.garmin_user_id()?;
-        let tx = conn.unchecked_transaction()?;
-        let mut report = HealthReport {
-            days: 0,
-            weight_entries: 0,
-            errors: Vec::new(),
-        };
-        let mut day = from.date_naive();
-        let to_day = to.date_naive();
-        while day <= to_day {
-            let date = day.format("%Y-%m-%d").to_string();
-            // Dailies: kompletter Bereich wird abgerufen (auch aeltere Nachtraege),
-            // Rohantwort landet in raw_payload.
-            match self.api_get(&format!("{}/{}/{}", DAILY_SUMMARY, uid, date)) {
-                Ok(v) => {
-                    store_raw(&tx, "garmin", &format!("daily:{}", date), &v.to_string())?;
-                    upsert_daily(&tx, &date, &v, None)?;
-                    report.days += 1;
-                }
-                Err(e) => report.errors.push(format!("daily {}: {}", date, e)),
-            }
-            // Stress: API liefert hoechstens 28 Tage zurueck
-            let stress_from = to_day - ChronoDuration::days(28);
-            if day >= stress_from {
-                match self.api_get(&format!("{}/{}/{}", STRESS_DAILY, uid, date)) {
-                    Ok(v) => {
-                        store_raw(&tx, "garmin", &format!("stress:{}", date), &v.to_string())?;
-                        upsert_daily(&tx, &date, &Value::Null, Some(&v))?;
-                    }
-                    Err(e) => report.errors.push(format!("stress {}: {}", date, e)),
-                }
-            }
-            day += ChronoDuration::days(1);
-        }
-        // Gewicht in Gramm ueber Datumsbereich
-        let start_ms = from.timestamp_millis();
-        let end_ms = to.timestamp_millis();
-        match self.api_get(&format!(
-            "{}?startDate={}&endDate={}",
-            WEIGHT_RANGE, start_ms, end_ms
-        )) {
-            Ok(v) => {
-                store_raw(
-                    &tx,
-                    "garmin",
-                    &format!("weight:{}-{}", from.format("%Y-%m-%d"), to.format("%Y-%m-%d")),
-                    &v.to_string(),
-                )?;
-                if let Some(entries) = v["dateWeightList"].as_array() {
-                    for e in entries {
-                        if let (Some(cal), Some(w)) = (
-                            e["calendarDate"].as_str(),
-                            e["weight"].as_i64().or(e["weight"].as_f64().map(|f| f as i64)),
-                        ) {
-                            upsert_weight(&tx, cal, w)?;
-                            report.weight_entries += 1;
-                        }
-                    }
-                }
-            }
-            Err(e) => report.errors.push(format!("weight: {}", e)),
-        }
-        tx.commit()?;
-        Ok(report)
+        let n = v["displayName"]
+            .as_str()
+            .map(urlencode)
+            .ok_or_else(|| SyncError::connector("garmin", "Im Garmin-Profil fehlt der Anzeigename"))?;
+        *self.name.borrow_mut() = Some(n.clone());
+        Ok(n)
     }
 }
 
@@ -587,74 +509,6 @@ fn detail_aus(external_id: &str, v: &Value) -> Result<Detail, SyncError> {
             elevation_gain_m: zahl("elevationGain"),
         },
     })
-}
-
-/// Rohantwort der Gesundheits-Endpunkte in raw_payload (immer mitspeichern).
-fn store_raw(
-    tx: &sportpult_core::rusqlite::Transaction,
-    source: &str,
-    external_id: &str,
-    payload: &str,
-) -> Result<(), SyncError> {
-    let hash = sha256_hex(payload.as_bytes());
-    tx.execute(
-        "INSERT INTO raw_payload (source, external_id, hash, list_hash, detail_hash, payload, format, byte_size)
-         VALUES (?1, ?2, ?3, ?3, ?3, ?4, 'json', ?5)
-         ON CONFLICT(source, external_id) DO UPDATE SET
-           hash = excluded.hash, list_hash = excluded.list_hash, detail_hash = excluded.detail_hash,
-           payload = excluded.payload, format = 'json', byte_size = excluded.byte_size,
-           fetched_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')",
-        params![source, external_id, hash, payload, payload.len() as i64],
-    )?;
-    Ok(())
-}
-
-fn upsert_daily(
-    conn: &Connection,
-    date: &str,
-    daily: &Value,
-    stress: Option<&Value>,
-) -> Result<(), SyncError> {
-    let get = |v: &Value, keys: &[&str]| -> Option<f64> {
-        keys.iter().find_map(|k| v[*k].as_f64())
-    };
-    let sleep_s = get(daily, &["sleepTimeSeconds", "sleepSeconds"]).map(|f| f as i64);
-    let sleep_score = get(daily, &["sleepScore", "sleepScores"]).map(|f| f as i64);
-    let stress_avg = stress.and_then(|s| get(s, &["averageStressLevel", "avgStressLevel"])).map(|f| f as i64);
-    let stress_max = stress.and_then(|s| get(s, &["maxStressLevel"])).map(|f| f as i64);
-    let hrv = get(daily, &["hrv"]).or_else(|| daily["lastNightHrv"].as_f64());
-    let resting_hr = get(daily, &["restingHeartRate"]).map(|f| f as i64);
-    let steps = get(daily, &["steps"]).map(|f| f as i64);
-    let active_cal = get(daily, &["activeKilocalories", "activeCalories"]).map(|f| f as i64);
-    let weight_g = get(daily, &["weight"]).map(|f| f as i64);
-    conn.execute(
-        "INSERT INTO daily_health (date, source, weight_g, sleep_s, sleep_score, stress_avg, stress_max, hrv_rmss_ms, resting_hr, steps, active_calories)
-         VALUES (?1, 'garmin', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
-         ON CONFLICT(date, source) DO UPDATE SET
-           weight_g = COALESCE(excluded.weight_g, daily_health.weight_g),
-           sleep_s = COALESCE(excluded.sleep_s, daily_health.sleep_s),
-           sleep_score = COALESCE(excluded.sleep_score, daily_health.sleep_score),
-           stress_avg = COALESCE(excluded.stress_avg, daily_health.stress_avg),
-           stress_max = COALESCE(excluded.stress_max, daily_health.stress_max),
-           hrv_rmss_ms = COALESCE(excluded.hrv_rmss_ms, daily_health.hrv_rmss_ms),
-           resting_hr = COALESCE(excluded.resting_hr, daily_health.resting_hr),
-           steps = COALESCE(excluded.steps, daily_health.steps),
-           active_calories = COALESCE(excluded.active_calories, daily_health.active_calories),
-           updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')",
-        params![date, weight_g, sleep_s, sleep_score, stress_avg, stress_max, hrv, resting_hr, steps, active_cal],
-    )?;
-    Ok(())
-}
-
-fn upsert_weight(conn: &Connection, date: &str, weight_g: i64) -> Result<(), SyncError> {
-    conn.execute(
-        "INSERT INTO daily_health (date, source, weight_g) VALUES (?1, 'garmin', ?2)
-         ON CONFLICT(date, source) DO UPDATE SET
-           weight_g = excluded.weight_g,
-           updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')",
-        params![date, weight_g],
-    )?;
-    Ok(())
 }
 
 fn parse_iso(s: &str) -> Option<DateTime<Utc>> {

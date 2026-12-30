@@ -22,11 +22,11 @@ pub struct Aussage {
     pub quelle: Option<&'static str>,
 }
 
-struct Tag {
-    datum: NaiveDate,
+pub(crate) struct Tag {
+    pub(crate) datum: NaiveDate,
     sport: String,
     stunden: f64,
-    last: zonen::Last,
+    pub(crate) last: zonen::Last,
     zonen: Option<[f64; 5]>,
 }
 
@@ -50,7 +50,7 @@ pub fn ansicht(conn: &Connection, jetzt: DateTime<Utc>) -> Result<Value, Error> 
     }))
 }
 
-fn tage(conn: &Connection, jetzt: DateTime<Utc>, n: i64, hfmax: Option<f64>) -> Result<Vec<Tag>, Error> {
+pub(crate) fn tage(conn: &Connection, jetzt: DateTime<Utc>, n: i64, hfmax: Option<f64>) -> Result<Vec<Tag>, Error> {
     let (ab, bis) = (ts(jetzt - Duration::days(n)), ts(jetzt + Duration::days(1)));
     let puls = zonen::pulsverteilungen(conn, &ab, &bis)?;
     let mut stmt = conn.prepare(

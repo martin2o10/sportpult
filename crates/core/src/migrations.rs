@@ -4,7 +4,7 @@ use rusqlite::Connection;
 use rusqlite_migration::{M, Migrations};
 
 /// Schema-Version, die diese Fassung erwartet (PRAGMA user_version).
-pub const ANZAHL: usize = 11;
+pub const ANZAHL: usize = 12;
 
 /// Alle Migrationen in Reihenfolge.
 pub fn all() -> Migrations<'static> {
@@ -20,6 +20,7 @@ pub fn all() -> Migrations<'static> {
         M::up(include_str!("../migrations/0009_sportart_und_sicherung.sql")),
         M::up(include_str!("../migrations/0010_nebenquelle.sql")),
         M::up(include_str!("../migrations/0011_verlaeufe_und_eigene_angaben.sql")),
+        M::up(include_str!("../migrations/0013_gesundheit.sql")),
     ])
 }
 

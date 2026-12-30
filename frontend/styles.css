@@ -427,6 +427,10 @@ fieldset.wahl {
   margin: 0 0 1rem;
 }
 
+.breit-paar {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 27rem), 1fr));
+}
+
 .breit-3,
 .aussagen {
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 21rem), 1fr));
@@ -968,7 +972,17 @@ td .spur {
 .s-puls { stroke: var(--puls); }
 .s-hoehe { stroke: var(--hoehe); }
 .s-takt { stroke: var(--takt); }
+.s-last { stroke: var(--last); }
 .s-watt { stroke: var(--watt); }
+.f-tief { fill: var(--tief); }
+.f-leicht { fill: var(--leicht); }
+.f-rem { fill: var(--rem); }
+.f-wach { fill: var(--wach); }
+.b-tief { background: var(--tief); }
+.b-leicht { background: var(--leicht); }
+.b-rem { background: var(--rem); }
+.b-wach { background: var(--wach); }
+.b-last { background: var(--last); }
 .b-running { background: var(--running); }
 .b-cycling { background: var(--cycling); }
 .b-rowing { background: var(--rowing); }
@@ -1791,4 +1805,76 @@ progress {
   .diagramm path {
     forced-color-adjust: none;
   }
+}
+
+/* --- Gesundheit ---------------------------------------------------------- */
+.tagesform-kopf {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem 1.5rem;
+  align-items: center;
+}
+.tagesform-kopf > div {
+  flex: 1 1 15rem;
+}
+.tagesform-kopf p {
+  margin: 0.25rem 0;
+}
+.sonnenstand {
+  flex: 0 1 21rem;
+  width: 100%;
+  min-width: 12rem;
+  border-radius: 10px;
+}
+#tagesform .sonnenstand {
+  flex-basis: 15rem;
+}
+.himmel-oben { stop-color: var(--himmel-oben); }
+.himmel-mitte { stop-color: var(--himmel-mitte); }
+.himmel-unten { stop-color: var(--himmel-unten); }
+.sonnenbahn {
+  fill: none;
+  stroke: var(--sonne);
+  stroke-opacity: 0.45;
+  stroke-width: 1.5;
+  stroke-dasharray: 2 6;
+  stroke-linecap: round;
+}
+.sonnenscheibe { fill: var(--sonne); }
+.sonnenschein { fill: var(--sonne); fill-opacity: 0.25; }
+.berg-fern { fill: #38285f; }
+.berg-nah { fill: #17102e; }
+.tagesform-zahl strong {
+  font-size: 2.75rem;
+  line-height: 1.1;
+  color: var(--akzent-gross);
+}
+.tagesform-stufe {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-weight: 600;
+}
+.tagesform-stufe.hart .symbol { color: var(--gut); }
+.tagesform-stufe.pause .symbol { color: var(--warnung); }
+.tagesform-kopf + h3 {
+  margin-top: 1.25rem;
+}
+.formteile dd {
+  flex-wrap: wrap;
+}
+.formwert {
+  flex: 1 1 100%;
+  color: var(--leise);
+}
+.vitalgruppe {
+  margin: 1.5rem 0 0.75rem;
+}
+.schalter {
+  display: flex;
+  gap: 0.6rem;
+  align-items: baseline;
+}
+.figur > .zeile h4 {
+  margin: 0;
 }
