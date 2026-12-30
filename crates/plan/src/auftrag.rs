@@ -238,6 +238,7 @@ pub fn bauen(conn: &Connection, heute: NaiveDate, feedback: Option<&str>) -> Res
 
     t.push('\n');
     t += &daten(conn, heute)?;
+    t += &sportpult_analysis::gesundheit::fuer_plan(conn, heute)?.unwrap_or_default();
 
     // Ausnahmen vergangener Wochen gelten nicht weiter.
     let mut frueher = fassungen::rueckmeldungen(conn, 5)?;

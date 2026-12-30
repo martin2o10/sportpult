@@ -88,6 +88,7 @@ const ansichten = {
   kalender: ladeKalender,
   aktivitaet: () => ladeAktivitaet(parameter()),
   analyse: ladeAnalyse,
+  gesundheit: ladeGesundheit,
   lexikon: ladeLexikon,
   aktivitaeten: () => ladeAktivitaeten(true),
   bestleistungen: ladeBestleistungen,
@@ -214,6 +215,7 @@ async function ladeUebersicht() {
   // Die Seite steht, die Rechnungen kommen nach.
   const [a, stand] = await Promise.all([letzte.length ? invoke('activity_detail', { id: letzte[0].id }) : null, letzte.length ? invoke('analysis_overview') : null]);
   $('#letzte').replaceChildren();
+  await ladeTagesform($('#tagesform'));
   $('#letzte-analyse').hidden = !a;
   $('#stand-heute').hidden = !stand;
   if (!a) return $('#letzte').append(el('p', { className: 'karte hinweis' }, 'Noch keine Aktivitäten geladen.'));
@@ -974,7 +976,7 @@ async function verdrahteVersion() {
 async function auffrischen() {
   await ladeStand();
   const name = aktuelleAnsicht();
-  if (['uebersicht', 'aktivitaeten', 'bestleistungen', 'verbindungen', 'analyse', 'kalender'].includes(name)) await ansichten[name]();
+  if (['uebersicht', 'aktivitaeten', 'bestleistungen', 'verbindungen', 'analyse', 'gesundheit', 'kalender'].includes(name)) await ansichten[name]();
 }
 
 window.addEventListener('DOMContentLoaded', async () => {
@@ -1021,6 +1023,15 @@ window.addEventListener('DOMContentLoaded', async () => {
     if (!payload.ok) return melde('Garmin wurde nicht verbunden: ' + payload.error, true);
     melde('Garmin ist verbunden. Die letzten 10 Jahre werden geladen.');
     return abgleichen(['garmin']);
+  });
+  await listen('gesundheit', ({ payload }) => {
+    // Waehrend des Ladens nur den Stand zeigen, sonst springt die Seite.
+    if (aktuelleAnsicht() === 'gesundheit' && (payload.phase === 'fertig' || !$('#gesundheit-inhalt').children.length)) tue(null, ladeGesundheit);
+    if (aktuelleAnsicht() === 'uebersicht' && payload.phase === 'fertig') tue(null, () => ladeTagesform($('#tagesform')));
+  });
+  $('#gesundheit-im-plan').onchange = (ev) => tue(ev.target, async () => {
+    await invoke('health_plan_set', { on: ev.target.checked });
+    melde(ev.target.checked ? 'Der nächste Auftrag enthält deine Mittelwerte.' : 'Der Auftrag enthält keine Gesundheitswerte.');
   });
   await listen('originale', () => {
     if (aktuelleAnsicht() === 'verbindungen') tue(null, ladeOriginale);

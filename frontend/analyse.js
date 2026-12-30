@@ -16,6 +16,7 @@ async function ladeAnalyse() {
   const d = await invoke('analysis_overview');
   if (aktuelleAnsicht() !== 'analyse') return;
   const box = $('#analyse-inhalt');
+  await ladeTagesform($('#analyse-tagesform'));
   if (!d.entwicklung.jahre.length) return box.replaceChildren(el('p', { className: 'karte' }, 'Noch keine Aktivitäten geladen. Verbinde zuerst Garmin oder Concept2 unter ', el('a', { href: '#verbindungen' }, 'Verbindungen'), '.'));
   box.replaceChildren(
     el('h2', {}, 'Wo du heute stehst'), el('div', { className: 'raster aussagen' }, ...d.aussagen.map(aussageKarte)),

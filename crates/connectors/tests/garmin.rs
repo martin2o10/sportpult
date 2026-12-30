@@ -182,48 +182,6 @@ fn rate_limit_429_backoff_mit_mindestens_einer_sekunde() {
 }
 
 #[test]
-fn sync_health_schreibt_daily_health_inklusive_gewicht_in_gramm() {
-    let mock = MockHttp::new();
-    login_routes(&mock);
-    mock.route(
-        "https://connectapi.garmin.com/usersummary-service/usersummary/daily/4242/2026-02-25",
-        vec![(
-            200,
-            r#"{"sleepTimeSeconds": 28800, "sleepScore": 82, "restingHeartRate": 52, "steps": 9000, "activeKilocalories": 700, "lastNightHrv": 42.5}"#,
-        )],
-    );
-    mock.route(
-        "https://connectapi.garmin.com/stress-service/stress/daily/4242/2026-02-25",
-        vec![(200, r#"{"averageStressLevel": 28, "maxStressLevel": 75}"#)],
-    );
-    mock.route(
-        "https://connectapi.garmin.com/weight-service/weight/dateranges",
-        vec![(
-            200,
-            r#"{"dateWeightList": [{"calendarDate": "2026-02-25", "weight": 74200}]}"#,
-        )],
-    );
-    let c = GarminConnector::new(Box::new(mock), tokens());
-    let conn = db::open_in_memory().unwrap();
-    let from = Utc.with_ymd_and_hms(2026, 2, 25, 0, 0, 0).unwrap();
-    let to = Utc.with_ymd_and_hms(2026, 2, 26, 0, 0, 0).unwrap();
-    let report = c.sync_health(&conn, from, to).unwrap();
-    assert_eq!(report.days, 1);
-    assert_eq!(report.weight_entries, 1);
-    let (weight_g, sleep_s, stress_max, resting): (i64, i64, i64, i64) = conn
-        .query_row(
-            "SELECT weight_g, sleep_s, stress_max, resting_hr FROM daily_health WHERE date = '2026-02-25' AND source = 'garmin'",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-        )
-        .unwrap();
-    assert_eq!(weight_g, 74200, "Gewicht in Gramm");
-    assert_eq!(sleep_s, 28800);
-    assert_eq!(stress_max, 75);
-    assert_eq!(resting, 52);
-}
-
-#[test]
 fn list_bricht_ab_sobald_eine_seite_vor_dem_fenster_liegt() {
     let mock = MockHttp::new();
     let calls = mock.calls_handle();
@@ -257,51 +215,6 @@ fn list_bricht_ab_sobald_eine_seite_vor_dem_fenster_liegt() {
         .filter(|u| u.contains("activitylist-service"))
         .count();
     assert_eq!(list_calls, 1, "Seite 2 wird nicht mehr abgerufen: {} Aufrufe", list_calls);
-}
-
-#[test]
-fn sync_health_zaehlt_429_statt_es_zu_schlucken_und_speichert_rohdaten() {
-    let mock = MockHttp::new();
-    login_routes(&mock);
-    // daily 2026-02-25: 429, stress: 200, weight: 200
-    mock.route(
-        "https://connectapi.garmin.com/usersummary-service/usersummary/daily/4242/2026-02-25",
-        vec![(429, "rate limited")],
-    );
-    mock.route(
-        "https://connectapi.garmin.com/stress-service/stress/daily/4242/2026-02-25",
-        vec![(200, r#"{"averageStressLevel": 28, "maxStressLevel": 75}"#)],
-    );
-    mock.route(
-        "https://connectapi.garmin.com/weight-service/weight/dateranges",
-        vec![(200, r#"{"dateWeightList": [{"calendarDate": "2026-02-25", "weight": 74200}]}"#)],
-    );
-    let c = GarminConnector::new(Box::new(mock), tokens());
-    let conn = db::open_in_memory().unwrap();
-    let from = Utc.with_ymd_and_hms(2026, 2, 25, 0, 0, 0).unwrap();
-    let to = Utc.with_ymd_and_hms(2026, 2, 25, 12, 0, 0).unwrap();
-    let report = c.sync_health(&conn, from, to).unwrap();
-    assert_eq!(report.days, 0, "429-Tag zaehlt nicht als day");
-    assert_eq!(report.errors.len(), 1, "429 wird als Fehler gezaehlt, nicht geschluckt");
-    assert!(report.errors[0].contains("429") || report.errors[0].contains("daily 2026-02-25"));
-    assert_eq!(report.weight_entries, 1);
-    // Rohdaten der Stress- und Weight-Antworten sind gespeichert
-    let raw: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM raw_payload WHERE source = 'garmin' AND external_id LIKE 'stress:%'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(raw, 1, "Stress-Rohdaten in raw_payload");
-    let raw_w: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM raw_payload WHERE source = 'garmin' AND external_id LIKE 'weight:%'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(raw_w, 1);
 }
 
 #[test]
@@ -504,4 +417,61 @@ fn eine_kaputte_datei_haelt_die_uebrigen_nicht_auf() {
     let e = paket(&conn, &lade([(403, ""), (403, ""), (403, "")]), &basis, 10, Default::default()).unwrap_err();
     assert!(e.contains("403"), "{e}");
     let _ = std::fs::remove_dir_all(&basis);
+}
+
+#[test]
+fn gesundheit_holt_neueste_zuerst_sichert_die_antwort_und_ueberspringt_absagen() {
+    use sportpult_connectors::gesundheit::{paket, stand};
+    const API: &str = "https://connectapi.garmin.com";
+    let mock = MockHttp::new();
+    let calls = mock.calls_handle();
+    login_routes(&mock);
+    let puls = r#"{"allMetrics":{"metricsMap":{"WELLNESS_RESTING_HEART_RATE":[{"value":50.0,"calendarDate":"2026-02-24"},{"value":51.0,"calendarDate":"2025-12-24"}]}}}"#;
+    mock.route(&format!("{API}/userstats-service/wellness/daily/fixture"), vec![(200, puls)]);
+    mock.route(&format!("{API}/usersummary-service/usersummary/daily/fixture"), vec![(200, r#"{"totalSteps": 9000, "averageStressLevel": -1}"#)]);
+    // HRV lehnt Garmin ab, alles Uebrige gibt es nicht (404).
+    mock.route(&format!("{API}/hrv-service"), vec![(403, ""); 9]);
+    mock.route(API, vec![]);
+    let c = GarminConnector::new(Box::new(mock), tokens());
+    let conn = db::open_in_memory().unwrap();
+    let dir = std::env::temp_dir().join(format!("sportpult-gesundheit-{}", std::process::id()));
+    let jetzt = Utc.with_ymd_and_hms(2026, 2, 25, 8, 0, 0).unwrap();
+    let laufe = |n, jetzt: chrono::DateTime<Utc>| paket(&conn, &c, &dir, jetzt.date_naive(), jetzt, n, std::time::Duration::ZERO);
+    assert_eq!(laufe(14, jetzt).unwrap(), 14);
+    let erste: Vec<String> = calls.lock().unwrap().iter().filter(|u| !u.contains("socialProfile")).cloned().collect();
+    assert!(erste[0].contains("metricId=60") && erste[0].contains("untilDate=2026-02-25"), "nicht in die Zukunft fragen: {}", erste[0]);
+    assert!(erste[..11].iter().all(|u| u.contains("metricId=60")), "zuerst zeigt der Ruhepuls, wann die Uhr getragen wurde");
+    assert!(erste[11].contains("dailySleepData") && erste[11].contains("date=2026-02-25"));
+
+    while laufe(200, jetzt).unwrap() > 0 {}
+    let alle = calls.lock().unwrap().clone();
+    let tage: Vec<&String> = alle.iter().filter(|u| u.contains("usersummary/daily")).collect();
+    assert_eq!(tage.len(), 31, "30 Tage und der eine aeltere Tag mit Uhr");
+    assert_eq!(alle.iter().filter(|u| u.contains("/hrv-service")).count(), 3, "nach drei Absagen ruht die Art");
+    let zahl = |sql: &str| conn.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+    assert_eq!(zahl("SELECT CAST(zahl AS INTEGER) FROM gesundheit_tag WHERE wert = 'schritte'"), 9000);
+    assert_eq!(zahl("SELECT COUNT(*) FROM gesundheit_tag WHERE wert = 'stress'"), 0);
+    let datei: String = conn.query_row("SELECT path FROM gesundheit_abruf WHERE art = 'tag' AND path IS NOT NULL", [], |r| r.get(0)).unwrap();
+    assert_eq!(datei, "gesundheit-2026/2026-02-25_tag.json.gz");
+    assert!(dir.join(&datei).exists());
+    assert_eq!(stand(&conn, jetzt.date_naive(), jetzt).map(|s| s.0 == s.1), Ok(true));
+
+    // Drei Stunden spaeter kommen nur die juengsten Abschnitte noch einmal.
+    let vorher = calls.lock().unwrap().len();
+    laufe(500, jetzt + chrono::Duration::hours(3)).unwrap();
+    let neu = calls.lock().unwrap()[vorher..].to_vec();
+    assert!(neu.len() < 30 && neu.iter().all(|u| !u.contains("date=2026-02-20")), "{} Abrufe", neu.len());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn gesundheit_haelt_bei_ratenlimit_an() {
+    let mock = MockHttp::new();
+    login_routes(&mock);
+    mock.route("https://connectapi.garmin.com/userstats-service", vec![(429, "")]);
+    let c = GarminConnector::new(Box::new(mock), tokens());
+    let conn = db::open_in_memory().unwrap();
+    let jetzt = Utc.with_ymd_and_hms(2026, 2, 25, 8, 0, 0).unwrap();
+    let e = sportpult_connectors::gesundheit::paket(&conn, &c, &std::env::temp_dir(), jetzt.date_naive(), jetzt, 5, std::time::Duration::ZERO).unwrap_err();
+    assert!(e.contains("429"), "{e}");
 }

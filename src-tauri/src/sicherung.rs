@@ -13,7 +13,7 @@ pub const ORIGINALE: &str = "originale";
 
 const LIESMICH: &str = "Sicherung von Sportpult\r\n\r\n\
 sportpult.db enthaelt alle Aktivitaeten, Analysen, Ziele und Plaene.\r\n\
-Der Ordner originale enthaelt die Originaldateien aus Garmin.\r\n\
+Der Ordner originale enthaelt die Originaldateien und Gesundheitswerte aus Garmin.\r\n\
 Zugaenge sind nicht enthalten, Garmin und Concept2 musst du neu verbinden.\r\n\r\n\
 Zurueckspielen: in Sportpult unter Verbindungen auf Sicherung einspielen klicken.\r\n\r\n\
 Von Hand geht es auch:\r\n\
@@ -72,7 +72,7 @@ fn ohne_zugaenge(kopie: &Path) -> Result<(), String> {
 
 fn originale(conn: &Connection) -> Result<Vec<String>, String> {
     let mut stmt = conn
-        .prepare("SELECT path FROM original_file WHERE path IS NOT NULL ORDER BY path")
+        .prepare("SELECT path FROM original_file WHERE path IS NOT NULL UNION SELECT path FROM gesundheit_abruf WHERE path IS NOT NULL ORDER BY path")
         .map_err(e2s)?;
     let rows = stmt.query_map([], |r| r.get(0)).map_err(e2s)?;
     rows.collect::<Result<_, _>>().map_err(e2s)

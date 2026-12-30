@@ -81,7 +81,24 @@ Bewusst noch nicht bewertet, weil der Planbezug fehlt: ob eine Einheit locker, l
 
 Fehlen Daten, gibt es keine Aussage. Die Begriffe in der App (frontend/lexikon.js) sind Erklaerungen, keine Bewertungen. Nichts davon ersetzt aerztlichen Rat.
 
+## Regeln der Seite "Gesundheit" (Stand 2026-12-30)
+
+| Regel | Quelle |
+|---|---|
+| Tagesform 0 bis 100: Herzratenvariabilitaet 35 %, Schlaf 25 %, Ruhepuls 20 %, Training der letzten drei Tage 20 %. Fehlende Teile verteilen ihr Gewicht. Gewichte und Grenzen (70 und 45) sind eigene Festlegungen, nicht belegt, und so in der App gekennzeichnet | eigene Festlegung |
+| Herzratenvariabilitaet (logarithmiert) und Ruhepuls nur gegen den eigenen Mittelwert der letzten 60 Tage, ab 14 Messungen. Hohe Werte heben weniger, als niedrige senken, weil ein hoher Wert nicht immer bessere Erholung heisst | [Buchheit 2014] |
+| Wochenmittel erst ab 4 Messungen, weil Einzeltage um 10 bis 20 % schwanken | [Buchheit 2014] |
+| Training nach Herzratenvariabilitaet zu steuern bringt in Studien hoechstens kleine Vorteile. Die Tagesform ist darum ein Hinweis, keine Vorschrift | [Dueking 2021] |
+| Mindestens 7 Stunden Schlaf fuer Erwachsene | [Watson 2015] |
+| Gewicht: Vergleich zweier Wochenmittel, ohne Wertung | - |
+| Ohne Messung der letzten Nacht oder ohne genug Vergleichswerte gibt es keine Tagesform | eigene Festlegung |
+
+Garmins eigene Werte (Body Battery, Stress, Trainingsbereitschaft) stehen unveraendert daneben und fliessen nicht in die Tagesform ein. Keine Diagnosen.
+
 ## Quellen
+- [Buchheit 2014] https://pmc.ncbi.nlm.nih.gov/articles/PMC3936188/
+- [Dueking 2021] https://pubmed.ncbi.nlm.nih.gov/34489178/
+- [Watson 2015] https://pmc.ncbi.nlm.nih.gov/articles/PMC4434546/
 - [C2-Damper] https://concept2.com/blog/what-damper-setting-should-i-use
 - [C2-Olympians] https://www.concept2.com/blog/the-damper-and-drag-of-olympians
 - [C2-Drive] https://www.concept2.com/blog/drive-length

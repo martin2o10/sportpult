@@ -145,3 +145,9 @@ Dieses Protokoll ist die zentrale Uebergabe-Stelle fuer alle KI-Sessions, die an
 - In der App heisst es "KI" statt "Claude" (Martins Vorgabe), der Anbieter steht nur beim Link, beim API-Key und beim Hinweis, wohin die Daten gehen.
 - Updates per Klick sind gebaut, brauchen aber einen Signaturschluessel: `npx tauri signer generate`, dann das Secret TAURI_SIGNING_PRIVATE_KEY (und _PASSWORD) sowie die Variable SPORTPULT_UPDATE_PUBKEY auf GitHub. Bis dahin oeffnet der Klick auf die Version die Releases.
 - tests/beispieldaten.py erzeugt eine erfundene Datenbank zum Ansehen der App.
+
+### 2026-12-30, 21:45 UTC (Claude Code)
+- Bereich "Gesundheit", Branch feature/gesundheit, Version 0.4.0. crates/connectors/src/gesundheit.rs holt alle Vitalwerte aus Garmin rueckwirkend (bis zehn Jahre, neueste zuerst, mit Pausen) und ersetzt das veraltete sync_health. Jede Antwort liegt unveraendert unter originale/gesundheit-<jahr>/ und ist in der Datensicherung enthalten.
+- "Tagesform" 0 bis 100 (crates/analysis/src/gesundheit.rs) ist eine eigene Rechnung mit offener Zusammensetzung, Regeln und Quellen in docs/sportwissen.md. Garmins Body Battery steht nur daneben.
+- Gesundheitswerte bleiben auf dem PC. In den Auftrag an die KI kommen Mittelwerte nur, wenn der Schalter auf der Seite an ist, anfangs ist er aus.
+- Migration 0013 wird hinten angehaengt. Weitere Migrationen immer hinter die auf main vorhandenen, auch wenn die Dateinummer kleiner ist.
