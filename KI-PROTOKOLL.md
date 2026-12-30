@@ -145,3 +145,10 @@ Dieses Protokoll ist die zentrale Uebergabe-Stelle fuer alle KI-Sessions, die an
 - In der App heisst es "KI" statt "Claude" (Martins Vorgabe), der Anbieter steht nur beim Link, beim API-Key und beim Hinweis, wohin die Daten gehen.
 - Updates per Klick sind gebaut, brauchen aber einen Signaturschluessel: `npx tauri signer generate`, dann das Secret TAURI_SIGNING_PRIVATE_KEY (und _PASSWORD) sowie die Variable SPORTPULT_UPDATE_PUBKEY auf GitHub. Bis dahin oeffnet der Klick auf die Version die Releases.
 - tests/beispieldaten.py erzeugt eine erfundene Datenbank zum Ansehen der App.
+
+### 2026-12-30, 21:35 UTC (Claude Code)
+- Durchgang durch die ganze App als UI/UX-Fachmensch und als wenig technikaffiner Sportler (nachgespielt, kein Test mit echten Nutzern). Branch feature/bedienung.
+- Erster Start: Begruessung mit drei Schritten, nur der naechste hat einen Knopf. Garmin oder Concept2 genuegt. Leere Seiten sagen, wofuer sie da sind und was zu tun ist (nochNichts in frontend/app.js).
+- "Verbindungen" heisst "Einstellungen" (Anker bleibt #verbindungen) und enthaelt auch Aussehen, Version und Sicherung. "Abgleichen" heisst "Neue Daten holen".
+- Fehler aus dem Kern uebersetzt verstaendlich() in frontend/app.js in das, was zu tun ist. Meldungen lassen sich schliessen.
+- Bewertung: Lob fuer ruhiges Lauftraining gibt es nur noch, wenn der Puls das belegt (zonen::anteil_locker). Vorher widersprach es der Analyse. FASSUNG 3, gespeicherte Bewertungen werden neu geschrieben.

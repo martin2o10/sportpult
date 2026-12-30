@@ -986,7 +986,9 @@ fn open_link(app: AppHandle, ziel: String) -> Result<(), String> {
         "versionen" => "https://github.com/martin2o10/sportpult/releases",
         _ => return Err("unbekanntes Ziel".into()),
     };
-    app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
+    app.opener()
+        .open_url(url, None::<&str>)
+        .map_err(|_| format!("Der Browser ließ sich nicht öffnen. Öffne diese Adresse bitte selbst: {url}"))
 }
 
 #[tauri::command]

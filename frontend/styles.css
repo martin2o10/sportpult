@@ -77,6 +77,19 @@ body {
   text-decoration: none;
 }
 
+/* Oben das Training, darunter das Drumherum */
+.leiste > a.absatz {
+  position: relative;
+  margin-top: 1.1rem;
+}
+
+.leiste > a.absatz::before {
+  content: "";
+  position: absolute;
+  inset: -0.6rem 0.75rem auto;
+  border-top: 1px solid var(--menue-linie);
+}
+
 .leiste > a:hover {
   color: var(--menue-tinte);
 }
@@ -220,7 +233,15 @@ section > .zeile {
   margin-bottom: 1rem;
 }
 
+#meldung[hidden] {
+  display: none;
+}
+
 #meldung {
+  display: flex;
+  gap: 1rem;
+  align-items: center;
+  justify-content: space-between;
   position: sticky;
   top: 1rem;
   z-index: 2;
@@ -230,6 +251,16 @@ section > .zeile {
   background: var(--tinte);
   color: var(--flaeche);
   overflow-wrap: anywhere;
+}
+
+#meldung p {
+  margin: 0;
+}
+
+#meldung button {
+  flex: none;
+  border-color: currentColor;
+  color: inherit;
 }
 
 #meldung.fehler {
@@ -299,6 +330,11 @@ textarea {
   border-radius: 6px;
   background: var(--seite);
   color: var(--tinte);
+}
+
+::placeholder {
+  color: var(--leise);
+  opacity: 1;
 }
 
 textarea,
@@ -518,6 +554,21 @@ fieldset.wahl {
   align-items: start;
 }
 
+.uebersicht-raster[hidden],
+.teilen[hidden],
+.filter[hidden] {
+  display: none;
+}
+
+/* Ohne Trainings bleibt die linke Spalte leer */
+.uebersicht-raster.schmal {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.uebersicht-raster.schmal > :first-child {
+  display: none;
+}
+
 .uebersicht-raster .karte {
   margin: 0 0 1rem;
 }
@@ -576,16 +627,58 @@ small {
 }
 
 .schritte {
-  margin: 0.75rem 0 0;
-  padding-left: 1.5rem;
+  margin: 1rem 0 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: schritt;
 }
 
 .schritte li {
-  padding: 0.15rem 0;
+  display: grid;
+  grid-template-columns: 2rem minmax(0, 1fr) auto;
+  gap: 0.9rem;
+  align-items: center;
+  padding: 0.75rem 0;
+  border-top: 1px solid var(--linie);
+  counter-increment: schritt;
+}
+
+.schritte li::before {
+  content: counter(schritt);
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border: 1px solid var(--rand);
+  border-radius: 50%;
+  font-weight: 650;
+}
+
+.schritte .dran::before {
+  border-color: var(--akzent-rand);
+  background: var(--akzent);
+  color: var(--auf-akzent);
+}
+
+.schritte small {
+  display: block;
 }
 
 .schritte .fertig {
   color: var(--leise);
+}
+
+.erledigt {
+  display: flex;
+  gap: 0.3rem;
+  align-items: center;
+  color: var(--gut);
+  font-size: 0.86rem;
+}
+
+.leerseite .knopf {
+  display: inline-block;
+  margin-top: 0.5rem;
 }
 
 /* Aussagen, ruhig statt als bunter Balken */
@@ -924,6 +1017,18 @@ td:first-child {
   gap: 0.75rem 1rem;
   align-items: end;
   margin-bottom: 1rem;
+}
+
+.filter input:not([type="checkbox"]),
+.filter select {
+  box-sizing: border-box;
+  height: 2.6rem;
+}
+
+.filter .haken-zeile,
+.filter > button {
+  height: 2.6rem;
+  align-content: center;
 }
 
 .filter > div > label {
@@ -1283,7 +1388,29 @@ main a.kal-eintrag {
 .r-sup { border-top-color: var(--sup); }
 
 .pb {
+  table-layout: fixed;
+  width: 100%;
   margin-top: 0.5rem;
+}
+
+.pb thead th:first-child {
+  width: 32%;
+}
+
+.pb thead th:nth-child(2) {
+  width: 38%;
+}
+
+.pb tbody th {
+  overflow-wrap: break-word;
+}
+
+/* Heller Rand, damit der Wert auch vor einem hohen Nachbarbalken lesbar ist */
+.diagramm .wert {
+  stroke: var(--flaeche);
+  stroke-width: 5px;
+  stroke-linejoin: round;
+  paint-order: stroke;
 }
 
 .pb th,
@@ -1577,6 +1704,14 @@ progress {
     flex-flow: row wrap;
     align-items: center;
     padding: 0.75rem;
+  }
+
+  .leiste > a.absatz {
+    margin-top: 0;
+  }
+
+  .leiste > a.absatz::before {
+    content: none;
   }
 
   .marke {

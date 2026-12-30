@@ -22,6 +22,7 @@ const SYMBOLE = {
   ziele: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.6"/><circle cx="12" cy="12" r=".8"/>',
   teilen: '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M4 17l5-5.4 3.6 3.6 2.6-2.4 5 4.4"/><circle cx="15.6" cy="8.8" r="1.4"/>',
   lexikon: '<path d="M12 6.4C10 4.8 7.4 4.4 3.8 4.6v13.6c3.6-.2 6.2.2 8.2 1.8 2-1.6 4.6-2 8.2-1.8V4.6C16.600 4.4 14 4.800 12 6.400zM12 6.400V20"/>',
+  einstellungen: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
   verbindungen: '<path d="M10 14l4-4M8.600 11.400l-2.800 2.800a3.500 3.500 0 0 0 5 5l2.800-2.800M15.400 12.600l2.800-2.800a3.500 3.500 0 0 0-5-5l-2.800 2.800"/>',
   haken: '<path d="M5 12.500l4.600 4.600L19 7.400"/>',
   hoch: '<path d="M12 19V5M6 11l6-6 6 6"/>',

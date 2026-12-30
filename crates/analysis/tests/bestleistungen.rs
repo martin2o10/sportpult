@@ -85,7 +85,7 @@ fn ergometer_ohne_intervalle_und_kraft_je_uebung() {
     assert_eq!(finde(&b, "Ergometer", "30 Minuten").immer.wert, 7100.0);
     let k = finde(&b, "Kraft", "Testübung");
     assert_eq!(k.immer.wert, 60.0);
-    assert_eq!(k.immer.zusatz, "6 Wiederholungen, entspricht etwa 72 kg für eine einzelne");
+    assert_eq!(k.immer.zusatz, "6 Wiederholungen, geschätzte Maximalkraft 72 kg");
 }
 
 /// Aeltere Laeufe haben bei Garmin keine schnellsten Abschnitte. Sie kommen

@@ -255,7 +255,10 @@ async function ladeTeilen() {
     tue(null, ladeBild);
   };
   document.querySelector(`[name=t-inhalt][value=${teilen.inhalt}]`).checked = true;
-  await ladeBild();
+  $('.teilen').hidden = !liste.length;
+  $('#t-nichts').hidden = !!liste.length;
+  $('#t-nichts').replaceChildren(...(liste.length ? [] : [nochNichts('Aus jeder Einheit und jeder Woche macht Sportpult hier ein Bild für Instagram oder Strava.')]));
+  if (liste.length) await ladeBild();
 }
 
 /// Laedt die Zahlen zur Auswahl und zeichnet neu.
