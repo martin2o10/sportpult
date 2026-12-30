@@ -3,6 +3,9 @@
 use rusqlite::Connection;
 use rusqlite_migration::{M, Migrations};
 
+/// Schema-Version, die diese Fassung erwartet (PRAGMA user_version).
+pub const ANZAHL: usize = 11;
+
 /// Alle Migrationen in Reihenfolge.
 pub fn all() -> Migrations<'static> {
     Migrations::from_iter(vec![

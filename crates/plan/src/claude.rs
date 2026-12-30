@@ -31,7 +31,7 @@ pub async fn plan_erstellen(client: &Client, auftrag: &str) -> Result<String, Pl
         .map_err(|_| PlanFehler::Claude("Die Verbindung brach während der Antwort ab. Bitte noch einmal versuchen.".into()))?;
     match message.stop_reason {
         Some(BetaStopReason::Refusal) => {
-            return Err(PlanFehler::Claude("Claude hat diese Anfrage abgelehnt. Bitte Angaben prüfen oder anders formulieren.".into()))
+            return Err(PlanFehler::Claude("Die KI hat diese Anfrage abgelehnt. Bitte Angaben prüfen oder anders formulieren.".into()))
         }
         Some(BetaStopReason::MaxTokens) => {
             return Err(PlanFehler::Claude("Die Antwort war zu lang und wurde abgeschnitten. Bitte noch einmal versuchen.".into()))
@@ -51,9 +51,9 @@ fn aufruf_text(e: &CallError) -> String {
         CallError::Api(a) => match a.kind() {
             ApiErrorKind::Authentication => "Der API-Key wird nicht akzeptiert. Bitte neu eintragen.".into(),
             ApiErrorKind::RateLimit => "Anfragelimit erreicht. Bitte später noch einmal versuchen.".into(),
-            k => format!("Anfrage fehlgeschlagen ({k:?}). Guthaben und API-Key in der Claude-Konsole prüfen."),
+            k => format!("Anfrage fehlgeschlagen ({k:?}). Guthaben und API-Key in der Konsole von Anthropic prüfen."),
         },
         CallError::Timeout(_) => "Zeitüberschreitung. Bitte noch einmal versuchen.".into(),
-        _ => "Keine Verbindung zu Claude. Bitte Internetverbindung prüfen.".into(),
+        _ => "Keine Verbindung zur KI. Bitte Internetverbindung prüfen.".into(),
     }
 }

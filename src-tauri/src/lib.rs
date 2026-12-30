@@ -44,7 +44,7 @@ fn secret_in(conn: &rusqlite::Connection, key: &str) -> Result<String, String> {
         let name = match key.split('_').next() {
             Some("telegram") => "Telegram",
             Some("strava") => "Strava",
-            Some("anthropic") => "Claude",
+            Some("anthropic") => "Die KI",
             Some("concept2") => "Concept2",
             _ => "Der Zugang",
         };
@@ -769,6 +769,27 @@ async fn backup_create(app: AppHandle) -> Result<Option<serde_json::Value>, Stri
     .map_err(|e| e.to_string())?
 }
 
+/// Laesst eine Sicherung waehlen, packt sie aus und prueft sie. Ersetzt noch nichts.
+#[tauri::command]
+async fn backup_choose(app: AppHandle) -> Result<Option<serde_json::Value>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(pfad) = app.dialog().file().set_title("Sicherung auswählen").add_filter("Sicherung", &["zip"]).blocking_pick_file() else {
+            return Ok(None);
+        };
+        sicherung::auspacken(&daten_ordner(&app)?, &pfad.into_path().map_err(|e| e.to_string())?).map(Some)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Startet neu und setzt dabei die gewaehlte Sicherung ein.
+#[tauri::command]
+fn backup_restore(app: AppHandle) -> Result<(), String> {
+    sicherung::freigeben(&daten_ordner(&app)?)?;
+    app.restart()
+}
+
 #[tauri::command]
 fn backup_last(app: AppHandle) -> Result<Option<String>, String> {
     Ok(app_meta_get(&*state_conn(&app)?, "last_backup"))
@@ -1039,7 +1060,7 @@ async fn plan_generate(app: AppHandle, feedback: Option<String>, week: Option<St
     let (key, auftrag) = {
         let conn = state_conn(&app)?;
         let key = secret_in(&conn, "anthropic_api_key")
-            .map_err(|_| "Kein Claude-API-Key hinterlegt".to_string())?;
+            .map_err(|_| "Kein API-Key für die KI hinterlegt".to_string())?;
         let heute = chrono::Local::now().date_naive();
         let auftrag = sportpult_plan::auftrag::bauen(&conn, heute, feedback.as_deref())
             .map_err(|e| e.to_string())?;
@@ -1198,6 +1219,14 @@ pub fn run() {
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             let path = db::default_db_path(&dir);
+            // Scheitert das Einsetzen, bleibt der bisherige Stand.
+            if let Err(e) = sicherung::einsetzen(&dir) {
+                eprintln!("Sicherung nicht eingespielt: {e}");
+            }
+            // Jede Migration laeuft ganz oder gar nicht; die Kopie ist ein zweites Netz.
+            if let Err(e) = db::vor_update_sichern(&path) {
+                eprintln!("Keine Kopie vor dem Update: {e}");
+            }
             let conn = db::open(&path).map_err(|e| e.to_string())?;
             app.manage(AppState {
                 conn: Mutex::new(conn),
@@ -1231,6 +1260,8 @@ pub fn run() {
             open_data_folder,
             backup_create,
             backup_last,
+            backup_choose,
+            backup_restore,
             records_list,
             share_period,
             share_activity,

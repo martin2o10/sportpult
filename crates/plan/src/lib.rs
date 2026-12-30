@@ -21,6 +21,6 @@ pub enum PlanFehler {
     Eingabe(String),
     #[error("SQLite: {0}")]
     Sqlite(#[from] sportpult_core::rusqlite::Error),
-    #[error("Claude: {0}")]
+    #[error("KI: {0}")]
     Claude(String),
 }

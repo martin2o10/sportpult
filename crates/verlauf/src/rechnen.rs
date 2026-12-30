@@ -310,6 +310,8 @@ pub struct Bildpunkt {
     pub takt: Option<f64>,
 }
 
+const GLAETTEN: f64 = 12.0;
+
 /// Verdichtet auf hoechstens `n` gleich lange Zeitstuecke, je Stueck gemittelt.
 pub fn verdichten(punkte: &[Punkt], n: usize) -> Vec<Bildpunkt> {
     let Some(ende) = punkte.last().map(|p| p.t) else { return Vec::new() };
@@ -327,8 +329,11 @@ pub fn verdichten(punkte: &[Punkt], n: usize) -> Vec<Bildpunkt> {
             b += 1;
         }
         let g = &punkte[a..b];
-        // Der letzte Punkt davor schliesst die Luecke zum vorigen Stueck.
-        let mit_vor = &punkte[a.saturating_sub(1)..b];
+        // Ein paar Sekunden mehr auf beiden Seiten, weil GPS-Tempo von Punkt zu
+        // Punkt springt. Der Punkt davor schliesst die Luecke zum vorigen Stueck.
+        let von = punkte[..a].partition_point(|p| p.t < punkte[a].t - GLAETTEN);
+        let bis = b + punkte[b..].partition_point(|p| p.t <= g[g.len() - 1].t + GLAETTEN);
+        let mit_vor = &punkte[von.min(a.saturating_sub(1))..bis];
         let (dm, dt) = mit_vor.windows(2).filter_map(|w| schritt(&w[0], &w[1])).fold((0.0, 0.0), |s, x| (s.0 + x.0, s.1 + x.1));
         let ort = g.iter().find(|p| p.lat.is_some() && p.lon.is_some());
         out.push(Bildpunkt {
