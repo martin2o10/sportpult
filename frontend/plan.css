@@ -1,0 +1,740 @@
+/* "Mein Plan", Kalender, Einheit und die Karten der Uebersicht dazu. */
+.plantext {
+  margin: 1rem 0 1.5rem;
+  max-width: 46rem;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}
+
+.vorlagen {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.planschritte {
+  margin: 1rem 0 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: schritt;
+}
+
+.planschritte > li {
+  position: relative;
+  max-width: 52rem;
+  padding: 0 0 1.4rem 3.1rem;
+  counter-increment: schritt;
+}
+
+.planschritte > li::before {
+  content: counter(schritt);
+  position: absolute;
+  left: 0;
+  top: -0.15rem;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 50%;
+  background: var(--akzent);
+  color: var(--auf-akzent);
+  font-weight: 650;
+  line-height: 2rem;
+  text-align: center;
+}
+
+.planschritte > li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: 0.95rem;
+  top: 2.2rem;
+  bottom: 0.4rem;
+  border-left: 2px solid var(--linie);
+}
+
+.planschritte > li:not(.dran)::before {
+  background: var(--flaeche);
+  color: var(--tinte);
+  box-shadow: inset 0 0 0 2px var(--rand);
+}
+
+.bestaetigt {
+  display: flex;
+  gap: 0.6rem;
+  align-items: flex-start;
+  font-weight: 600;
+}
+
+.bestaetigt .symbol {
+  color: var(--gut);
+}
+
+.vorspann {
+  max-width: 46rem;
+}
+
+.weiter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.grundlage {
+  margin: 0.4rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.grundlage li {
+  display: flex;
+  gap: 0.6rem;
+  padding: 0.2rem 0;
+}
+
+.da .symbol {
+  color: var(--gut);
+}
+
+summary > h2,
+summary > h4 {
+  display: inline;
+}
+
+.ziel {
+  padding: 1rem 0;
+  border-bottom: 1px solid var(--linie);
+}
+
+.zweite {
+  grid-column: 2;
+}
+
+.banner {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  align-items: center;
+  justify-content: space-between;
+  border-color: var(--akzent-rand);
+}
+
+.banner p,
+.zielzeile {
+  display: flex;
+  gap: 0.6rem;
+  align-items: center;
+  margin: 0;
+}
+
+.zielzeile {
+  font-size: 1.05rem;
+}
+
+.banner .symbol,
+.zielzeile .symbol {
+  color: var(--akzent-text);
+}
+
+#plan-rahmen .hinweis {
+  margin: 0.3rem 0 0;
+}
+
+a.knopf.leise {
+  border: 1px solid var(--rand);
+  background: none;
+  color: var(--tinte);
+  font-weight: 400;
+}
+
+/* Der naechste Schritt */
+#plan-schritt {
+  margin-bottom: 1rem;
+  padding: 1.25rem;
+  border: 2px solid var(--akzent-rand);
+  border-radius: 8px;
+  background: var(--flaeche);
+}
+
+#feedback-schritt #plan-schritt {
+  margin: 1rem 0;
+  background: var(--seite);
+}
+
+.planschritte > li.fertig::before {
+  content: "✓";
+  color: var(--gut);
+}
+
+.planschritte > li:last-child {
+  padding-bottom: 0.5rem;
+}
+
+.fehlerkasten {
+  margin: 0.75rem 0;
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--warnung);
+  border-radius: 8px;
+}
+
+.fehlerkasten h3 {
+  display: flex;
+  gap: 0.5rem;
+  color: var(--warnung);
+}
+
+.fehlerkasten ul {
+  margin: 0.4rem 0;
+  padding-left: 1.2rem;
+}
+
+/* Phasen */
+.phasen {
+  display: flex;
+  gap: 3px;
+  margin: 0.9rem 0;
+  overflow-x: auto;
+}
+
+.phasen button {
+  flex: 1 0 7.5rem;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--rand);
+  border-radius: 6px;
+  background: none;
+  color: var(--tinte);
+  text-align: left;
+}
+
+.phasen .vorbei {
+  color: var(--leise);
+}
+
+.phasen .jetzt {
+  background: color-mix(in srgb, var(--akzent) 16%, var(--flaeche));
+}
+
+.phasen [aria-pressed="true"] {
+  border-color: var(--akzent-rand);
+  box-shadow: inset 0 -3px 0 var(--akzent-rand);
+}
+
+.phasen .hier {
+  color: var(--akzent-text);
+  font-weight: 600;
+}
+
+/* Kalender */
+.seitenkopf h1 {
+  margin: 0;
+}
+
+#plan-kalender {
+  margin: 1.5rem 0;
+}
+
+#plan-kalender .wahl {
+  margin: 0;
+}
+
+#kal-titel {
+  min-width: 9.5rem;
+  text-align: center;
+}
+
+#kal-gitter {
+  container-type: inline-size;
+}
+
+.kalender {
+  min-width: 52rem;
+  table-layout: fixed;
+  border-collapse: collapse;
+  background: var(--flaeche);
+}
+
+.kalender thead th {
+  padding: 0.4rem;
+  text-align: left;
+  font-weight: 600;
+}
+
+.wochenkopf th {
+  padding: 0.55rem 0.5rem;
+  border: 1px solid var(--linie);
+  background: var(--seite);
+  text-align: left;
+  font-weight: 400;
+  white-space: normal;
+}
+
+.wochenkopf .schild {
+  margin-left: 0.6rem;
+}
+
+.kalender td {
+  height: 6.5rem;
+  padding: 0.25rem;
+  border: 1px solid var(--linie);
+  text-align: left;
+  vertical-align: top;
+  white-space: normal;
+}
+
+.kalender td.ziel {
+  background: color-mix(in srgb, var(--akzent) 22%, var(--flaeche));
+}
+
+.kal-tag {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  min-height: 1.6rem;
+  color: var(--leise);
+  font-size: 0.88rem;
+}
+
+.kal-tag .wochentag {
+  display: none;
+}
+
+.fremd {
+  background: var(--seite);
+}
+
+.heute {
+  box-shadow: inset 0 0 0 2px var(--akzent-text);
+}
+
+.heute .kal-tag {
+  color: var(--tinte);
+  font-weight: 700;
+}
+
+.kal-neu {
+  min-width: 1.6rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--leise);
+  font-size: 1.1rem;
+  line-height: 1.6rem;
+}
+
+.kal-neu:hover {
+  color: var(--tinte);
+}
+
+.einheit {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.15rem;
+  width: 100%;
+  margin-top: 0.3rem;
+  padding: 0.45rem 0.4rem;
+  border: 1px solid var(--linie);
+  border-top: 4px solid var(--other);
+  border-radius: 6px;
+  background: var(--seite);
+  color: var(--tinte);
+  font-size: 0.84rem;
+  line-height: 1.3;
+  text-align: left;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+  hyphens: auto;
+}
+
+.einheit.r-running { border-top-color: var(--running); }
+.einheit.r-cycling { border-top-color: var(--cycling); }
+.einheit.r-rowing { border-top-color: var(--rowing); }
+.einheit.r-strength { border-top-color: var(--strength); }
+.einheit.r-yoga { border-top-color: var(--yoga); }
+.einheit.r-sup { border-top-color: var(--sup); }
+
+main a.einheit {
+  color: var(--tinte);
+}
+
+.einheit[draggable="true"] {
+  cursor: grab;
+}
+
+.einheit .oben {
+  display: flex;
+  justify-content: space-between;
+  width: 100%;
+}
+
+.einheit .zeichen {
+  width: 1.5rem;
+  height: 1.5rem;
+}
+
+.einheit .symbol {
+  width: 1rem;
+  height: 1rem;
+}
+
+.einheit .symbol.ok {
+  width: 1.3rem;
+  height: 1.3rem;
+}
+
+.einheit small {
+  font-size: 0.82rem;
+}
+
+.einheit.fertig,
+.einheit.ungeplant {
+  background: color-mix(in srgb, var(--gut) 12%, var(--flaeche));
+}
+
+.einheit.fertig small,
+.einheit.ungeplant small {
+  color: var(--tinte);
+}
+
+.einheit.aus b {
+  text-decoration: line-through;
+}
+
+/* Intensitaet: Balken und Wort */
+.stufe {
+  display: inline-flex;
+  gap: 0.35rem;
+  align-items: center;
+  color: var(--leise);
+  font-size: 0.86rem;
+}
+
+.stufe .balken {
+  display: inline-flex;
+  gap: 2px;
+  align-items: flex-end;
+}
+
+.stufe i {
+  width: 4px;
+  height: 5px;
+  border: 1px solid var(--rand);
+}
+
+.stufe i:nth-child(2) {
+  height: 9px;
+}
+
+.stufe i:nth-child(3) {
+  height: 13px;
+}
+
+.st-locker i:nth-child(1) { border: 0; background: var(--zone2); }
+.st-mittel i:nth-child(-n + 2) { border: 0; background: var(--zone4); }
+.st-hart i { border: 0; background: var(--zone5); }
+
+.aufbaubild {
+  display: flex;
+  gap: 2px;
+  align-items: flex-end;
+  height: 4.5rem;
+  max-width: 44rem;
+  margin: 0.6rem 0;
+  border-bottom: 1px solid var(--rand);
+}
+
+.aufbaubild i {
+  flex: 1 1 0;
+  min-width: 2px;
+  height: 12%;
+  border-radius: 2px 2px 0 0;
+  background: var(--linie);
+}
+
+.aufbaubild .s1 { height: 38%; background: var(--zone2); }
+.aufbaubild .s2 { height: 68%; background: var(--zone4); }
+.aufbaubild .s3 { height: 100%; background: var(--zone5); }
+
+/* Eine Einheit */
+dialog.weit {
+  width: min(46rem, calc(100vw - 2rem));
+  max-width: none;
+}
+
+dialog h3 {
+  margin-top: 1.2rem;
+}
+
+dialog h2:focus {
+  outline: none;
+}
+
+.kopf {
+  display: flex;
+  gap: 0.8rem;
+  align-items: center;
+}
+
+.kopf p {
+  margin: 0;
+}
+
+.messwerte.klein {
+  margin: 0.8rem 0;
+}
+
+.messwerte.klein dt {
+  color: var(--leise);
+}
+
+#feedback-frueher {
+  margin-top: 1rem;
+}
+
+.aufbau {
+  margin: 0.5rem 0;
+  padding: 0;
+  list-style: none;
+}
+
+.aufbau li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.1rem 0.9rem;
+  align-items: baseline;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--linie);
+}
+
+.aufbau b {
+  min-width: 8rem;
+}
+
+.aufbau p {
+  flex: 1 0 100%;
+  margin: 0;
+  color: var(--leise);
+}
+
+dialog a {
+  color: var(--akzent-text);
+}
+
+#einheit-inhalt th {
+  white-space: normal;
+}
+
+#einheit-inhalt td small,
+#einheit-inhalt th small {
+  display: block;
+  font-weight: 400;
+}
+
+.tagwahl {
+  margin: 0.5rem 0;
+}
+
+.tagwahl [aria-current] {
+  border-color: var(--akzent-rand);
+  color: var(--akzent-text);
+  opacity: 1;
+}
+
+.aktionen {
+  margin-top: 1.25rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--linie);
+}
+
+/* Feedback */
+.feedbackliste {
+  margin: 1rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.feedbackliste:empty {
+  display: none;
+}
+
+.feedbackliste li {
+  padding: 0.8rem 0;
+  border-top: 1px solid var(--linie);
+}
+
+.feedbackliste time {
+  color: var(--leise);
+  font-size: 0.9rem;
+}
+
+.feedbackliste p {
+  max-width: 46rem;
+  overflow-wrap: anywhere;
+}
+
+.feedbackliste small {
+  display: block;
+}
+
+.feedbackliste .schild {
+  white-space: normal;
+}
+
+.schild.neu,
+.schild.wartet {
+  color: var(--akzent-text);
+}
+
+.schild.drin {
+  color: var(--gut);
+}
+
+.schild.ruht,
+.schild.ruhig {
+  color: var(--leise);
+}
+
+.antwort {
+  padding-left: 0.9rem;
+  border-left: 2px solid var(--gut);
+}
+
+.geprueft {
+  margin: 0.6rem 0;
+  padding: 0;
+  list-style: none;
+}
+
+.geprueft li {
+  display: flex;
+  gap: 0.6rem;
+  max-width: 50rem;
+  padding: 0.35rem 0;
+}
+
+.geprueft .warnung {
+  color: var(--warnung);
+}
+
+#plan-mehr details + details {
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--linie);
+}
+
+/* Uebersicht */
+.heute-einheit + .heute-einheit {
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--linie);
+}
+
+.heute-einheit {
+  margin-top: 0.8rem;
+}
+
+.heute-einheit h3 {
+  font-size: 1.25rem;
+}
+
+.knoepfe li {
+  padding: 0;
+  border-bottom: 1px solid var(--linie);
+}
+
+.knoepfe button {
+  display: grid;
+  grid-template-columns: auto 6.5rem minmax(0, 1fr) auto;
+  gap: 0.75rem;
+  align-items: center;
+  width: 100%;
+  padding: 0.6rem 0.25rem;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--tinte);
+  text-align: left;
+}
+
+.knoepfe button:hover {
+  background: var(--seite);
+}
+
+.menge {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+
+.richtung {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  margin-top: 0.9rem;
+}
+
+.symbol.warnung {
+  color: var(--warnung);
+}
+
+.kennzahl progress {
+  width: 100%;
+  margin-top: 0.5rem;
+}
+
+.nebeneinander {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr));
+  gap: 0 2rem;
+}
+
+/* Schmales Fenster: jede Woche als Liste ihrer Tage */
+@media (max-width: 1000px) {
+  .uebersicht-raster {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@container (max-width: 44rem) {
+  .kalender {
+    min-width: 0;
+  }
+
+  .kalender,
+  .kalender tbody,
+  .kalender tr,
+  .kalender td,
+  .kalender .wochenkopf th {
+    display: block;
+    width: auto;
+  }
+
+  .kalender thead {
+    display: none;
+  }
+
+  .kalender td {
+    height: auto;
+  }
+
+  .kal-tag .wochentag {
+    display: inline;
+  }
+}
+
+@media (max-width: 600px) {
+  .zweite {
+    grid-column: 1;
+  }
+
+  .knoepfe button {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+
+  .knoepfe button > :nth-child(3) {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+}

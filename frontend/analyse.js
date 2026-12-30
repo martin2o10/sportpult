@@ -13,7 +13,7 @@ function aussageKarte(a) {
 let analyseWahl = { mass: 'stunden', zeit: 'monate', uebung: null };
 
 async function ladeAnalyse() {
-  const d = await invoke('analysis_overview');
+  const [d, wochen] = await Promise.all([invoke('analysis_overview'), invoke('weeks_overview', { weeks: 16 })]);
   if (aktuelleAnsicht() !== 'analyse') return;
   const box = $('#analyse-inhalt');
   await ladeTagesform($('#analyse-tagesform'));
@@ -21,8 +21,36 @@ async function ladeAnalyse() {
   box.replaceChildren(
     el('h2', {}, 'Wo du heute stehst'), el('div', { className: 'raster aussagen' }, ...d.aussagen.map(aussageKarte)),
     el('div', { className: 'raster breit-2' }, ...[zielBild(d.ziel), belastungBild(d.belastung), ausdauerBild(d.ausdauer), verteilungBild(d.verteilung), kraftBild(d.kraft), gruppenBild(d.kraft)].filter(Boolean).map((f) => el('div', { className: 'karte' }, f))),
-    el('div', { className: 'karte', id: 'entwicklung' }));
+    el('div', { className: 'karte', id: 'wochen' }), el('div', { className: 'karte', id: 'entwicklung' }));
+  zeigeWochen(wochen);
   entwicklungBild(d.entwicklung);
+}
+
+function zeigeWochen(wochen) {
+  const box = $('#wochen');
+  if (wochen.every((w) => w.dauer_s === 0)) {
+    box.replaceChildren(el('h2', {}, 'Trainingszeit pro Woche'), el('p', { className: 'hinweis' }, 'In den letzten 16 Wochen ist nichts aufgezeichnet.'));
+    return;
+  }
+  const gruppen = wochen.map((w) => {
+    const g = {};
+    for (const u of Object.values(w.je_sportart)) g[farbgruppe(u.sport)] = (g[farbgruppe(u.sport)] || 0) + u.dauer_s / 3600;
+    return g;
+  });
+  const benutzt = SPORT.filter(([s]) => gruppen.some((g) => g[s]));
+  box.replaceChildren(figur('Trainingszeit pro Woche', '', balkendiagramm({
+    titel: 'Trainingszeit pro Woche', beschriftung: (i) => ((wochen.length - 1 - i) % 2 === 0 ? tagKurz(wochen[i].montag) : ''), lang: (i) => wochenText(wochen[i]),
+    werte: gruppen, reihen: benutzt, text: stunden, hoehe: 220,
+  }), { legende: benutzt, tabelle: [['Woche ab', ...benutzt.map(([, n]) => n), 'Gesamt'],
+    () => wochen.map((w, i) => [datum(w.montag + 'T00:00'), ...benutzt.map(([s]) => (gruppen[i][s] ? dauer(gruppen[i][s] * 3600) : '–')), dauer(w.dauer_s)]).reverse()] }));
+}
+
+function wochenText(w) {
+  const zeilen = [`Woche ab ${datum(w.montag + 'T00:00')}: ${dauer(w.dauer_s)}`];
+  for (const [name, u] of Object.entries(w.je_sportart)) {
+    zeilen.push([`${name} ${u.anzahl}×`, dauer(u.dauer_s), km(u.distanz_m), u.hoehenmeter >= 1 ? zahl(u.hoehenmeter) + ' m bergauf' : ''].filter(Boolean).join(', '));
+  }
+  return zeilen;
 }
 
 function zielBild(z) {

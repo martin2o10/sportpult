@@ -2,7 +2,7 @@
 
 Sportpult ist eine lokal-first Desktop-App fuer deine Sportdaten. Sie holt Aktivitaeten aus Garmin
 und dem Concept2 Logbook, vereint sie in einer lokalen SQLite-Datenbank, bewertet jede Einheit mit
-Blick auf deine Ziele, zeigt Bestleistungen und erstellt einen Trainingsplan als Text.
+Blick auf deine Ziele, zeigt Bestleistungen und fuehrt dich mit einem Trainingsplan aus klaren Einheiten im Kalender.
 
 ## Loslegen (Windows)
 
@@ -14,10 +14,11 @@ Blick auf deine Ziele, zeigt Bestleistungen und erstellt einen Trainingsplan als
    Hintergrund die Originaldateien. Es ist keine offizielle Garmin-Schnittstelle, sie kann ausfallen.
 3. **Concept2** mit einem persoenlichen Token verbinden (Logbook: Edit Profile, Applications,
    Concept2 Logbook API).
-4. Ziele, Zeit pro Woche, Einschraenkungen und Ausruestung eintragen.
+4. Unter **Mein Plan** Ziel, Zeit pro Woche, Einschraenkungen und Ausruestung eintragen.
 5. Plan erstellen: mit eigenem Claude-API-Key direkt in der App, sonst den Auftrag nach claude.ai
-   kopieren und die Antwort einfuegen. Rueckmeldungen ergeben eine neue Fassung, auf Wunsch nur fuer
-   eine Woche.
+   kopieren und die Antwort einfuegen. Die App prueft die Antwort und traegt jede Einheit mit Aufbau,
+   Uebungen und Begruendung in den Kalender ein. Einheiten lassen sich verschieben, aufgezeichnete
+   Aktivitaeten haken sie ab. Feedback wird mit Uhrzeit gespeichert und zeigt, ob es schon im Plan ist.
 
 **Abgleich:** Taeglich die letzten 30 Tage, woechentlich und per Knopf alle 10 Jahre. Aenderungen an alten
 Aktivitaeten kommen so an, Bewertung und Bestleistungen werden neu berechnet. In Garmin geloeschte
@@ -28,9 +29,9 @@ mit eigenem Foto statt des gezeichneten Motivs. Welche Werte darauf stehen, haen
 sich abwaehlen; Puls, Kalorien und Gewichte sind zunaechst aus. Die App laedt nichts hoch.
 
 **An Claude** gehen nur beim Erstellen oder Kopieren des Plans: Ziele, Profil, Wochenumfang der letzten
-8 Wochen und die letzten Einheiten. Strava-Daten sind ausgenommen.
+8 Wochen und die letzten Einheiten, dazu Plan und Feedback. Strava-Daten sind ausgenommen.
 
-**Datensicherung:** Unter Verbindungen, eine ZIP-Datei mit Datenbank und Originaldateien, ohne Zugaenge. Wie du sie
+**Datensicherung:** Unter Einstellungen, eine ZIP-Datei mit Datenbank und Originaldateien, ohne Zugaenge. Wie du sie
 zurueckspielst, steht in der Datei `LIESMICH.txt` darin.
 
 Es gibt keine eigene Cloud und kein Backend. Nur der Datenabruf von den Quellen braucht
@@ -57,7 +58,7 @@ sportpult/
 ├── crates/connectors/    Garmin, Concept2, Strava (nur lesend)
 ├── crates/sync/          Abgleich, Aenderungserkennung, Vereinigung der Quellen
 ├── crates/analysis/      Bewertung je Einheit, Ziele, Bestleistungen
-├── crates/plan/          Trainingsprofil, Auftrag an Claude, Planfassungen
+├── crates/plan/          Trainingsprofil, Auftrag an die KI, Planformat, Kalender, Feedback
 ├── src-tauri/            Tauri-App (Commands, Config, Capabilities, Icons)
 ├── frontend/             HTML, CSS, JavaScript, sauber getrennt
 ├── tests/                Schema-Check mit node:sqlite (ohne externe Pakete)

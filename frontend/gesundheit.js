@@ -1,7 +1,7 @@
 // Bereich "Gesundheit": Tagesform, Schlaf und alle Vitalwerte aus Garmin.
 // Was Garmin nicht liefert, erscheint nicht.
 
-const STUFEN = { hart: ['hoch', 'Bereit für hartes Training'], locker: ['neutral', 'Lieber locker'], pause: ['achtung', 'Zeit für Erholung'] };
+const FORMSTUFEN = { hart: ['hoch', 'Bereit für hartes Training'], locker: ['neutral', 'Lieber locker'], pause: ['achtung', 'Zeit für Erholung'] };
 const PHASEN = [['tief', 'Tiefschlaf'], ['leicht', 'Leichter Schlaf'], ['rem', 'REM-Schlaf'], ['wach', 'Wach']];
 const eins = (v) => zahl(v, 1), rund = (v) => zahl(v);
 const uhrMinute = (m) => { const t = ((Math.round(m) % 1440) + 1440) % 1440; return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
@@ -40,7 +40,7 @@ function sonnenstand(t) {
 
 /// Kurzfassung fuer Uebersicht und Analyse, ganz fuer die eigene Seite.
 function tagesformKarte(t, ganz) {
-  const [zeichen, wort] = STUFEN[t.stufe];
+  const [zeichen, wort] = FORMSTUFEN[t.stufe];
   const kopf = el('div', { className: 'tagesform-kopf' }, sonnenstand(t),
     el('div', {}, el('h2', {}, 'Deine Tagesform'), el('p', { className: 'tagesform-zahl' }, el('strong', {}, String(t.zahl)), ' von 100'),
       el('p', { className: `tagesform-stufe ${t.stufe}` }, symbol(zeichen), wort), el('p', {}, t.satz),
@@ -88,8 +88,8 @@ function formVerlauf(d) {
   const tage = Array.from({ length: 28 }, (_, i) => { const x = new Date(d.heute + 'T12:00'); x.setDate(x.getDate() - 27 + i); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; });
   return figur('Tagesform der letzten vier Wochen', 'Ab 70 passt hartes Training, unter 45 ist Erholung dran.',
     balkendiagramm({ titel: 'Tagesform', werte: tage.map((k) => ({ last: tag.get(k)?.zahl || 0 })), reihen: [['last', 'Tagesform']], text: rund, hoehe: 220, beschriftung: (i) => (i % 7 === 6 ? tagKurz(tage[i]) : ''),
-      lang: (i) => (tag.has(tage[i]) ? [datum(tage[i]), `Tagesform ${tag.get(tage[i]).zahl}`, STUFEN[tag.get(tage[i]).stufe][1]] : [datum(tage[i]), 'keine Messung']) }),
-    { tabelle: [['Tag', 'Tagesform', 'Einschätzung'], () => v.map((t) => [datum(t.datum), String(t.zahl), STUFEN[t.stufe][1]]).reverse()] });
+      lang: (i) => (tag.has(tage[i]) ? [datum(tage[i]), `Tagesform ${tag.get(tage[i]).zahl}`, FORMSTUFEN[tag.get(tage[i]).stufe][1]] : [datum(tage[i]), 'keine Messung']) }),
+    { tabelle: [['Tag', 'Tagesform', 'Einschätzung'], () => v.map((t) => [datum(t.datum), String(t.zahl), FORMSTUFEN[t.stufe][1]]).reverse()] });
 }
 
 /// Schlafphasen der letzten Nacht als Stufen, oben wach, unten Tiefschlaf.

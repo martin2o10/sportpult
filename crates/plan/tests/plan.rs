@@ -5,7 +5,7 @@ use anthropic::Client;
 use chrono::NaiveDate;
 use serde_json::json;
 use sportpult_core::{db, rusqlite::Connection};
-use sportpult_plan::{auftrag, claude, fassungen, profil, wochen, Trainingsprofil};
+use sportpult_plan::{auftrag, claude, feedback::Art, profil, wochen, Trainingsprofil};
 
 fn heute() -> NaiveDate {
     "2026-06-10".parse().unwrap() // Mittwoch, Montag ist der 8.6.
@@ -62,7 +62,7 @@ fn wochen_trennen_radtypen_und_behalten_unbekannte_sportarten() {
 #[test]
 fn auftrag_enthaelt_rahmen_aber_keine_strava_daten() {
     let conn = db::open_in_memory().unwrap();
-    assert!(auftrag::bauen(&conn, heute(), None).is_err(), "ohne Ziel kein Plan");
+    assert!(auftrag::bauen(&conn, heute(), Art::Neu).is_err(), "ohne Ziel kein Plan");
     ziel(&conn);
     profil::speichern(
         &conn,
@@ -77,37 +77,11 @@ fn auftrag_enthaelt_rahmen_aber_keine_strava_daten() {
     .unwrap();
     einheit(&conn, "2026-06-09T10:00:00Z", "running", None, "garmin", 11.0);
     einheit(&conn, "2026-06-09T15:00:00Z", "swimming", None, "strava", 77.0);
-    let t = auftrag::bauen(&conn, heute(), None).unwrap();
+    let t = auftrag::bauen(&conn, heute(), Art::Neu).unwrap().text;
     for teil in ["2026-06-15", "Testlauf", "Einheiten pro Woche: 4", "Testeinschränkung", "Testhantel", "11.0 km"] {
         assert!(t.contains(teil), "fehlt: {teil}\n{t}");
     }
     assert!(!t.contains("Schwimmen") && !t.contains("77.0"));
-}
-
-#[test]
-fn rueckmeldung_passt_plan_an_und_bleibt_erhalten() {
-    let conn = db::open_in_memory().unwrap();
-    ziel(&conn);
-    assert!(auftrag::bauen(&conn, heute(), Some("zu viel")).is_err(), "ohne Plan nichts anzupassen");
-    fassungen::speichern(&conn, "PLAN EINS", "claude", None).unwrap();
-    let t = auftrag::bauen(&conn, heute(), Some("Dienstag geht nie")).unwrap();
-    assert!(t.contains("PLAN EINS") && t.contains("Dienstag geht nie"));
-    fassungen::speichern(&conn, "PLAN ZWEI", "claude", Some("Dienstag geht nie")).unwrap();
-    assert_eq!(fassungen::aktuelle(&conn).unwrap().unwrap().content, "PLAN ZWEI");
-    assert_eq!(fassungen::alle(&conn).unwrap().len(), 2);
-    assert!(auftrag::bauen(&conn, heute(), None).unwrap().contains("Dienstag geht nie"));
-}
-
-#[test]
-fn wochen_ausnahme_gilt_nur_fuer_ihre_woche() {
-    let conn = db::open_in_memory().unwrap();
-    ziel(&conn);
-    let ausnahme = auftrag::nur_woche("2026-06-08".parse().unwrap(), "nur zwei Tage Zeit");
-    fassungen::speichern(&conn, "PLAN", "claude", Some(&ausnahme)).unwrap();
-    let jetzt = auftrag::bauen(&conn, heute(), Some(&ausnahme)).unwrap();
-    assert!(jetzt.contains("Ändere nur die Woche ab 2026-06-08"));
-    let spaeter = auftrag::bauen(&conn, "2026-06-16".parse().unwrap(), None).unwrap();
-    assert!(!spaeter.contains("nur zwei Tage Zeit"));
 }
 
 fn client(mock: &MockHttpClient) -> Client {
@@ -141,9 +115,10 @@ async fn claude_antwort_wird_uebernommen_abbruch_nicht() {
     antwort(&mock, "", "refusal");
     mock.push_json(401, json!({"type": "error", "error": {"type": "authentication_error", "message": "x"}}));
     let c = client(&mock);
-    assert_eq!(claude::plan_erstellen(&c, "Auftrag").await.unwrap(), "Mein Plan");
-    assert!(claude::plan_erstellen(&c, "Auftrag").await.is_err());
-    assert!(claude::plan_erstellen(&c, "Auftrag").await.is_err());
-    let e = claude::plan_erstellen(&c, "Auftrag").await.unwrap_err().to_string();
+    let a = auftrag::Auftrag { regeln: "Regeln".into(), text: "Auftrag".into(), offen: Default::default() };
+    assert_eq!(claude::plan_erstellen(&c, &a).await.unwrap(), "Mein Plan");
+    assert!(claude::plan_erstellen(&c, &a).await.is_err());
+    assert!(claude::plan_erstellen(&c, &a).await.is_err());
+    let e = claude::plan_erstellen(&c, &a).await.unwrap_err().to_string();
     assert!(e.contains("API-Key"), "{e}");
 }

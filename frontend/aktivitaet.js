@@ -269,7 +269,7 @@ function eigenKarte(a) {
     el('label', { htmlFor: 'e-rpe' }, 'Wie anstrengend war es?'), rpe, begriffe(['anstrengung']),
     el('label', { htmlFor: 'e-notiz' }, 'Notiz'), notiz);
   if (['running', 'cycling', 'rowing', 'sup', 'swimming', 'hiking'].includes(a.sport_type)) f.append(el('label', { className: 'haken-zeile' }, rennen, ' Das war ein Wettkampf'), offiziell);
-  f.append(el('button', { type: 'submit' }, 'Angaben speichern'), el('p', { className: 'hinweis' }, 'Deine Angaben fließen in den nächsten Trainingsplan ein.'));
+  f.append(el('button', { type: 'submit' }, 'Angaben speichern'), el('p', { className: 'hinweis' }, 'Deine Angaben fließen ein, wenn du deinen Plan das nächste Mal erstellst oder anpasst.'));
   f.onsubmit = (ev) => {
     ev.preventDefault();
     tue(ev.submitter, async () => {
