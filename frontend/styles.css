@@ -40,8 +40,9 @@ body {
 
 .marke img {
   display: block;
-  width: 9.5rem;
+  width: 100%;
   height: auto;
+  max-width: 10.5rem;
 }
 
 .leiste a {
