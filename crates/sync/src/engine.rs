@@ -264,16 +264,16 @@ impl<'a> SyncEngine<'a> {
     fn upsert(&self, source: &str, detail: &Detail, list_hash: &str) -> Result<i64, SyncError> {
         let tx = self.conn.unchecked_transaction()?;
         let a = &detail.activity;
-        let existing: Option<i64> = tx
+        let existing: Option<(i64, bool)> = tx
             .query_row(
-                "SELECT activity_id FROM activity_source_link WHERE source = ?1 AND external_id = ?2",
+                "SELECT activity_id, neben FROM activity_source_link WHERE source = ?1 AND external_id = ?2",
                 params![source, detail.external_id],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()?;
 
         let activity_id = match existing {
-            Some(id) => {
+            Some((id, neben)) => {
                 // Master-Regel (P3): eine nachrangige Quelle darf die Felder der
                 // Aktivitaet nicht ueberschreiben. Sie aktualisiert nur Link und Rohdaten.
                 let (cur_master, cur_sport): (String, String) = tx.query_row(
@@ -283,7 +283,7 @@ impl<'a> SyncEngine<'a> {
                 )?;
                 let new_rank = crate::merge::source_rank(&tx, &cur_sport, source)?;
                 let master_rank = crate::merge::source_rank(&tx, &cur_sport, &cur_master)?;
-                if new_rank > master_rank {
+                if neben || new_rank > master_rank {
                     tx.execute(
                         "INSERT INTO activity_source_link (activity_id, source, external_id)
                          VALUES (?1, ?2, ?3)
@@ -310,8 +310,9 @@ impl<'a> SyncEngine<'a> {
                 tx.execute(
                     "UPDATE activity SET
                        start_time = ?1, duration_s = ?2, sport_type = ?3,
-                       distance_m = ?4, calories_kcal = ?5, training_effect = ?6,
-                       name = ?7, avg_heart_rate = ?8, max_heart_rate = ?9,
+                       distance_m = ?4, calories_kcal = ?5, training_effect = COALESCE(?6, training_effect),
+                       name = ?7, avg_heart_rate = COALESCE(?8, avg_heart_rate),
+                       max_heart_rate = COALESCE(?9, max_heart_rate),
                        elevation_gain_m = ?10, source_sport = ?12,
                        updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
                      WHERE id = ?11",

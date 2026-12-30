@@ -240,3 +240,14 @@ fn concept2_persoenlicher_token_braucht_keinen_oauth_ablauf() {
     assert!(e.contains("neuen Token eintragen"), "{e}");
     assert!(!e.contains("GEHEIM"));
 }
+
+#[test]
+fn concept2_start_liegt_vor_den_pausen() {
+    let mock = MockHttp::new();
+    mock.route(
+        "https://log.concept2.com/api/users/me/results?",
+        vec![(200, r#"{"data": [{"id": 1, "date_utc": "2026-02-25 07:30:00", "distance": 5000, "time": 12000, "rest_time": 6000}]}"#)],
+    );
+    let refs = Concept2Connector::mit_token(Box::new(mock), "t").list(window()).unwrap();
+    assert_eq!((refs[0].start_time.as_str(), refs[0].duration_s), ("2026-02-25T07:00:00Z", 1200.0));
+}

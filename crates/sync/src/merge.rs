@@ -3,6 +3,7 @@
 //! Fingerprint: Startzeit ±180 s + kanonische Sportart + Dauer (symmetrische
 //! Toleranz). Master-Regel: urspruengliche Quelle gewinnt ueber source_priority.
 //! Automatischer Master-Wechsel, wenn die primaere Quelle spaeter auftaucht.
+//! Rudern (und alles mit Concept2) hat eigene Regeln, siehe `erg_zusammenfuehren`.
 //! Mehrdeutige Matches landen in merge_review (UNIQUE, idempotent), nie blind gemergt.
 
 use chrono::{DateTime, Utc};
@@ -29,13 +30,57 @@ pub struct MergeReport {
     pub invalid: usize,
 }
 
+#[derive(Clone)]
 struct ActRow {
     id: i64,
     start: DateTime<Utc>,
     sport: String,
     duration: f64,
     master: String,
+    /// Bezeichnung der Quelle, ohne Versionsanhaengsel.
+    genau: String,
+    distanz: Option<f64>,
+    /// Pausen eines Logbook-Eintrags (Sekunden, Meter); duration und distanz
+    /// enthalten sie dort nicht, in der Kopie bei Garmin vielleicht schon.
+    pause: (f64, f64),
 }
+
+impl ActRow {
+    fn ende(&self) -> DateTime<Utc> {
+        self.start + chrono::Duration::milliseconds(((self.duration + self.pause.0) * 1000.0) as i64)
+    }
+
+    /// Gemeinsame Zeit in Sekunden.
+    fn ueberlappung(&self, b: &ActRow) -> f64 {
+        let ms = (self.ende().min(b.ende()) - self.start.max(b.start)).num_milliseconds();
+        (ms as f64 / 1000.0).max(0.0)
+    }
+
+    fn abstand(&self, b: &ActRow) -> i64 {
+        (self.start - b.start).num_seconds().abs()
+    }
+
+    /// Ist `b` nach Dauer und Strecke eine Kopie dieses Logbook-Eintrags? Die
+    /// Uhrzeit zaehlt hier nicht: die Dienste geben Start, Ende und Zeitzone
+    /// unterschiedlich an.
+    fn kopie(&self, b: &ActRow) -> bool {
+        let (Some(m), Some(bm)) = (self.distanz, b.distanz) else { return false };
+        let nah = |x: f64, y: f64, anteil: f64, min: f64| (x - y).abs() <= (x * anteil).max(min);
+        (nah(self.duration, b.duration, 0.005, 5.0) || nah(self.duration + self.pause.0, b.duration, 0.005, 5.0))
+            && (nah(m, bm, 0.005, 10.0) || nah(m + self.pause.1, bm, 0.005, 10.0))
+    }
+
+    /// Unspezifische Uhr-Profile, mit denen man auch am Ergometer aufzeichnet.
+    fn unspezifisch(&self) -> bool {
+        matches!(
+            self.genau.as_str(),
+            "indoor_cardio" | "cardio_training" | "cardio" | "hiit" | "fitness_equipment" | "other" | "uncategorized"
+        )
+    }
+}
+
+/// Groesster Abstand, bei dem eine falsch gestellte Uhr noch vermutet wird.
+const UHR_FALSCH_SECS: i64 = 14 * 3600;
 
 fn parse_iso(s: &str) -> Option<DateTime<Utc>> {
     crate::sport::parse_time(s)
@@ -44,6 +89,18 @@ fn parse_iso(s: &str) -> Option<DateTime<Utc>> {
 /// Symmetrische Dauer-Toleranz: 5 % der kleineren Dauer, mindestens 60 s.
 fn duration_tolerance(a: f64, b: f64) -> f64 {
     (a.min(b) * 0.05).max(60.0)
+}
+
+fn partner_von(paare: &[(usize, usize)], i: usize) -> impl Iterator<Item = usize> + '_ {
+    paare.iter().filter_map(move |&(a, b)| if a == i { Some(b) } else if b == i { Some(a) } else { None })
+}
+
+/// Partner mit der meisten gemeinsamen Zeit, bei Gleichstand der naechste Start.
+fn bester(rows: &[ActRow], i: usize, partner: impl Iterator<Item = usize>) -> Option<usize> {
+    partner.max_by(|&a, &b| {
+        let zeit = |p: usize| rows[i].ueberlappung(&rows[p]);
+        zeit(a).total_cmp(&zeit(b)).then(rows[i].abstand(&rows[b]).cmp(&rows[i].abstand(&rows[a])))
+    })
 }
 
 impl<'a> MergeEngine<'a> {
@@ -56,7 +113,7 @@ impl<'a> MergeEngine<'a> {
     pub fn run(&self) -> Result<MergeReport, SyncError> {
         let mut report = MergeReport::default();
         let mut stmt = self.conn.prepare(
-            "SELECT id, start_time, sport_type, duration_s, source_master FROM activity ORDER BY start_time",
+            "SELECT id, start_time, sport_type, duration_s, source_master, source_sport, distance_m FROM activity ORDER BY start_time",
         )?;
         let raw_rows = stmt.query_map([], |r| {
             Ok((
@@ -65,11 +122,13 @@ impl<'a> MergeEngine<'a> {
                 r.get::<_, String>(2)?,
                 r.get::<_, f64>(3)?,
                 r.get::<_, String>(4)?,
+                r.get::<_, Option<String>>(5)?,
+                r.get::<_, Option<f64>>(6)?,
             ))
         })?;
         let mut rows = Vec::new();
         for row in raw_rows {
-            let (id, start_s, sport, duration, master) = row?;
+            let (id, start_s, sport, duration, master, genau, distanz) = row?;
             match parse_iso(&start_s) {
                 Some(start) => rows.push(ActRow {
                     id,
@@ -77,10 +136,15 @@ impl<'a> MergeEngine<'a> {
                     sport: sport.to_lowercase(),
                     duration,
                     master,
+                    genau: sportpult_core::sportart::normiert(genau.as_deref().unwrap_or("")),
+                    distanz: distanz.filter(|d| *d > 0.0),
+                    pause: (0.0, 0.0),
                 }),
                 None => report.invalid += 1,
             }
         }
+
+        self.erg_zusammenfuehren(&mut rows, &mut report)?;
 
         // Union-Find ueber echte Kandidatenpaare. Nach Startzeit sortiert liegen
         // alle Partner im ±180s-Fenster direkt dahinter; so bleibt der Lauf auch
@@ -130,18 +194,192 @@ impl<'a> MergeEngine<'a> {
                 continue;
             }
             report.groups += 1;
-            let rows_group: Vec<ActRow> = group.iter().map(|&i| {
-                ActRow {
-                    id: rows[i].id,
-                    start: rows[i].start,
-                    sport: rows[i].sport.clone(),
-                    duration: rows[i].duration,
-                    master: rows[i].master.clone(),
-                }
-            }).collect();
+            let rows_group: Vec<ActRow> = group.iter().map(|&i| rows[i].clone()).collect();
             self.merge_group(&rows_group, &mut report)?;
         }
         Ok(report)
+    }
+
+    /// Eine Einheit auf dem Ergometer kommt oft mehrfach an: aus dem Logbook, als
+    /// Kopie des Logbooks in Garmin und als eigene Aufzeichnung der Uhr.
+    /// Kopien erkennt man an Dauer und Strecke, jeder Eintrag hat hoechstens eine.
+    /// Bei der Uhr weichen auch die ab (frueher gestartet, Einrudern und Hauptteil
+    /// in einem). Niemand macht zwei Einheiten gleichzeitig, also entscheidet dort
+    /// die gemeinsame Zeit. Das Logbook gewinnt, seine Eintraege bleiben
+    /// untereinander immer getrennt.
+    /// Entfernt aufgegangene Zeilen aus `rows`.
+    fn erg_zusammenfuehren(&self, rows: &mut Vec<ActRow>, report: &mut MergeReport) -> Result<(), SyncError> {
+        let logbook: std::collections::HashSet<i64> = self
+            .conn
+            .prepare("SELECT activity_id FROM activity_source_link WHERE source = 'concept2'")?
+            .query_map([], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
+        rows.sort_by_key(|r| (r.start, r.id));
+        for r in rows.iter_mut().filter(|r| logbook.contains(&r.id)) {
+            r.pause = self.pausen(r.id)?;
+        }
+        let ist_c2 = |r: &ActRow| logbook.contains(&r.id);
+
+        let mut paare: Vec<(usize, usize)> = Vec::new();
+        for i in 0..rows.len() {
+            for j in i + 1..rows.len() {
+                let (a, b) = (&rows[i], &rows[j]);
+                if (b.start - a.start).num_seconds() as f64 > a.duration.max(START_TOLERANCE_SECS as f64) {
+                    break;
+                }
+                let c2 = ist_c2(a) || ist_c2(b);
+                if (ist_c2(a) && ist_c2(b)) || !(c2 || (a.sport == "rowing" && b.sport == "rowing" && a.master == b.master)) {
+                    continue;
+                }
+                let gemeinsam = a.ueberlappung(b);
+                let (kurz, lang) = (a.duration.min(b.duration), a.duration.max(b.duration));
+                let passt = if a.sport == b.sport && a.sport != "other" {
+                    (kurz > 0.0 && gemeinsam >= 0.5 * kurz)
+                        || (c2
+                            && a.abstand(b) <= START_TOLERANCE_SECS
+                            && lang - kurz <= duration_tolerance(a.duration, b.duration))
+                } else {
+                    let andere = if ist_c2(a) { b } else { a };
+                    c2 && andere.unspezifisch() && lang > 0.0 && gemeinsam >= 0.8 * lang
+                };
+                if passt {
+                    paare.push((i, j));
+                }
+            }
+        }
+
+        // Logbook-Eintraege, zu denen noch keine zweite Quelle gehoert.
+        let mut allein = Vec::new();
+        for (i, r) in rows.iter().enumerate() {
+            if ist_c2(r) && self.sources_of(r.id)?.len() == 1 {
+                allein.push(i);
+            }
+        }
+        let mut kopien = Vec::new();
+        for &i in &allein {
+            for j in 0..rows.len() {
+                let (c, b) = (&rows[i], &rows[j]);
+                if !ist_c2(b)
+                    && c.abstand(b) <= UHR_FALSCH_SECS
+                    && (b.sport == c.sport || b.unspezifisch())
+                    && c.kopie(b)
+                    && !self.verworfen(c.id, b.id)?
+                {
+                    kopien.push((c.abstand(b), i, j));
+                }
+            }
+        }
+        kopien.sort();
+
+        let mut weg = vec![false; rows.len()];
+        let tx = self.conn.unchecked_transaction()?;
+        for (_, i, j) in kopien {
+            if !weg[j] && allein.contains(&i) {
+                aufgehen(&tx, rows[i].id, rows[j].id)?;
+                weg[j] = true;
+                allein.retain(|&a| a != i);
+            }
+        }
+        // Dann alles, was sich mit einem Logbook-Eintrag ueberschneidet, zuletzt
+        // Garmin untereinander.
+        for i in 0..rows.len() {
+            if weg[i] || ist_c2(&rows[i]) {
+                continue;
+            }
+            let partner = partner_von(&paare, i).filter(|&p| ist_c2(&rows[p]));
+            if let Some(p) = bester(rows, i, partner) {
+                aufgehen(&tx, rows[p].id, rows[i].id)?;
+                weg[i] = true;
+            }
+        }
+        // Eine Uhr-Aufzeichnung ueber mehrere Stuecke geht zuerst auf, sonst
+        // die mit der kleineren Strecke.
+        let betroffen: std::collections::BTreeSet<usize> = paare.iter().flat_map(|&(a, b)| [a, b]).collect();
+        loop {
+            let offen = |i: usize| partner_von(&paare, i).filter(|&p| !weg[p] && !ist_c2(&rows[p])).collect::<Vec<_>>();
+            let naechste = betroffen
+                .iter()
+                .copied()
+                .filter(|&i| !weg[i] && !ist_c2(&rows[i]))
+                .map(|i| (i, offen(i)))
+                .filter(|(_, p)| !p.is_empty())
+                .max_by(|(a, pa), (b, pb)| {
+                    let strecke = |i: usize| rows[i].distanz.unwrap_or(0.0);
+                    pa.len().cmp(&pb.len()).then(strecke(*b).total_cmp(&strecke(*a))).then(a.cmp(b))
+                });
+            let Some((i, partner)) = naechste else { break };
+            if let Some(p) = bester(rows, i, partner.into_iter()) {
+                aufgehen(&tx, rows[p].id, rows[i].id)?;
+            }
+            weg[i] = true;
+        }
+
+        // Aehnlich, aber weder Kopie noch gleiche Zeit: das entscheidet der Nutzer.
+        for i in allein {
+            let c = &rows[i];
+            // Inzwischen kann eine Aufzeichnung der Uhr darin aufgegangen sein.
+            if c.sport != "rowing" || self.sources_of(c.id)?.len() > 1 {
+                continue;
+            }
+            for (j, b) in rows.iter().enumerate() {
+                let strecke_nah = match (c.distanz, b.distanz) {
+                    (Some(x), Some(y)) => (x - y).abs() <= 0.05 * x,
+                    _ => true,
+                };
+                if weg[j]
+                    || ist_c2(b)
+                    || b.sport != "rowing"
+                    || c.abstand(b) > UHR_FALSCH_SECS
+                    || (c.duration - b.duration).abs() > duration_tolerance(c.duration, b.duration)
+                    || !strecke_nah
+                {
+                    continue;
+                }
+                report.reviews += tx.execute(
+                    "INSERT OR IGNORE INTO merge_review (activity_id, candidate_source, candidate_external_id, reason)
+                     SELECT ?1, source, external_id, 'gleiche Einheit mit anderer Uhrzeit?'
+                     FROM activity_source_link WHERE activity_id = ?2 AND neben = 0 LIMIT 1",
+                    params![c.id, b.id],
+                )?;
+            }
+        }
+        tx.commit()?;
+
+        let anzahl = weg.iter().filter(|w| **w).count();
+        report.merged += anzahl;
+        report.groups += anzahl;
+        let mut i = 0;
+        rows.retain(|_| {
+            i += 1;
+            !weg[i - 1]
+        });
+        Ok(())
+    }
+
+    /// Pausenzeit (s) und Strecke in den Pausen (m) aus der Rohfassung des Logbooks.
+    fn pausen(&self, activity_id: i64) -> Result<(f64, f64), SyncError> {
+        let roh: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT p.payload FROM raw_payload p JOIN activity_source_link l
+                   ON l.source = p.source AND l.external_id = p.external_id
+                 WHERE l.activity_id = ?1 AND l.source = 'concept2' LIMIT 1",
+                [activity_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let v: serde_json::Value = roh.and_then(|p| serde_json::from_str(&p).ok()).unwrap_or_default();
+        let zahl = |k: &str| v[k].as_f64().unwrap_or(0.0).max(0.0);
+        Ok((zahl("rest_time") / 10.0, zahl("rest_distance")))
+    }
+
+    /// Hat der Nutzer gesagt, dass es zwei Einheiten sind?
+    fn verworfen(&self, activity_id: i64, kandidat: i64) -> Result<bool, SyncError> {
+        Ok(self.conn.prepare(
+            "SELECT 1 FROM merge_review r JOIN activity_source_link l
+               ON l.source = r.candidate_source AND l.external_id = r.candidate_external_id
+             WHERE r.activity_id = ?1 AND l.activity_id = ?2 AND r.status = 'ignored'",
+        )?.exists([activity_id, kandidat])?)
     }
 
     fn sources_of(&self, activity_id: i64) -> Result<Vec<String>, SyncError> {
@@ -204,80 +442,12 @@ impl<'a> MergeEngine<'a> {
             return Ok(());
         }
 
-        // Dubletten auf den Master umbiegen; Historie, Reviews, geplante Einheiten
-        // und Samples werden vorher umgehangen, erg_detail zusammengefuehrt.
         let tx = self.conn.unchecked_transaction()?;
         for row in group {
             if row.id == master_id {
                 continue;
             }
-            let snapshot = activity_json(&tx, row.id)?;
-            let mut snap = snapshot;
-            snap["merged_from_activity_id"] = json!(row.id);
-            snap["merged_from_source"] = json!(row.master);
-            let version: i64 = tx.query_row(
-                "SELECT COALESCE(MAX(version), 0) + 1 FROM activity_history WHERE activity_id = ?1",
-                params![master_id],
-                |r| r.get(0),
-            )?;
-            tx.execute(
-                "INSERT INTO activity_history (activity_id, version, snapshot, source, reason)
-                 VALUES (?1, ?2, ?3, ?4, 'merged')",
-                params![master_id, version, snap.to_string(), row.master],
-            )?;
-            for table in [
-                "activity_source_link",
-                "activity_history",
-                "merge_review",
-                "planned_workouts",
-                "activity_samples",
-                "strength_set",
-            ] {
-                tx.execute(
-                    &format!("UPDATE {} SET activity_id = ?1 WHERE activity_id = ?2", table),
-                    params![master_id, row.id],
-                )?;
-            }
-            // erg_detail zusammenfuehren statt umzubiegen (PK activity_id kollidiert sonst)
-            let master_has_erg: Option<i64> = tx
-                .query_row(
-                    "SELECT 1 FROM erg_detail WHERE activity_id = ?1",
-                    params![master_id],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            let dup_has_erg: Option<i64> = tx
-                .query_row(
-                    "SELECT 1 FROM erg_detail WHERE activity_id = ?1",
-                    params![row.id],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            match (master_has_erg, dup_has_erg) {
-                (Some(_), Some(_)) => {
-                    tx.execute(
-                        "UPDATE erg_detail SET
-                           stroke_count = COALESCE(erg_detail.stroke_count, (SELECT stroke_count FROM erg_detail WHERE activity_id = ?2)),
-                           stroke_rate_avg = COALESCE(erg_detail.stroke_rate_avg, (SELECT stroke_rate_avg FROM erg_detail WHERE activity_id = ?2)),
-                           drag_factor = COALESCE(erg_detail.drag_factor, (SELECT drag_factor FROM erg_detail WHERE activity_id = ?2)),
-                           split_500m_s = COALESCE(erg_detail.split_500m_s, (SELECT split_500m_s FROM erg_detail WHERE activity_id = ?2)),
-                           avg_power_w = COALESCE(erg_detail.avg_power_w, (SELECT avg_power_w FROM erg_detail WHERE activity_id = ?2)),
-                           energy_j = COALESCE(erg_detail.energy_j, (SELECT energy_j FROM erg_detail WHERE activity_id = ?2)),
-                           calories_kcal = COALESCE(erg_detail.calories_kcal, (SELECT calories_kcal FROM erg_detail WHERE activity_id = ?2))
-                         WHERE activity_id = ?1",
-                        params![master_id, row.id],
-                    )?;
-                    tx.execute("DELETE FROM erg_detail WHERE activity_id = ?1", params![row.id])?;
-                }
-                (None, Some(_)) => {
-                    tx.execute(
-                        "UPDATE erg_detail SET activity_id = ?1 WHERE activity_id = ?2",
-                        params![master_id, row.id],
-                    )?;
-                }
-                _ => {}
-            }
-            tx.execute("DELETE FROM activity WHERE id = ?1", params![row.id])?;
+            aufgehen(&tx, master_id, row.id)?;
             report.merged += 1;
         }
 
@@ -321,6 +491,113 @@ impl<'a> MergeEngine<'a> {
         }
         Ok(best.unwrap_or((100, "unknown".to_string())))
     }
+}
+
+/// Laesst `dublette` in `master_id` aufgehen: Links, Historie, Reviews, geplante
+/// Einheiten und Samples werden umgehangen, erg_detail zusammengefuehrt. Puls und
+/// Trainingseffekt fuellen Luecken, die uebrigen Werte bleiben die des Masters.
+fn aufgehen(tx: &Connection, master_id: i64, dublette: i64) -> Result<(), SyncError> {
+    tx.execute(
+        "UPDATE activity SET
+           avg_heart_rate = COALESCE(avg_heart_rate, (SELECT avg_heart_rate FROM activity WHERE id = ?2)),
+           max_heart_rate = COALESCE(max_heart_rate, (SELECT max_heart_rate FROM activity WHERE id = ?2)),
+           training_effect = COALESCE(training_effect, (SELECT training_effect FROM activity WHERE id = ?2))
+         WHERE id = ?1",
+        params![master_id, dublette],
+    )?;
+    tx.execute("UPDATE activity_source_link SET neben = 1 WHERE activity_id = ?1", [dublette])?;
+    let snapshot = activity_json(tx, dublette)?;
+    let quelle = snapshot["source_master"].as_str().unwrap_or("").to_string();
+    let mut snap = snapshot;
+    snap["merged_from_activity_id"] = json!(dublette);
+    snap["merged_from_source"] = json!(quelle);
+    let version: i64 = tx.query_row(
+        "SELECT COALESCE(MAX(version), 0) + 1 FROM activity_history WHERE activity_id = ?1",
+        params![master_id],
+        |r| r.get(0),
+    )?;
+    tx.execute(
+        "INSERT INTO activity_history (activity_id, version, snapshot, source, reason)
+         VALUES (?1, ?2, ?3, ?4, 'merged')",
+        params![master_id, version, snap.to_string(), quelle],
+    )?;
+    for table in [
+        "activity_source_link",
+        "activity_history",
+        "merge_review",
+        "planned_workouts",
+        "activity_samples",
+        "strength_set",
+    ] {
+        tx.execute(
+            &format!("UPDATE OR IGNORE {} SET activity_id = ?1 WHERE activity_id = ?2", table),
+            params![master_id, dublette],
+        )?;
+    }
+    // erg_detail zusammenfuehren statt umzubiegen (PK activity_id kollidiert sonst)
+    let master_has_erg: Option<i64> = tx
+        .query_row(
+            "SELECT 1 FROM erg_detail WHERE activity_id = ?1",
+            params![master_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let dup_has_erg: Option<i64> = tx
+        .query_row(
+            "SELECT 1 FROM erg_detail WHERE activity_id = ?1",
+            params![dublette],
+            |r| r.get(0),
+        )
+        .optional()?;
+    match (master_has_erg, dup_has_erg) {
+        (Some(_), Some(_)) => {
+            tx.execute(
+                "UPDATE erg_detail SET
+                   stroke_count = COALESCE(erg_detail.stroke_count, (SELECT stroke_count FROM erg_detail WHERE activity_id = ?2)),
+                   stroke_rate_avg = COALESCE(erg_detail.stroke_rate_avg, (SELECT stroke_rate_avg FROM erg_detail WHERE activity_id = ?2)),
+                   drag_factor = COALESCE(erg_detail.drag_factor, (SELECT drag_factor FROM erg_detail WHERE activity_id = ?2)),
+                   split_500m_s = COALESCE(erg_detail.split_500m_s, (SELECT split_500m_s FROM erg_detail WHERE activity_id = ?2)),
+                   avg_power_w = COALESCE(erg_detail.avg_power_w, (SELECT avg_power_w FROM erg_detail WHERE activity_id = ?2)),
+                   energy_j = COALESCE(erg_detail.energy_j, (SELECT energy_j FROM erg_detail WHERE activity_id = ?2)),
+                   calories_kcal = COALESCE(erg_detail.calories_kcal, (SELECT calories_kcal FROM erg_detail WHERE activity_id = ?2))
+                 WHERE activity_id = ?1",
+                params![master_id, dublette],
+            )?;
+            tx.execute("DELETE FROM erg_detail WHERE activity_id = ?1", params![dublette])?;
+        }
+        (None, Some(_)) => {
+            tx.execute(
+                "UPDATE erg_detail SET activity_id = ?1 WHERE activity_id = ?2",
+                params![master_id, dublette],
+            )?;
+        }
+        _ => {}
+    }
+    tx.execute("DELETE FROM activity WHERE id = ?1", params![dublette])?;
+    Ok(())
+}
+
+/// Fuehrt das Paar eines offenen Eintrags zusammen, weil der Nutzer es so will.
+/// Die bessere Quelle fuer die Sportart bleibt.
+pub fn pruefung_zusammenlegen(conn: &Connection, id: i64) -> Result<bool, SyncError> {
+    let paar: Option<(i64, i64)> = conn
+        .query_row(
+            "SELECT r.activity_id, l.activity_id FROM merge_review r
+             JOIN activity_source_link l ON l.source = r.candidate_source AND l.external_id = r.candidate_external_id
+             WHERE r.id = ?1 AND r.status = 'pending' AND l.activity_id <> r.activity_id",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let Some((bleibt, geht)) = paar else { return Ok(false) };
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
+        "UPDATE merge_review SET status = 'merged', resolved_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?1",
+        [id],
+    )?;
+    aufgehen(&tx, bleibt, geht)?;
+    tx.commit()?;
+    Ok(true)
 }
 
 /// Rang einer Quelle in source_priority: exakter sport_type-Eintrag, sonst '*', sonst 100.

@@ -384,9 +384,37 @@ function analyse(a) {
 const SEITE = 50;
 let geladen = 0;
 
+/// Paare, bei denen die App nicht sicher ist, ob es dieselbe Einheit ist.
+async function ladeDoppelte() {
+  const paare = await invoke('reviews_list');
+  const box = $('#doppelt');
+  box.textContent = '';
+  box.hidden = !paare.length;
+  if (!paare.length) return;
+  box.append(el('h2', {}, 'Vielleicht doppelt'),
+    el('p', { className: 'hinweis' }, 'Diese Einheiten sehen gleich aus, haben aber eine andere Uhrzeit. Bis du entscheidest, zählen beide.'));
+  const zeile = (a) => el('li', {}, `${QUELLEN[a.source] ?? a.source}: ${a.sport_name}, ${datumLang(a.start_time)}, ${werte(a).join(', ')}`);
+  for (const p of paare) {
+    const antwort = (text, klasse, action, meldung) => {
+      const b = el('button', { className: klasse }, text);
+      b.onclick = () => tue(b, async () => {
+        await invoke('review_resolve', { id: p.id, action });
+        await ladeAktivitaeten(true);
+        melde(meldung);
+      });
+      return b;
+    };
+    box.append(el('div', { className: 'vermerk' }, el('ul', {}, zeile(p.bleibt), zeile(p.geht)),
+      el('div', { className: 'zeile links' },
+        antwort('Zusammenlegen', 'leise', 'merged', 'Zusammengelegt. Die Einheit zählt jetzt einmal.'),
+        antwort('Sind zwei Einheiten', 'text', 'ignored', 'Beide Einheiten bleiben.'))));
+  }
+}
+
 async function ladeAktivitaeten(neu) {
   const liste = $('#akt-liste');
   if (neu) geladen = 0;
+  if (neu) await ladeDoppelte();
   const rows = await invoke('activities_list', { limit: SEITE, offset: geladen, sport: $('#filter-sport').value || null });
   if (neu) liste.textContent = '';
   geladen += rows.length;
@@ -792,6 +820,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     if (payload.phase === 'done') tue(null, auffrischen);
     else tue(null, ladeStand);
   });
+  await listen('zusammengefuehrt', () => tue(null, auffrischen));
   await listen('garmin-connected', ({ payload }) => {
     if (!payload.ok) return melde('Garmin wurde nicht verbunden: ' + payload.error, true);
     melde('Garmin ist verbunden. Die letzten 10 Jahre werden geladen.');

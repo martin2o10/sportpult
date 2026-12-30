@@ -456,24 +456,37 @@ fn sync_states(app: AppHandle) -> Result<serde_json::Value, String> {
     Ok(serde_json::json!(rows))
 }
 
-/// Offene Review-Eintraege (mehrdeutige Matches).
+/// Paare, die vielleicht dieselbe Einheit sind. Zuerst die, die bleibt.
 #[tauri::command]
 fn reviews_list(app: AppHandle) -> Result<serde_json::Value, String> {
     let conn = state_conn(&app)?;
     let mut stmt = conn
-        .prepare("SELECT id, activity_id, candidate_source, candidate_external_id, reason, status, created_at FROM merge_review WHERE status = 'pending' ORDER BY created_at")
+        .prepare(
+            "SELECT r.id, a.start_time, a.sport_type, a.source_sport, a.duration_s, a.distance_m, a.source_master,
+                    b.start_time, b.sport_type, b.source_sport, b.duration_s, b.distance_m, b.source_master
+             FROM merge_review r
+             JOIN activity a ON a.id = r.activity_id
+             JOIN activity_source_link l ON l.source = r.candidate_source AND l.external_id = r.candidate_external_id
+             JOIN activity b ON b.id = l.activity_id
+             WHERE r.status = 'pending' AND a.id <> b.id
+             ORDER BY a.start_time DESC",
+        )
         .map_err(|e| e.to_string())?;
+    let einheit = |r: &rusqlite::Row, i: usize| -> rusqlite::Result<serde_json::Value> {
+        Ok(serde_json::json!({
+            "start_time": r.get::<_, String>(i)?,
+            "sport_name": sportpult_core::sportart::bezeichnung(
+                &r.get::<_, String>(i + 1)?,
+                r.get::<_, Option<String>>(i + 2)?.as_deref(),
+            ),
+            "duration_s": r.get::<_, f64>(i + 3)?,
+            "distance_m": r.get::<_, Option<f64>>(i + 4)?,
+            "source": r.get::<_, String>(i + 5)?,
+        }))
+    };
     let rows: Vec<serde_json::Value> = stmt
         .query_map([], |r| {
-            Ok(serde_json::json!({
-                "id": r.get::<_, i64>(0)?,
-                "activity_id": r.get::<_, i64>(1)?,
-                "candidate_source": r.get::<_, String>(2)?,
-                "candidate_external_id": r.get::<_, String>(3)?,
-                "reason": r.get::<_, String>(4)?,
-                "status": r.get::<_, String>(5)?,
-                "created_at": r.get::<_, String>(6)?,
-            }))
+            Ok(serde_json::json!({"id": r.get::<_, i64>(0)?, "bleibt": einheit(r, 1)?, "geht": einheit(r, 7)?}))
         })
         .map_err(|e| e.to_string())?
         .collect::<Result<_, _>>()
@@ -481,20 +494,40 @@ fn reviews_list(app: AppHandle) -> Result<serde_json::Value, String> {
     Ok(serde_json::json!(rows))
 }
 
-/// Review-Eintrag erledigen: 'merged' oder 'ignored'.
+/// Antwort auf ein Paar: 'merged' legt zusammen, 'ignored' heisst zwei Einheiten.
 #[tauri::command]
-fn review_resolve(app: AppHandle, id: i64, action: String) -> Result<bool, String> {
-    if action != "merged" && action != "ignored" {
-        return Err("action muss 'merged' oder 'ignored' sein".to_string());
+async fn review_resolve(app: AppHandle, id: i64, action: String) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let _nur_einer = state.sync_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let conn = eigene_verbindung(&app)?;
+        match action.as_str() {
+            "merged" => sportpult_sync::merge::pruefung_zusammenlegen(&conn, id).map_err(|e| e.to_string()),
+            "ignored" => conn
+                .execute(
+                    "UPDATE merge_review SET status = 'ignored', resolved_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?1 AND status = 'pending'",
+                    [id],
+                )
+                .map(|n| n > 0)
+                .map_err(|e| e.to_string()),
+            _ => Err("action muss 'merged' oder 'ignored' sein".to_string()),
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Fuehrt schon geladene Doppelte zusammen, z. B. nach einem Update mit
+/// besseren Regeln. Braucht kein Netz.
+fn doppelte_aufraeumen(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let _nur_einer = state.sync_lock.lock().unwrap_or_else(|e| e.into_inner());
+    let Ok(conn) = eigene_verbindung(app) else { return };
+    if let Ok(r) = sportpult_sync::MergeEngine::new(&conn).run() {
+        if r.merged + r.reviews > 0 {
+            let _ = app.emit("zusammengefuehrt", ());
+        }
     }
-    let conn = state_conn(&app)?;
-    let n = conn
-        .execute(
-            "UPDATE merge_review SET status = ?1, resolved_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?2 AND status = 'pending'",
-            rusqlite::params![action, id],
-        )
-        .map_err(|e| e.to_string())?;
-    Ok(n > 0)
 }
 
 /// Startet den Hintergrund-Scheduler (automatischer Pull als Default:
@@ -510,6 +543,7 @@ fn scheduler_start(app: AppHandle) -> Result<bool, String> {
     *slot = Some(stop.clone());
     let app2 = app.clone();
     std::thread::spawn(move || {
+        doppelte_aufraeumen(&app2);
         while !stop.load(Ordering::Relaxed) {
             run_scheduler_tick(&app2);
             originale_starten(&app2);
