@@ -12,6 +12,7 @@ use sportpult_connectors::zugang;
 use tauri::{AppHandle, Emitter, Manager};
 
 mod ansichten;
+mod gesundheit;
 mod scheduler;
 mod sicherung;
 
@@ -26,6 +27,7 @@ struct AppState {
     sync_lock: Mutex<()>,
     /// Laeuft gerade die Sicherung der Garmin-Originaldateien?
     originale_aktiv: AtomicBool,
+    gesundheit_aktiv: AtomicBool,
 }
 
 fn state_conn<'a>(
@@ -510,6 +512,7 @@ fn scheduler_start(app: AppHandle) -> Result<bool, String> {
         ansichten::dateien_auswerten(&app2);
         while !stop.load(Ordering::Relaxed) {
             run_scheduler_tick(&app2);
+            gesundheit::starten(&app2);
             originale_starten(&app2);
             // alle 60 Minuten pruefen
             for _ in 0..60 {
@@ -654,6 +657,7 @@ fn run_sync(app: &AppHandle, source: &str, zeitraum: Zeitraum) -> Result<serde_j
         serde_json::json!({"source": source, "phase": "done", "error": ergebnis.as_ref().err()}),
     );
     if source == "garmin" && ergebnis.is_ok() {
+        gesundheit::starten(app);
         originale_starten(app);
     }
     ergebnis
@@ -1262,6 +1266,7 @@ pub fn run() {
                 telegram_stop: Mutex::new(None),
                 sync_lock: Mutex::new(()),
                 originale_aktiv: AtomicBool::new(false),
+                gesundheit_aktiv: AtomicBool::new(false),
             });
             Ok(())
         })
@@ -1318,6 +1323,9 @@ pub fn run() {
             goals_list,
             goal_save,
             goal_set_status,
+            gesundheit::health_overview,
+            gesundheit::health_today,
+            gesundheit::health_plan_set,
             goal_delete,
             ansichten::activity_detail,
             ansichten::activity_own_save,

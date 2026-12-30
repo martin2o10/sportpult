@@ -37,6 +37,25 @@ const BEGRIFFE = {
     'Für einen Marathon ist diese Rechnung bei Freizeitläufern oft zu schnell, im Mittel um etwa zehn Minuten. Sportpult zeigt deshalb eine Spanne. Lange Läufe, Verpflegung und Wetter entscheiden mit.', null, 'Riegel, Vickers 2016'],
   anstrengung: ['Anstrengung von 1 bis 10', 'Deine eigene Einschätzung direkt nach der Einheit: 1 ist kaum spürbar, 5 ist anstrengend, 10 ist alles, was ging.',
     'Dein Gefühl ist ein gutes Maß, auch wenn einmal kein Puls aufgezeichnet wurde. Trag es am besten etwa eine halbe Stunde nach dem Training ein.', null, 'Foster 2017'],
+  tagesform: ['Tagesform', 'Eine Zahl von 0 bis 100 dafür, wie erholt du heute wirkst.',
+    'Sie vergleicht die letzte Nacht mit deinen eigenen letzten 60 Tagen. Es zählen Herzratenvariabilität (35 %), Schlaf (25 %), Ruhepuls (20 %) und das Training der letzten drei Tage (20 %). Fehlt ein Teil, zählen die anderen mehr. Eine ganz normale Nacht ergibt etwa 75.',
+    'Ab 70 passt hartes Training, von 45 bis 69 lieber locker, darunter Erholung. Die Gewichte und Grenzen hat Sportpult selbst festgelegt. Es ist kein medizinischer Wert.', 'Rechnung von Sportpult nach Buchheit 2014 und Watson 2015'],
+  hrv: ['Herzratenvariabilität (HRV)', 'Dein Herz schlägt nicht ganz gleichmäßig. Die Herzratenvariabilität misst, wie stark die Abstände zwischen den Schlägen schwanken.',
+    'Sie ist bei jedem Menschen anders, vergleiche sie deshalb nur mit dir selbst. Ein Wert unter deinem Normalbereich kann auf Müdigkeit, Stress oder einen Infekt hindeuten. Von Tag zu Tag schwankt sie um 10 bis 20 %, darum ist der Schnitt mehrerer Nächte aussagekräftiger.', null, 'Buchheit 2014'],
+  ruhepuls: ['Ruhepuls', 'So oft schlägt dein Herz pro Minute, wenn du ganz ruhig bist.',
+    'Ausdauertraining senkt ihn oft über Monate. Liegt er ein paar Tage höher als sonst, kann das an viel Training, wenig Schlaf, Hitze, Alkohol oder einem Infekt liegen.', null, 'Buchheit 2014'],
+  schlafphasen: ['Schlafphasen', 'Nachts wechselst du mehrmals zwischen leichtem Schlaf, Tiefschlaf und REM-Schlaf, in dem du viel träumst.',
+    'Die Uhr schätzt die Phasen aus Puls und Bewegung. Einzelne Nächte können deutlich danebenliegen. Wichtiger ist, dass du genug schläfst: Für Erwachsene werden mindestens sieben Stunden empfohlen.', null, 'Watson 2015'],
+  body_battery: ['Body Battery', 'Garmins eigener Wert von 0 bis 100 für deine Energie im Tagesverlauf.',
+    'Schlaf und Ruhe laden ihn auf, Bewegung und Stress leeren ihn. Garmin legt nicht offen, wie er genau berechnet wird. Die Tagesform von Sportpult ist etwas anderes und zeigt dir ihre Bestandteile.', null, 'Garmin'],
+  stress: ['Stress', 'Garmin schätzt deinen körperlichen Stress aus den Abständen zwischen den Herzschlägen, von 0 bis 100.',
+    'Der Wert unterscheidet nicht zwischen gutem und schlechtem Stress. Auch Kaffee, Hitze oder eine Erkältung lassen ihn steigen.', null, 'Garmin'],
+  bereitschaft: ['Trainingsbereitschaft', 'Garmins eigene Einschätzung von 0 bis 100, wie gut du heute trainieren kannst.', 'Nur manche Uhren liefern sie. Sie steht hier zum Vergleich neben der Tagesform.', null, 'Garmin'],
+  vo2max: ['VO2max', 'So viel Sauerstoff kann dein Körper bei voller Anstrengung höchstens aufnehmen, in Milliliter pro Kilogramm Körpergewicht und Minute.',
+    'Ein höherer Wert steht für mehr Ausdauer. Die Uhr schätzt ihn aus Puls und Tempo. Genau messen lässt er sich nur im Labor.', null, 'Garmin'],
+  spo2: ['Sauerstoffsättigung', 'Der Anteil des roten Blutfarbstoffs, der gerade Sauerstoff trägt.', 'Am Handgelenk ist die Messung ungenau, vor allem bei Bewegung oder kalter Haut. Sie ist nicht für medizinische Zwecke gedacht.', null, 'Garmin'],
+  koerperwaage: ['Körperwerte der Waage', 'Die Waage schickt einen schwachen Strom durch den Körper und schätzt daraus Fett, Wasser und Muskeln.',
+    'Einzelne Werte schwanken stark, zum Beispiel nach dem Trinken oder dem Training. Miss immer zur gleichen Tageszeit und achte auf die Entwicklung über Wochen.', null, 'Garmin'],
 };
 
 /// Knopf, der einen Begriff erklaert.
@@ -66,6 +85,7 @@ const LEXIKON_GRUPPEN = [
   ['Laufen', ['ebenes_tempo', 'tempo_bei_puls', 'drift', 'prognose']],
   ['Puls und Belastung', ['hfmax', 'pulszonen', 'locker', 'belastung', 'anstrengung']],
   ['Kraft', ['maximalkraft']],
+  ['Gesundheit', ['tagesform', 'hrv', 'ruhepuls', 'schlafphasen', 'body_battery', 'stress', 'bereitschaft', 'vo2max', 'spo2', 'koerperwaage']],
 ];
 
 function ladeLexikon() {

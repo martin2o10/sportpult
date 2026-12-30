@@ -13,6 +13,7 @@ pub mod eigen;
 pub mod einzel;
 pub mod engine;
 pub mod evaluators;
+pub mod gesundheit;
 pub mod liste;
 pub mod prognose;
 pub mod renntag;

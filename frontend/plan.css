@@ -795,6 +795,23 @@ dialog a {
   max-width: 60rem;
 }
 
+/* Auf der Uebersicht steht die Tagesform klein neben ihrem Bild. */
+#tagesform .tagesform-kopf {
+  display: grid;
+  grid-template-columns: 9rem minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+#tagesform .sonnenstand {
+  min-width: 0;
+  width: 100%;
+}
+
+#tagesform p {
+  margin: 0.15rem 0;
+}
+
 /* Schmales Fenster: jede Woche als Liste ihrer Tage */
 @media (max-width: 1000px) {
   .uebersicht-raster {

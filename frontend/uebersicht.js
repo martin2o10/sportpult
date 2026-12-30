@@ -17,6 +17,7 @@ async function ladeUebersicht() {
   // Die Seite steht, die Rechnungen kommen nach.
   const [a, stand] = await Promise.all([letzte.length ? invoke('activity_detail', { id: letzte[0].id }) : null, letzte.length ? invoke('analysis_overview') : null]);
   zeigeTendenz(stand);
+  await ladeTagesform($('#tagesform'));
   zeigeLetzte(a);
   const achtung = stand?.aussagen.filter((x) => x.ton === 'achtung') || [];
   $('#achtung').hidden = !achtung.length;

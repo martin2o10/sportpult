@@ -29,6 +29,9 @@ const EXPECTED_TABLES: &[&str] = &[
     "original_fehler",
     "aktivitaet_eigen",
     "ziel_strecke",
+    "gesundheit_tag",
+    "gesundheit_verlauf",
+    "gesundheit_abruf",
 ];
 
 #[test]

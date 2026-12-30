@@ -47,8 +47,8 @@ fn inhalt(conn: &Connection) -> Inhalt {
 
 #[test]
 fn update_behaelt_alles_und_legt_vorher_eine_kopie_an() {
-    // 9 = Version 0.2.3, 10 = Version 0.2.4
-    for stand in [9, 10] {
+    // 9 = Version 0.2.3, 10 = Version 0.2.4, 11 = Version 0.3.0, 12 = Version 0.4.0
+    for stand in [9, 10, 11, 12] {
         let dir = std::env::temp_dir().join(format!("sportpult-update-{stand}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();

@@ -4,7 +4,7 @@ use rusqlite::Connection;
 use rusqlite_migration::{M, Migrations};
 
 /// Schema-Version, die diese Fassung erwartet (PRAGMA user_version).
-pub const ANZAHL: usize = 12;
+pub const ANZAHL: usize = 13;
 
 /// Alle Migrationen in Reihenfolge.
 pub fn all() -> Migrations<'static> {
@@ -20,6 +20,8 @@ pub fn all() -> Migrations<'static> {
         M::up(include_str!("../migrations/0009_sportart_und_sicherung.sql")),
         M::up(include_str!("../migrations/0010_nebenquelle.sql")),
         M::up(include_str!("../migrations/0011_verlaeufe_und_eigene_angaben.sql")),
+        // 0013 kam mit 0.4.0 zuerst heraus. Es zaehlt die Reihenfolge hier, nicht die Dateinummer.
+        M::up(include_str!("../migrations/0013_gesundheit.sql")),
         M::up(include_str!("../migrations/0012_plan_einheiten_und_feedback.sql")),
     ])
 }

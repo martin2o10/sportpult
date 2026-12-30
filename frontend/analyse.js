@@ -16,6 +16,7 @@ async function ladeAnalyse() {
   const [d, wochen] = await Promise.all([invoke('analysis_overview'), invoke('weeks_overview', { weeks: 16 })]);
   if (aktuelleAnsicht() !== 'analyse') return;
   const box = $('#analyse-inhalt');
+  await ladeTagesform($('#analyse-tagesform'));
   if (!d.entwicklung.jahre.length) return box.replaceChildren(nochNichts('Hier siehst du, wie sich Ausdauer, Kraft und Belastung entwickeln.'));
   box.replaceChildren(
     el('h2', {}, 'Wo du heute stehst'), el('div', { className: 'raster aussagen' }, ...d.aussagen.map(aussageKarte)),

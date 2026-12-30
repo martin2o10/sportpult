@@ -18,6 +18,7 @@
       <a href="#kalender" data-symbol="kalender">Kalender</a>
       <a href="#aktivitaeten" data-symbol="aktivitaeten">Aktivitäten</a>
       <a href="#analyse" data-symbol="analyse">Analyse</a>
+      <a href="#gesundheit" data-symbol="gesundheit">Gesundheit</a>
       <a href="#bestleistungen" data-symbol="bestleistungen">Bestleistungen</a>
       <a href="#teilen" data-symbol="teilen" class="absatz">Bilder teilen</a>
       <a href="#lexikon" data-symbol="lexikon">Begriffe</a>
@@ -39,7 +40,6 @@
         <div id="offener-schritt" class="karte banner" hidden></div>
         <div class="uebersicht-raster" id="uebersicht-raster">
           <div>
-            <div id="tagesform" hidden></div>
             <div class="karte" id="heute"></div>
             <details class="karte klapp" id="naechste" data-klapp open><summary><h2>Als Nächstes</h2></summary><div id="naechste-liste"></div></details>
           </div>
@@ -48,6 +48,7 @@
               <div class="karte kennzahl"><h2>Bis zum Ziel</h2><div id="countdown"></div></div>
               <div class="karte kennzahl"><h2>Diese Woche</h2><div id="diese-woche"></div></div>
             </div>
+            <div class="karte" id="tagesform" hidden></div>
             <details class="karte klapp" id="tendenz" data-klapp open><summary><h2>Deine Leistung zurzeit</h2></summary><div id="tendenz-inhalt"></div></details>
           </div>
         </div>
@@ -104,8 +105,21 @@
 
       <section id="analyse" aria-labelledby="h-ana" hidden>
         <h1 id="h-ana">Analyse</h1>
+        <div class="karte" id="analyse-tagesform" hidden></div>
         <div id="analyse-inhalt"></div>
         <p class="hinweis">Alle Aussagen stammen aus deinen eigenen Daten. Fehlen Daten, sagt Sportpult das, statt zu raten. Die Analyse ersetzt keinen ärztlichen Rat.</p>
+      </section>
+
+      <section id="gesundheit" aria-labelledby="h-ges" hidden>
+        <h1 id="h-ges">Gesundheit</h1>
+        <div id="gesundheit-abruf" class="karte" hidden></div>
+        <div id="gesundheit-inhalt"></div>
+        <div id="gesundheit-plan" class="karte" hidden>
+          <h2>Gesundheitswerte im Trainingsplan</h2>
+          <label class="schalter"><input id="gesundheit-im-plan" type="checkbox" /> Schlaf, Ruhepuls, Herzratenvariabilität und Stress in den Auftrag an die KI aufnehmen</label>
+          <p class="hinweis">Deine Gesundheitswerte bleiben auf diesem PC. Nur wenn du das einschaltest, stehen Mittelwerte der letzten Woche und der zwei Monate davor im Auftrag für den Trainingsplan. Einzelne Tage, dein Gewicht und alle anderen Gesundheitswerte werden nie weitergegeben.</p>
+        </div>
+        <p class="hinweis">Die Uhr misst am Handgelenk und kann sich irren. Sportpult stellt keine Diagnosen und ersetzt keinen ärztlichen Rat. Fühlst du dich krank oder machen dir Werte Sorgen, geh zu einer Ärztin oder einem Arzt.</p>
       </section>
 
       <section id="lexikon" aria-labelledby="h-lex" hidden>
@@ -413,6 +427,7 @@
     <script src="teilen.js"></script>
     <script src="aktivitaet.js"></script>
     <script src="analyse.js"></script>
+    <script src="gesundheit.js"></script>
     <script src="kalender.js"></script>
     <script src="plan.js"></script>
     <script src="ziele.js"></script>

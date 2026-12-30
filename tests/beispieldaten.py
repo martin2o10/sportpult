@@ -4,6 +4,8 @@
   python3 tests/beispieldaten.py <ordner>/app.sportpult
   XDG_DATA_HOME=<ordner> target/debug/sportpult
 
+Vitalwerte kommen danach mit --gesundheit dazu, ihre Tabellen legt erst die App an.
+
 Alles hier ist ausgedacht: Orte, Zeiten, Gewichte. Beim Start fuehrt die App
 das Update selbst aus, die Daten pruefen es also gleich mit.
 """
@@ -18,9 +20,48 @@ from pathlib import Path
 
 random.seed(7)
 ziel = Path(sys.argv[1])
-ziel.mkdir(parents=True)
+nur_gesundheit = "--gesundheit" in sys.argv
+ziel.mkdir(parents=True, exist_ok=nur_gesundheit)
 wurzel = Path(__file__).resolve().parent.parent
 db = sqlite3.connect(ziel / "sportpult.db")
+
+
+def gesundheit():
+    heute = dt.date.today()
+    for i in range(500):
+        d = (heute - dt.timedelta(days=i)).isoformat()
+        welle = math.sin(i / 9)
+        tief, rem = random.uniform(0.9, 1.6), random.uniform(1.1, 1.9)
+        leicht = random.uniform(3.4, 4.8)
+        werte = {
+            "ruhepuls": 51 + i / 120 + welle * 1.5 + random.uniform(-1.5, 1.5), "hrv": 52 - i / 60 - welle * 4 + random.uniform(-5, 5),
+            "schlaf_tief_h": tief, "schlaf_rem_h": rem, "schlaf_leicht_h": leicht, "schlaf_wach_h": random.uniform(0.1, 0.6), "schlaf_h": tief + rem + leicht,
+            "schlafwert": random.randint(62, 91), "schlaf_von": random.randint(-75, 10), "schlaf_bis": random.randint(380, 440),
+            "stress": 28 + welle * 6 + random.uniform(-4, 4), "akku_hoch": random.randint(70, 98), "schritte": random.randint(4000, 15000),
+            "intensiv_min": random.randint(0, 90), "kcal_aktiv": random.randint(200, 1100), "etagen": random.randint(2, 25),
+            "atmung_schlaf": 13.5 + random.uniform(-0.6, 0.6), "spo2_schlaf": random.randint(93, 97),
+        }
+        if i % 3 == 0:
+            kg = 75 + i / 150 + random.uniform(-0.6, 0.6)
+            werte |= {"gewicht_kg": kg, "fett_prozent": 17 + i / 200 + random.uniform(-0.4, 0.4), "muskeln_kg": 34 + random.uniform(-0.3, 0.3)}
+        if i % 7 == 0:
+            werte |= {"vo2max": 49 - i / 120, "fitnessalter": 33 + i / 200}
+        for k, z in werte.items():
+            db.execute("INSERT OR REPLACE INTO gesundheit_tag VALUES (?, ?, ?)", (d, k, z))
+    d = heute.isoformat()
+    phasen = [(-40, 1), (-10, 0), (35, 1), (70, 2), (95, 1), (150, 0), (200, 1), (230, 2), (270, 3), (278, 1), (330, 2), (375, 1)]
+    db.execute("INSERT OR REPLACE INTO gesundheit_tag VALUES (?, 'schlaf_von', -40), (?, 'schlaf_bis', 405)", (d, d))
+    akku = [(m, 45 + m / 9 if m < 405 else 90 - (m - 405) / 12) for m in range(0, 1080, 10)]
+    stress = [(m, max(4, (14 if m < 405 else 34) + 12 * math.sin(m / 50) + random.uniform(-8, 8))) for m in range(0, 1080, 10) if not 700 < m < 780]
+    for art, p in (("schlafphasen", phasen), ("akku", akku), ("stress", stress)):
+        db.execute("INSERT OR REPLACE INTO gesundheit_verlauf VALUES (?, ?, ?)", (d, art, json.dumps([[m, round(z)] for m, z in p])))
+    db.commit()
+
+
+if nur_gesundheit:
+    gesundheit()
+    sys.exit()
+
 STAND = 10
 for sql in sorted((wurzel / "crates/core/migrations").glob("*.sql"))[:STAND]:
     db.executescript(sql.read_text())

@@ -412,6 +412,7 @@ pub fn bauen(conn: &Connection, heute: NaiveDate, art: Art) -> Result<Auftrag, P
 
     t.push('\n');
     t += &daten(conn, heute)?;
+    t += &sportpult_analysis::gesundheit::fuer_plan(conn, heute)?.unwrap_or_default();
     t += &geplant_und_gemacht(conn, heute)?;
     t += &aktueller_plan(conn, heute)?;
 
