@@ -117,3 +117,8 @@ Dieses Protokoll ist die zentrale Uebergabe-Stelle fuer alle KI-Sessions, die an
 ### 2026-12-30, 16:38 UTC (Claude Code)
 - Neue Farben nach Martins Auswahl, Branch feature/farben-nachtviolett: sehr dunkles Blauviolett als Grund, Gold als Akzent, ersetzt Anthrazit und Limette. Aufbau und Schrift unveraendert.
 - Alle Farben stehen jetzt nur noch in frontend/farben.css (Oberflaeche per var(), Teilen-Bilder per cssFarbe()). Laufen ist gold, Kraft lachsrosa, damit sich beides unterscheidet.
+
+### 2026-12-30, 17:10 UTC (Claude Code)
+- Teilen-Bilder neu nach Martins Rueckmeldung ("zu zahlenlastig"), Branch feature/bilder-motive, Version 0.2.0: je Sportart ein gezeichnetes Motiv (frontend/szenen.js), Woche als sieben Berge, Monat als Mondkalender, Jahr als zwoelf Hoehenzuege. Farben aus farben.css, Logo statt Schriftzug.
+- Werte je Sportart hat Martin gewaehlt: Laufen und Rad km, Zeit, Tempo, Hoehenmeter; Rudern km, Zeit, Tempo, Schlagfrequenz; Kraft Gesamtzeit und Uebungen mit Saetzen und Wiederholungen (Gewicht zuschaltbar, anfangs aus); Yoga Minuten und Mal pro Woche/Monat; SUP km und Zeit; Zeitraeume Stunden, Einheiten, km, Hoehenmeter, Sportarten. Bestleistungen erscheinen zusaetzlich.
+- share_activity liefert dafuer Schlagfrequenz, Haeufigkeit und Kraftsaetze; das Diagramm der letzten zehn Einheiten entfaellt.

@@ -24,8 +24,8 @@ Aktivitaeten kommen so an, Bewertung und Bestleistungen werden neu berechnet. In
 Aktivitaeten bleiben lokal und werden markiert, entfernen musst du sie selbst.
 
 **Bilder teilen:** Aktivitaet, Woche, Monat oder Jahr als PNG fuer Beitrag (4:5) oder Story (9:16), auf Wunsch
-mit eigenem Foto. Du waehlst, welche Werte darauf stehen, Puls und Kalorien sind zunaechst aus. Die App laedt
-nichts hoch.
+mit eigenem Foto statt des gezeichneten Motivs. Welche Werte darauf stehen, haengt von der Sportart ab und laesst
+sich abwaehlen; Puls, Kalorien und Gewichte sind zunaechst aus. Die App laedt nichts hoch.
 
 **An Claude** gehen nur beim Erstellen oder Kopieren des Plans: Ziele, Profil, Wochenumfang der letzten
 8 Wochen und die letzten Einheiten. Strava-Daten sind ausgenommen.

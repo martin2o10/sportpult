@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, Duration, Local, NaiveDate};
+use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, Weekday};
 use serde::Serialize;
 use sportpult_core::rusqlite::{Connection, Error, OptionalExtension};
 
@@ -69,32 +69,61 @@ pub fn zeitraum(conn: &Connection, von: NaiveDate, bis: NaiveDate) -> Result<Vec
     Ok(tage.into_values().collect())
 }
 
+/// Ein Kraftsatz mit den Angaben, die auf dem Bild stehen koennen.
 #[derive(Debug, Clone, Serialize, PartialEq)]
-pub struct Vergleichswert {
-    pub id: i64,
-    pub dauer_s: f64,
-    pub distanz_m: f64,
+pub struct Satz {
+    /// None: Garmin hat die Uebung nicht erkannt.
+    pub uebung: Option<String>,
+    pub wdh: Option<i64>,
+    pub kg: Option<f64>,
 }
 
-/// Die Aktivitaet und bis zu `n - 1` fruehere derselben genauen Sportart,
-/// aelteste zuerst. Der letzte Eintrag ist die Aktivitaet selbst.
-pub fn vergleich(conn: &Connection, id: i64, n: u32) -> Result<Vec<Vergleichswert>, Error> {
-    let bezug: Option<(String, String, Option<String>)> = conn
-        .query_row("SELECT start_time, sport_type, source_sport FROM activity WHERE id = ?1", [id], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-        })
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Einheit {
+    pub dauer_s: f64,
+    pub schlagfrequenz: Option<f64>,
+    /// Einheiten derselben Sportart in der Kalenderwoche und im Monat.
+    pub in_woche: u32,
+    pub in_monat: u32,
+    pub saetze: Vec<Satz>,
+}
+
+/// Was die Aktivitaetenliste nicht enthaelt, fuer das Bild einer Einheit.
+pub fn einheit(conn: &Connection, id: i64) -> Result<Option<Einheit>, Error> {
+    let bezug: Option<(String, String, f64, Option<f64>)> = conn
+        .query_row(
+            &format!(
+                "SELECT a.start_time, a.sport_type, {AKTIV}, e.stroke_rate_avg
+                 FROM activity a LEFT JOIN erg_detail e ON e.activity_id = a.id WHERE a.id = ?1"
+            ),
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
         .optional()?;
-    let Some((start, sport, genau)) = bezug else { return Ok(Vec::new()) };
-    let mut stmt = conn.prepare(&format!(
-        "SELECT a.id, {AKTIV}, COALESCE(a.distance_m, 0) FROM activity a
-         WHERE a.id = ?1 OR (a.start_time < ?2 AND a.sport_type = ?3 AND a.source_sport IS ?4)
-         ORDER BY a.id = ?1 DESC, a.start_time DESC LIMIT ?5"
-    ))?;
-    let mut out: Vec<Vergleichswert> = stmt
-        .query_map((id, start, sport, genau, n), |r| {
-            Ok(Vergleichswert { id: r.get(0)?, dauer_s: r.get(1)?, distanz_m: r.get(2)? })
-        })?
+    let Some((start, sport, dauer_s, schlagfrequenz)) = bezug else { return Ok(None) };
+    let (mut in_woche, mut in_monat) = (0, 0);
+    if let Ok(t) = DateTime::parse_from_rfc3339(&start) {
+        let tag = t.with_timezone(&Local).date_naive();
+        let montag = tag.week(Weekday::Mon).first_day();
+        let monat = |d: NaiveDate| (d.year(), d.month());
+        for w in zeitraum(conn, tag - Duration::days(31), tag + Duration::days(31))?.iter().filter(|w| w.sport == sport) {
+            if w.datum.week(Weekday::Mon).first_day() == montag {
+                in_woche += w.anzahl;
+            }
+            if monat(w.datum) == monat(tag) {
+                in_monat += w.anzahl;
+            }
+        }
+    }
+    // Der Rohname der Quelle hat die richtige Gross- und Kleinschreibung.
+    let mut stmt = conn.prepare(
+        "SELECT COALESCE((SELECT x.raw_name FROM exercise_alias x WHERE x.exercise_id = s.exercise_id AND x.source = s.source LIMIT 1),
+                         e.canonical_name), s.reps, s.weight_kg
+         FROM strength_set s LEFT JOIN exercise e ON e.id = s.exercise_id
+         WHERE s.activity_id = ?1 ORDER BY s.set_number, s.id",
+    )?;
+    let saetze = stmt
+        .query_map([id], |r| Ok(Satz { uebung: r.get(0)?, wdh: r.get(1)?, kg: r.get(2)? }))?
         .collect::<Result<_, _>>()?;
-    out.reverse();
-    Ok(out)
+    Ok(Some(Einheit { dauer_s, schlagfrequenz, in_woche, in_monat, saetze }))
 }

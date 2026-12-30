@@ -22,4 +22,10 @@
   --yoga: #e777ef;
   --sup: #3d9142;
   --other: #85858c;
+
+  /* Himmel der Teilen-Bilder, nur als #rrggbb */
+  --himmel-oben: #141033;
+  --himmel-mitte: #573a7c;
+  --himmel-unten: #f2be72;
+  --sonne: #fff1d4;
 }
