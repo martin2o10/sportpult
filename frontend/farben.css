@@ -28,6 +28,25 @@
   --sup: #3d9142;
   --other: #85858c;
 
+  /* Verlaeufe, die keine Sportart sind */
+  --puls: #ff8fa0;
+  --hoehe: #9a8fd6;
+  --takt: #61dde0;
+  --watt: #f4c66a;
+  --last: #a99be8;
+  /* Pulszonen: eine Farbe, von ruhig nach kraeftig */
+  --zone1: #6f66a8;
+  --zone2: #8d81cf;
+  --zone3: #c9a06d;
+  --zone4: #f0b45a;
+  --zone5: #ff8f6b;
+
+  --menue: var(--leiste);
+  --menue-tinte: #f3f0fa;
+  --menue-leise: #b3adcc;
+  --menue-aktiv: #221c40;
+  --menue-linie: #3a3360;
+
   /* Himmel der Teilen-Bilder, nur als #rrggbb */
   --himmel-oben: #141033;
   --himmel-mitte: #573a7c;
@@ -36,26 +55,41 @@
 }
 
 [data-design="hell"] body {
-  --seite: #f6f4fb;
+  --seite: #ece9f5;
   --flaeche: #ffffff;
-  --leiste: #eae6f5;
-  --linie: #d9d3ea;
-  --rand: #857da3;
+  --leiste: #1b1538;
+  --linie: #cfc8e3;
+  --rand: #756c96;
   --tinte: #17122b;
-  --leise: #5f587a;
-  --akzent-rand: #c08a1e;
-  /* Gold als Schrift braucht auf Hell einen dunkleren Ton, Logo und grosse
-     Zahlen duerfen etwas heller sein. */
-  --akzent-text: #7f5600;
-  --akzent-gross: #a06c00;
-  --gut: #1a7340;
-  --warnung: #a8390f;
+  --leise: #554d70;
+  --akzent-rand: #a87410;
+  /* Gold als Schrift braucht auf Hell einen dunkleren Ton, grosse Zahlen
+     duerfen etwas heller sein. */
+  --akzent-text: #754f00;
+  --akzent-gross: #8a5d00;
+  --gut: #17683a;
+  --warnung: #9c350e;
 
-  --running: #c68704;
+  --running: #b57a00;
   --cycling: #5b53e6;
-  --rowing: #07a4a4;
+  --rowing: #068e8e;
   --strength: #d02b31;
   --yoga: #b02aa8;
   --sup: #14772e;
   --other: #6b6872;
+
+  --puls: #c4284a;
+  --hoehe: #6a5bb5;
+  --takt: #068e8e;
+  --watt: #a06c00;
+  --last: #5d4fb3;
+  --zone1: #8f87bd;
+  --zone2: #6a5fae;
+  --zone3: #b08432;
+  --zone4: #b86400;
+  --zone5: #c2371c;
+
+  --menue: #1b1538;
+  --menue-aktiv: #352b63;
+  --menue-linie: #5a4f8c;
 }

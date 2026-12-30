@@ -9,3 +9,4 @@ pub mod hash;
 pub mod migrations;
 pub mod secrets;
 pub mod sportart;
+pub mod uebungen;

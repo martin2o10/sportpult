@@ -9,6 +9,7 @@ description = "Trainingsplan als Text: Trainingsprofil, Auftrag an Claude, Planf
 [dependencies]
 sportpult-core = { path = "../core" }
 sportpult-analysis = { path = "../analysis" }
+sportpult-verlauf = { path = "../verlauf" }
 # Offizielles SDK. Nur Messages API, darum ohne managed-agents.
 anthropic = { version = "0.5", default-features = false, features = ["rustls"] }
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }

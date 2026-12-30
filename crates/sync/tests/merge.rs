@@ -182,6 +182,12 @@ fn erg_detail_und_planned_workout_werden_beim_mergen_umgehangen() {
         [],
     )
     .unwrap();
+    // eigene Notizen an beiden: keine geht verloren
+    conn.execute_batch(
+        "INSERT INTO aktivitaet_eigen (activity_id, notiz, gefuehl) VALUES (1, 'aus Garmin', 4);
+         INSERT INTO aktivitaet_eigen (activity_id, notiz) VALUES (2, 'aus dem Logbook');",
+    )
+    .unwrap();
     // geplante Einheit hängt an der Dublette
     conn.execute(
         "INSERT INTO planned_workouts (planned_at, sport_type, activity_id) VALUES ('2026-02-25T07:01:00Z', 'rowing', 2)",
@@ -210,6 +216,10 @@ fn erg_detail_und_planned_workout_werden_beim_mergen_umgehangen() {
         .query_row("SELECT activity_id FROM planned_workouts", [], |r| r.get(0))
         .unwrap();
     assert_eq!(pw, 2, "planned_workout zeigt auf den Master, nicht NULL");
+    let eigen: (String, i64) = conn
+        .query_row("SELECT notiz, gefuehl FROM aktivitaet_eigen WHERE activity_id = 2", [], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap();
+    assert_eq!(eigen, ("aus dem Logbook\naus Garmin".to_string(), 4));
 }
 
 #[test]

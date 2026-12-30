@@ -1,14 +1,21 @@
-//! Evaluatoren je Sportart. Jede Analyse sagt, was gut war und was besser
-//! geht, einmal allgemein und einmal mit Blick auf die Ziele (Saisonziel und
-//! dauerhafte Richtung). Jede Wertung nennt ihre Zahlenbasis und, wo es eine
-//! sportfachliche Regel ist, die Quelle aus docs/sportwissen.md. Ohne Quelle
-//! werden Werte nur gezeigt, nicht bewertet.
+//! Evaluatoren je Sportart. Jede Analyse sagt in ganzen Saetzen, was gut war
+//! und was besser geht, einmal allgemein und einmal mit Blick auf die Ziele.
+//! Jede Wertung nennt ihre Zahlenbasis und, wo es eine sportfachliche Regel
+//! ist, die Quelle aus docs/sportwissen.md. Ohne Quelle werden Werte nur
+//! gezeigt, nicht bewertet.
+//!
+//! Massstab ist der aktuelle Stand: verglichen wird mit den letzten zwoelf
+//! Wochen, ein Bestwert zaehlt hoechstens ein Jahr. Aeltere Rekorde sind nie
+//! Vergleichswert.
 
 use chrono::{DateTime, Datelike, Duration, Utc};
 use serde_json::{Value, json};
-use sportpult_core::rusqlite::{Connection, OptionalExtension, params};
+use sportpult_core::rusqlite::{Connection, Error, OptionalExtension, params};
+use sportpult_core::sportart;
 
+use crate::bestleistungen;
 use crate::bewertung::{Bewertung, Bezug};
+use crate::text::{dauer, de, km, kurz, mmss, und, vor, zeit};
 use crate::ziele::{self, Saisonziel, Ziele};
 
 #[derive(Debug, Clone)]
@@ -19,6 +26,15 @@ pub struct Verdict {
     pub suggestions: Option<String>,
 }
 
+/// Version der Texte und Regeln. Nach einer Erhoehung schreibt die App alle
+/// gespeicherten Bewertungen neu.
+pub const FASSUNG: i64 = 2;
+
+/// Aktuelle Form: so weit zurueck reichen Vergleiche.
+pub const FORM_TAGE: i64 = 84;
+/// Aeltere Bestwerte sind kein Massstab mehr.
+pub const BEST_TAGE: i64 = 365;
+
 // Regel-Konstanten mit Quelle (docs/sportwissen.md)
 /// Laufumfang: mehr als 30 % Steigerung in 2 Wochen ging mit mehr Verletzungen einher [Nielsen 2014].
 pub const UMFANG_WARNSCHWELLE: f64 = 0.30;
@@ -27,37 +43,28 @@ pub const UMFANG_MIN_BASIS_KM: f64 = 5.0;
 /// FIRST: 3 Laeufe + 2 Cross-Einheiten pro Woche [FIRST].
 pub const FIRST_LAEUFE: f64 = 3.0;
 pub const FIRST_CROSS: f64 = 2.0;
-/// 70-90 % der Ausdauerzeit locker [Stoeggl 2015]; obere Grenze fuer "hart" daher 30 %.
+/// 70-90 % der Ausdauerzeit locker [Stöggl 2015]; obere Grenze fuer "hart" daher 30 %.
 pub const HART_ANTEIL_MAX: f64 = 0.30;
 /// Epley-Schaetzung nur bis 10 Wiederholungen [LeSuer 1997].
 pub const E1RM_MAX_WDH: i64 = 10;
+/// Ab diesem Abstand zum besten Satz der letzten zwoelf Wochen gilt eine
+/// Uebung als leichter bzw. auf dem aktuellen Stand (eigene Festlegung).
+const LEICHTER: f64 = 0.90;
+/// Unterschiede darunter sind Tagesform und Messfehler (eigene Festlegung).
+const AUSDAUER_PLUS: f64 = 0.03;
 
 /// Sportarten, die im FIRST-Rahmen als Cross-Training zaehlen.
 const CROSS: [&str; 2] = ["rowing", "cycling"];
 
-fn de1(x: f64) -> String {
-    format!("{:.1}", x).replace('.', ",")
-}
-
-fn de0(x: f64) -> String {
-    format!("{:.0}", x).replace('.', ",")
-}
-
-/// Sekunden als m:ss, z. B. 300 -> "5:00".
-fn mmss(total_s: f64) -> String {
-    let s = total_s.round() as i64;
-    format!("{}:{:02}", s / 60, s % 60)
-}
-
 /// Pace in Sekunden pro km; None ohne Strecke.
 pub fn pace_s_per_km(duration_s: f64, distance_m: Option<f64>) -> Option<f64> {
     match distance_m {
-        Some(d) if d > 0.0 => Some(duration_s / (d / 1000.0)),
+        Some(d) if d > 0.0 && duration_s > 0.0 => Some(duration_s / (d / 1000.0)),
         _ => None,
     }
 }
 
-/// Geschaetztes 1RM nach Epley: Gewicht x (1 + Wdh/30), nur 1-10 Wdh. [LeSuer 1997].
+/// Geschaetzte Maximalkraft nach Epley: Gewicht x (1 + Wdh/30), nur 1-10 Wdh. [LeSuer 1997].
 pub fn e1rm_epley(weight_kg: f64, reps: i64) -> Option<f64> {
     if weight_kg > 0.0 && (1..=E1RM_MAX_WDH).contains(&reps) {
         Some(if reps == 1 { weight_kg } else { weight_kg * (1.0 + reps as f64 / 30.0) })
@@ -66,15 +73,17 @@ pub fn e1rm_epley(weight_kg: f64, reps: i64) -> Option<f64> {
     }
 }
 
-fn ts(t: DateTime<Utc>) -> String {
+pub(crate) fn ts(t: DateTime<Utc>) -> String {
     t.format("%Y-%m-%dT%H:%M:%SZ").to_string()
 }
 
 pub struct ActivityRow {
     pub id: i64,
     pub start_time: String,
+    /// Zeit ohne Pausen.
     pub duration_s: f64,
     pub sport_type: String,
+    pub source_sport: Option<String>,
     pub distance_m: Option<f64>,
     pub calories_kcal: Option<f64>,
     pub avg_heart_rate: Option<i64>,
@@ -82,9 +91,10 @@ pub struct ActivityRow {
     pub elevation_gain_m: Option<f64>,
 }
 
-pub fn load_activity(conn: &Connection, id: i64) -> Result<Option<ActivityRow>, sportpult_core::rusqlite::Error> {
+pub fn load_activity(conn: &Connection, id: i64) -> Result<Option<ActivityRow>, Error> {
     conn.query_row(
-        "SELECT id, start_time, duration_s, sport_type, distance_m, calories_kcal, avg_heart_rate, max_heart_rate, elevation_gain_m FROM activity WHERE id = ?1",
+        "SELECT id, start_time, zeit_s, sport_type, source_sport, distance_m, calories_kcal, avg_heart_rate, max_heart_rate, elevation_gain_m
+         FROM einheit WHERE id = ?1",
         params![id],
         |r| {
             Ok(ActivityRow {
@@ -92,11 +102,12 @@ pub fn load_activity(conn: &Connection, id: i64) -> Result<Option<ActivityRow>, 
                 start_time: r.get(1)?,
                 duration_s: r.get(2)?,
                 sport_type: r.get(3)?,
-                distance_m: r.get(4)?,
-                calories_kcal: r.get(5)?,
-                avg_heart_rate: r.get(6)?,
-                max_heart_rate: r.get(7)?,
-                elevation_gain_m: r.get(8)?,
+                source_sport: r.get(4)?,
+                distance_m: r.get(5)?,
+                calories_kcal: r.get(6)?,
+                avg_heart_rate: r.get(7)?,
+                max_heart_rate: r.get(8)?,
+                elevation_gain_m: r.get(9)?,
             })
         },
     )
@@ -133,39 +144,26 @@ impl<'a> Ctx<'a> {
         ts(self.start - Duration::days(tage))
     }
 
-    /// Saisonziel-Label, z. B. "Marathon Passau (noch 43 Wochen)".
-    fn saison_label(&self, s: &Saisonziel) -> String {
-        format!("{} (noch {} Wochen)", s.title, s.wochen_bis(self.start))
-    }
-
     /// Zeile mit allen aktiven Zielen fuer diese Sportart.
     fn zielzeile(&self) -> Option<String> {
         let mut teile = Vec::new();
         if let Some(s) = &self.ziele.saison {
-            let mut t = format!(
-                "{} am {} (noch {} Wochen",
-                s.title,
-                s.target_date.format("%d.%m.%Y"),
-                s.wochen_bis(self.start)
-            );
+            let mut t = format!("{} am {}, ", s.title, s.target_date.format("%d.%m.%Y"));
+            t += &match s.wochen_bis(self.start) {
+                0 => "in weniger als einer Woche".to_string(),
+                1 => "in einer Woche".to_string(),
+                n => format!("in {n} Wochen"),
+            };
             if let Some(p) = s.zielpace_s_per_km() {
-                t.push_str(&format!(", Zielpace {} min/km", mmss(p)));
+                t += &format!(", Zieltempo {} pro km", mmss(p));
             }
-            t.push(')');
             teile.push(t);
         }
-        let richtungen = self.ziele.richtungen_fuer(&self.a.sport_type);
+        let richtungen: Vec<String> = self.ziele.richtungen_fuer(&self.a.sport_type).iter().map(|r| r.title.clone()).collect();
         if !richtungen.is_empty() {
-            teile.push(format!(
-                "Richtung: {}",
-                richtungen.iter().map(|r| r.title.as_str()).collect::<Vec<_>>().join(", ")
-            ));
+            teile.push(format!("dauerhafte Richtung {}", und(&richtungen)));
         }
-        if teile.is_empty() {
-            None
-        } else {
-            Some(format!("Zielbezug: {}.", teile.join("; ")))
-        }
+        (!teile.is_empty()).then(|| format!("Deine Ziele: {}.", teile.join("; ")))
     }
 
     fn ziele_json(&self) -> Value {
@@ -183,7 +181,7 @@ impl<'a> Ctx<'a> {
 
     /// Lauf-km in (von, bis]: Fenster schliessen nahtlos aneinander an, eine
     /// Einheit genau 14 Tage vorher zaehlt nur zum aelteren Fenster.
-    fn lauf_km(&self, von: &str, bis: &str) -> Result<f64, sportpult_core::rusqlite::Error> {
+    fn lauf_km(&self, von: &str, bis: &str) -> Result<f64, Error> {
         let m: f64 = self.conn.query_row(
             "SELECT COALESCE(SUM(distance_m), 0) FROM activity WHERE sport_type = 'running' AND start_time > ?1 AND start_time <= ?2",
             params![von, bis],
@@ -194,7 +192,7 @@ impl<'a> Ctx<'a> {
 
     /// Anzahl Wochen, ueber die der 4-Wochen-Schnitt gebildet wird: weniger,
     /// wenn die Datenbank noch keine 4 Wochen Daten hat (Erst-Sync).
-    fn wochen_basis(&self) -> Result<f64, sportpult_core::rusqlite::Error> {
+    fn wochen_basis(&self) -> Result<f64, Error> {
         let first: Option<String> = self
             .conn
             .query_row("SELECT MIN(start_time) FROM activity", [], |r| r.get(0))
@@ -208,7 +206,7 @@ impl<'a> Ctx<'a> {
         Ok(((tage as f64) / 7.0).ceil().max(1.0))
     }
 
-    fn anzahl(&self, sportarten: &[&str], tage: i64) -> Result<i64, sportpult_core::rusqlite::Error> {
+    fn anzahl(&self, sportarten: &[&str], tage: i64) -> Result<i64, Error> {
         let platzhalter = sportarten.iter().map(|s| format!("'{}'", s)).collect::<Vec<_>>().join(",");
         self.conn.query_row(
             &format!(
@@ -219,17 +217,21 @@ impl<'a> Ctx<'a> {
             |r| r.get(0),
         )
     }
+
+    fn puls_satz(&self) -> String {
+        self.a.avg_heart_rate.map(|p| format!(" Dein Puls lag im Schnitt bei {p}.")).unwrap_or_default()
+    }
 }
 
 /// Waehlt den Evaluator nach Sportart und liefert die Bewertung.
-pub fn evaluate(conn: &Connection, a: &ActivityRow, now: DateTime<Utc>) -> Result<Verdict, sportpult_core::rusqlite::Error> {
+pub fn evaluate(conn: &Connection, a: &ActivityRow, now: DateTime<Utc>) -> Result<Verdict, Error> {
     let ctx = Ctx::new(conn, a, now);
     let mut b = Bewertung::default();
     let (kind, kopf, mut basis) = match a.sport_type.as_str() {
         "running" => evaluate_run(&ctx, &mut b)?,
         "strength" => evaluate_strength(&ctx, &mut b)?,
         "rowing" => evaluate_erg(&ctx, &mut b)?,
-        other => evaluate_default(&ctx, other),
+        _ => evaluate_default(&ctx),
     };
     // Saisonziel: Wochenstruktur nach FIRST und eigener Zeitrahmen
     if let Some(s) = ctx.ziele.saison.clone() {
@@ -241,6 +243,8 @@ pub fn evaluate(conn: &Connection, a: &ActivityRow, now: DateTime<Utc>) -> Resul
     let zielzeile = ctx.zielzeile();
     let verdict = b.render(&kopf, zielzeile.as_deref());
     if let Value::Object(m) = &mut basis {
+        m.insert("kopf".into(), json!(kopf));
+        m.insert("zielzeile".into(), json!(zielzeile));
         m.insert("bewertung".into(), serde_json::to_value(&b).unwrap_or(Value::Null));
         m.insert("ziele".into(), ctx.ziele_json());
     }
@@ -254,7 +258,7 @@ pub fn evaluate(conn: &Connection, a: &ActivityRow, now: DateTime<Utc>) -> Resul
 
 type Teil = (String, String, Value);
 
-fn evaluate_run(ctx: &Ctx, b: &mut Bewertung) -> Result<Teil, sportpult_core::rusqlite::Error> {
+fn evaluate_run(ctx: &Ctx, b: &mut Bewertung) -> Result<Teil, Error> {
     let a = ctx.a;
     let conn = ctx.conn;
     let (count, total_m, longest_m, hm_6w): (i64, f64, f64, f64) = conn.query_row(
@@ -263,9 +267,8 @@ fn evaluate_run(ctx: &Ctx, b: &mut Bewertung) -> Result<Teil, sportpult_core::ru
         params![ctx.von(42), ctx.bis],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
     )?;
-    let km = a.distance_m.unwrap_or(0.0) / 1000.0;
+    let strecke = a.distance_m.unwrap_or(0.0);
     let pace_s = pace_s_per_km(a.duration_s, a.distance_m);
-    let pace_txt = pace_s.map(mmss).unwrap_or_else(|| "-".to_string());
     // Laengster Lauf nur, wenn er alle anderen der 6 Wochen uebertrifft (kein Gleichstand).
     let longest_other: f64 = conn.query_row(
         "SELECT COALESCE(MAX(distance_m), 0) FROM activity
@@ -273,27 +276,62 @@ fn evaluate_run(ctx: &Ctx, b: &mut Bewertung) -> Result<Teil, sportpult_core::ru
         params![ctx.von(42), ctx.bis, a.id],
         |r| r.get(0),
     )?;
-    let is_longest = a.distance_m.map(|d| d > longest_other).unwrap_or(false);
 
-    let mut kopf = format!(
-        "Lauf ueber {} km in {} min (Schnitt {} min/km), {} Hoehenmeter.",
-        de1(km),
-        de0(a.duration_s / 60.0),
-        pace_txt,
-        de0(a.elevation_gain_m.unwrap_or(0.0))
-    );
-    if let Some(hr) = a.avg_heart_rate {
-        kopf.push_str(&format!(" Puls im Schnitt {}.", hr));
+    let mut kopf = format!("Du bist {} in {} gelaufen", km(strecke), dauer(a.duration_s));
+    if let Some(p) = pace_s {
+        kopf += &format!(", im Schnitt {} pro km", mmss(p));
     }
-    kopf.push_str(&format!(
-        " In den letzten 6 Wochen {} Laeufe mit {} km gesamt.",
-        count,
-        de1(total_m / 1000.0)
-    ));
+    if let Some(h) = a.elevation_gain_m.filter(|h| *h >= 20.0) {
+        kopf += &format!(", mit {} Höhenmetern", de(h, 0));
+    }
+    kopf += ".";
+    kopf += &ctx.puls_satz();
+
+    // Schnellste Abschnitte dieses Laufs gegen die letzten zwoelf Monate
+    let mut neue_best = Vec::new();
+    for (name, wert, vorher) in bestleistungen::vergleich_lauf(conn, a.id, &a.start_time, &ctx.von(BEST_TAGE))? {
+        if let Some(v) = vorher.filter(|v| wert < *v) {
+            neue_best.push(format!("{name} in {} (bisher {})", zeit(wert), zeit(v)));
+        }
+    }
+    if !neue_best.is_empty() {
+        b.gut(Bezug::Allgemein, "Allgemein", format!("Deine schnellste Zeit der letzten zwölf Monate: {}.", und(&neue_best)), None);
+    }
 
     // Allgemein: laengster Lauf (reine Einordnung)
-    if is_longest && count > 1 {
-        b.gut(Bezug::Allgemein, "Allgemein", format!("Laengster Lauf der letzten 6 Wochen ({} km).", de1(km)), None);
+    if strecke > longest_other && count > 1 {
+        b.gut(Bezug::Allgemein, "Allgemein", format!("Mit {} war das dein längster Lauf der letzten sechs Wochen.", km(strecke)), None);
+    }
+
+    // Tempo bei gleichem Puls gegen die letzten zwoelf Wochen
+    let je_schlag = |von: &str, bis: &str, nur: Option<i64>| -> Result<Vec<f64>, Error> {
+        conn.prepare(
+            "SELECT d.m_je_schlag FROM activity a
+             JOIN activity_source_link l ON l.activity_id = a.id
+             JOIN datei_auswertung d ON d.source = l.source AND d.external_id = l.external_id
+             WHERE a.sport_type = 'running' AND a.start_time >= ?1 AND a.start_time < ?2 AND (?3 IS NULL OR a.id = ?3)
+               AND d.m_je_schlag IS NOT NULL AND a.duration_s >= 1200",
+        )?
+        .query_map(params![von, bis, nur], |r| r.get(0))?
+        .collect()
+    };
+    let effizienz = je_schlag(&a.start_time, &ctx.bis, Some(a.id))?.first().copied();
+    let frueher = je_schlag(&ctx.von(FORM_TAGE), &a.start_time, None)?;
+    if let (Some(e), Some(v), Some(puls)) = (effizienz, median(&frueher).filter(|_| frueher.len() >= 5), a.avg_heart_rate) {
+        // Tempo auf der Ebene beim Puls von heute
+        let tempo = |je: f64| 1000.0 / (je * puls as f64 / 60.0);
+        if e >= v * (1.0 + AUSDAUER_PLUS) {
+            b.gut(
+                Bezug::Allgemein,
+                "Allgemein",
+                format!(
+                    "Bei gleichem Puls warst du schneller als sonst: Bei Puls {puls} entspricht das heute {} pro km auf ebener Strecke, in den letzten zwölf Wochen waren es im Mittel {}.",
+                    mmss(tempo(e)),
+                    mmss(tempo(v))
+                ),
+                None,
+            );
+        }
     }
 
     // Allgemein: Umfangssprung (letzte 14 Tage gegen die 14 Tage davor) [Nielsen 2014]
@@ -301,62 +339,64 @@ fn evaluate_run(ctx: &Ctx, b: &mut Bewertung) -> Result<Teil, sportpult_core::ru
     let km_vor = ctx.lauf_km(&ctx.von(28), &ctx.von(14))?;
     let steigerung = if km_vor >= UMFANG_MIN_BASIS_KM { Some(km_2w / km_vor - 1.0) } else { None };
     if let Some(st) = steigerung {
+        let vergleich = format!("In den letzten zwei Wochen bist du {} km gelaufen, {} % mehr als in den zwei Wochen davor ({} km).", de(km_2w, 1), de(st * 100.0, 0), de(km_vor, 1));
         if st > UMFANG_WARNSCHWELLE {
             b.besser(
                 Bezug::Allgemein,
                 "Allgemein",
-                format!(
-                    "Laufumfang der letzten 2 Wochen {} km, {} % mehr als die 2 Wochen davor ({} km). Mehr als 30 % in 2 Wochen ging in Studien mit mehr Laufverletzungen einher; die naechsten Tage nicht weiter steigern.",
-                    de1(km_2w),
-                    de0(st * 100.0),
-                    de1(km_vor)
-                ),
+                format!("{vergleich} In Studien gab es mehr Laufverletzungen, wenn der Umfang in zwei Wochen um mehr als 30 % stieg. Steigere in den nächsten Tagen nicht weiter."),
                 Some("Nielsen 2014"),
             );
-        } else if st > 0.0 {
+        } else if st >= 0.05 {
             b.gut(
                 Bezug::Allgemein,
                 "Allgemein",
-                format!(
-                    "Umfang gesteigert ({} km in 2 Wochen, +{} %), unter der Warnschwelle von 30 %.",
-                    de1(km_2w),
-                    de0(st * 100.0)
-                ),
+                format!("{vergleich} Das ist eine Steigerung mit Augenmaß."),
                 Some("Nielsen 2014"),
             );
         }
     }
 
     let mut basis = json!({
-        "distance_km": de1(km),
+        "distance_km": de(strecke / 1000.0, 1),
         "duration_s": a.duration_s,
-        "pace_min_per_km": pace_txt,
+        "pace_min_per_km": pace_s.map(mmss).unwrap_or_else(|| "-".to_string()),
         "pace_s_per_km": pace_s.map(|p| p.round()),
         "elevation_m": a.elevation_gain_m,
         "avg_hr": a.avg_heart_rate,
         "runs_last_6_weeks": count,
-        "total_km_last_6_weeks": de1(total_m / 1000.0),
-        "longest_km_last_6_weeks": de1(longest_m / 1000.0),
+        "total_km_last_6_weeks": de(total_m / 1000.0, 1),
+        "longest_km_last_6_weeks": de(longest_m / 1000.0, 1),
         "elevation_m_last_6_weeks": hm_6w,
-        "km_last_2_weeks": de1(km_2w),
-        "km_2_weeks_before": de1(km_vor),
+        "km_last_2_weeks": de(km_2w, 1),
+        "km_2_weeks_before": de(km_vor, 1),
         "volume_change_pct": steigerung.map(|s| (s * 100.0).round()),
     });
 
     // Saisonziel mit Zielzeit: Anteil Laufzeit schneller als Zielpace (4 Wochen).
     // Schneller als Wettkampf-Pace ist sicher nicht locker; ist dieser Anteil
-    // groesser als 30 %, liegt die Verteilung ausserhalb von 70-90 % locker [Stoeggl 2015].
+    // groesser als 30 %, liegt die Verteilung ausserhalb von 70-90 % locker [Stöggl 2015].
     if let Some(s) = ctx.ziele.saison.as_ref().filter(|s| s.ist_sportart("running")) {
-        let label = ctx.saison_label(s);
         if let Some(zp) = s.zielpace_s_per_km() {
             if let Some(p) = pace_s {
+                // Reine Rechnung: ohne Planbezug ist nicht bekannt, ob die
+                // Einheit locker oder schnell sein sollte.
                 let diff = p - zp;
-                ctx_hinweis_pace(b, p, zp, diff);
+                b.hinweis(if diff.abs() < 1.0 {
+                    format!("Dein Tempo entsprach genau dem Zieltempo von {} pro km.", mmss(zp))
+                } else {
+                    format!(
+                        "Dein Tempo lag {} Sekunden pro km {} dem Zieltempo von {}.",
+                        de(diff.abs(), 0),
+                        if diff > 0.0 { "über" } else { "unter" },
+                        mmss(zp)
+                    )
+                });
             }
             let (zeit_ges, zeit_hart): (f64, f64) = conn.query_row(
-                "SELECT COALESCE(SUM(duration_s), 0),
-                        COALESCE(SUM(CASE WHEN duration_s / (distance_m / 1000.0) < ?3 THEN duration_s ELSE 0 END), 0)
-                 FROM activity WHERE sport_type = 'running' AND distance_m > 0 AND start_time > ?1 AND start_time < ?2",
+                "SELECT COALESCE(SUM(zeit_s), 0),
+                        COALESCE(SUM(CASE WHEN zeit_s / (distance_m / 1000.0) < ?3 THEN zeit_s ELSE 0 END), 0)
+                 FROM einheit WHERE sport_type = 'running' AND distance_m > 0 AND start_time > ?1 AND start_time < ?2",
                 params![ctx.von(28), ctx.bis, zp],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )?;
@@ -366,23 +406,27 @@ fn evaluate_run(ctx: &Ctx, b: &mut Bewertung) -> Result<Teil, sportpult_core::ru
                 if anteil > HART_ANTEIL_MAX {
                     b.besser(
                         Bezug::Saisonziel,
-                        &label,
+                        &s.title,
                         format!(
-                            "{} % deiner Laufzeit der letzten 4 Wochen war schneller als die Zielpace {} min/km. Bei Ausdauersportlern sind 70-90 % locker ueblich; mehr Laeufe ruhig laufen.",
-                            de0(anteil * 100.0),
+                            "In den letzten vier Wochen war {} % deiner Laufzeit schneller als dein Zieltempo von {} pro km. Ausdauersportler trainieren üblicherweise 70 bis 90 % der Zeit locker. Lauf also mehr Einheiten so ruhig, dass du dich dabei unterhalten kannst.",
+                            de(anteil * 100.0, 0),
                             mmss(zp)
                         ),
-                        Some("Stoeggl 2015"),
+                        Some("Stöggl 2015"),
                     );
                 } else {
                     b.gut(
                         Bezug::Saisonziel,
-                        &label,
-                        format!(
-                            "Nur {} % der Laufzeit der letzten 4 Wochen war schneller als die Zielpace, der Grossteil also nicht hart.",
-                            de0(anteil * 100.0)
-                        ),
-                        Some("Stoeggl 2015"),
+                        &s.title,
+                        if anteil < 0.005 {
+                            "Du hältst dein Training ruhig: In den letzten vier Wochen war kein Lauf schneller als dein Zieltempo.".to_string()
+                        } else {
+                            format!(
+                                "Du hältst dein Training überwiegend ruhig: Nur {} % der Laufzeit der letzten vier Wochen waren schneller als dein Zieltempo.",
+                                de(anteil * 100.0, 0)
+                            )
+                        },
+                        Some("Stöggl 2015"),
                     );
                 }
                 if let Value::Object(m) = &mut basis {
@@ -392,150 +436,141 @@ fn evaluate_run(ctx: &Ctx, b: &mut Bewertung) -> Result<Teil, sportpult_core::ru
         }
     }
 
-    // Dauerhafte Richtung (z. B. Trailrunning): Hoehenmeter und lange Laeufe
-    // als Beobachtung. Waehrend eines Lauf-Saisonziels hat dieses Vorrang.
+    // Dauerhafte Richtung (z. B. Trailrunning): Hoehenmeter als Beobachtung.
     for r in ctx.ziele.richtungen_fuer("running") {
-        let saison_lauf = ctx.ziele.saison.as_ref().map(|s| s.ist_sportart("running")).unwrap_or(false);
-        let mut t = format!(
-            "{}: {} Hoehenmeter heute, {} in 6 Wochen.",
-            r.title,
-            de0(a.elevation_gain_m.unwrap_or(0.0)),
-            de0(hm_6w)
-        );
-        if saison_lauf {
-            t.push_str(" Bis zum Saisonziel steht es im Vordergrund; die Richtung laeuft mit.");
+        if hm_6w > 0.0 {
+            b.hinweis(format!(
+                "Für {} zählen auch die Höhenmeter: heute {}, in den letzten sechs Wochen zusammen {}.",
+                r.title,
+                de(a.elevation_gain_m.unwrap_or(0.0), 0),
+                de(hm_6w, 0)
+            ));
         }
-        b.hinweis(t);
     }
 
     Ok(("run".to_string(), kopf, basis))
 }
 
-/// Pace gegen Zielpace als reine Rechnung (keine Wertung: ohne Planbezug ist
-/// nicht bekannt, ob die Einheit locker oder schnell sein sollte).
-fn ctx_hinweis_pace(b: &mut Bewertung, pace: f64, zielpace: f64, diff: f64) {
-    let rel = if diff.abs() < 1.0 {
-        "genau Zielpace".to_string()
-    } else if diff > 0.0 {
-        format!("{} s/km langsamer als die Zielpace {}", de0(diff), mmss(zielpace))
-    } else {
-        format!("{} s/km schneller als die Zielpace {}", de0(-diff), mmss(zielpace))
-    };
-    b.hinweis(format!("Pace {} min/km, {}.", mmss(pace), rel));
+pub(crate) fn median(w: &[f64]) -> Option<f64> {
+    let mut w: Vec<f64> = w.iter().copied().filter(|x| x.is_finite()).collect();
+    w.sort_by(f64::total_cmp);
+    let n = w.len();
+    (n > 0).then(|| if n % 2 == 1 { w[n / 2] } else { (w[n / 2 - 1] + w[n / 2]) / 2.0 })
 }
 
-fn evaluate_strength(ctx: &Ctx, b: &mut Bewertung) -> Result<Teil, sportpult_core::rusqlite::Error> {
+/// Bester Satz: (geschaetzte Maximalkraft, Gewicht, Wiederholungen).
+pub(crate) type Bestsatz = (f64, f64, i64);
+
+pub(crate) fn bester_satz<'x>(saetze: impl Iterator<Item = (Option<f64>, Option<i64>)> + 'x) -> Option<Bestsatz> {
+    saetze
+        .filter_map(|(kg, wdh)| {
+            let (kg, wdh) = (kg?, wdh?);
+            Some((e1rm_epley(kg, wdh)?, kg, wdh))
+        })
+        .fold(None, |best: Option<Bestsatz>, x| if best.map_or(true, |b| x.0 > b.0) { Some(x) } else { best })
+}
+
+pub(crate) fn satz_text(s: &Bestsatz) -> String {
+    format!("{} kg × {}", kurz(s.1), s.2)
+}
+
+fn evaluate_strength(ctx: &Ctx, b: &mut Bewertung) -> Result<Teil, Error> {
     let a = ctx.a;
     let conn = ctx.conn;
-    // Saetze dieser Einheit
+    type Satz = (Option<i64>, Option<String>, Option<i64>, Option<f64>);
     let mut stmt = conn.prepare(
-        "SELECT s.exercise_id, COALESCE(e.canonical_name, 'unbekannt'), s.reps, s.weight_kg
+        "SELECT s.exercise_id, e.canonical_name, s.reps, s.weight_kg
          FROM strength_set s LEFT JOIN exercise e ON e.id = s.exercise_id
-         WHERE s.activity_id = ?1 ORDER BY s.exercise_id, s.set_number",
+         WHERE s.activity_id = ?1 ORDER BY s.set_number, s.id",
     )?;
-    let saetze: Vec<(Option<i64>, String, Option<i64>, Option<f64>)> = stmt
+    let saetze: Vec<Satz> = stmt
         .query_map(params![a.id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
         .collect::<Result<_, _>>()?;
-    let total_volume: f64 = saetze
-        .iter()
-        .map(|s| s.2.unwrap_or(0) as f64 * s.3.unwrap_or(0.0))
-        .sum();
+    let total_volume: f64 = saetze.iter().map(|s| s.2.unwrap_or(0) as f64 * s.3.unwrap_or(0.0)).sum();
 
     // Uebungen in Reihenfolge des ersten Auftretens
-    let mut uebungen: Vec<(Option<i64>, String)> = Vec::new();
+    let mut uebungen: Vec<(i64, String)> = Vec::new();
     for s in &saetze {
-        if !uebungen.iter().any(|u| u.0 == s.0) {
-            uebungen.push((s.0, s.1.clone()));
+        if let (Some(id), Some(name)) = (s.0, &s.1) {
+            if !uebungen.iter().any(|u| u.0 == id) {
+                uebungen.push((id, name.clone()));
+            }
         }
     }
 
-    let mut ex_json = Vec::new();
-    for (ex_id, name) in &uebungen {
-        let eigene: Vec<&(Option<i64>, String, Option<i64>, Option<f64>)> = saetze.iter().filter(|s| s.0 == *ex_id).collect();
-        let e1rm = eigene
-            .iter()
-            .filter_map(|s| e1rm_epley(s.3.unwrap_or(0.0), s.2.unwrap_or(0)))
-            .fold(None, |acc: Option<f64>, x| Some(acc.map_or(x, |m| m.max(x))));
-        let max_wdh_ohne_gewicht = eigene
-            .iter()
-            .filter(|s| s.3.unwrap_or(0.0) <= 0.0)
-            .filter_map(|s| s.2)
-            .max();
-        // Bisherige Bestwerte derselben Uebung vor dieser Einheit
-        let (prev_e1rm, prev_wdh) = match ex_id {
-            Some(id) => {
-                let mut st = conn.prepare(
-                    "SELECT s.reps, s.weight_kg FROM strength_set s JOIN activity ac ON ac.id = s.activity_id
-                     WHERE s.exercise_id = ?1 AND s.activity_id != ?2 AND ac.start_time < ?3",
-                )?;
-                let alt: Vec<(Option<i64>, Option<f64>)> = st
-                    .query_map(params![id, a.id, a.start_time], |r| Ok((r.get(0)?, r.get(1)?)))?
-                    .collect::<Result<_, _>>()?;
-                let pe = alt
-                    .iter()
-                    .filter_map(|s| e1rm_epley(s.1.unwrap_or(0.0), s.0.unwrap_or(0)))
-                    .fold(None, |acc: Option<f64>, x| Some(acc.map_or(x, |m| m.max(x))));
-                let pw = alt.iter().filter(|s| s.1.unwrap_or(0.0) <= 0.0).filter_map(|s| s.0).max();
-                (pe, pw)
+    // Fruehere Saetze einer Uebung mit Alter in Tagen, hoechstens ein Jahr
+    let mut alt_stmt = conn.prepare(
+        "SELECT s.reps, s.weight_kg, julianday(?3) - julianday(ac.start_time) FROM strength_set s JOIN activity ac ON ac.id = s.activity_id
+         WHERE s.exercise_id = ?1 AND s.activity_id != ?2 AND ac.start_time < ?3 AND ac.start_time >= ?4",
+    )?;
+    let (mut auf_stand, mut neu, mut ex_json) = (Vec::new(), Vec::new(), Vec::new());
+    for (id, name) in &uebungen {
+        let eigene: Vec<&Satz> = saetze.iter().filter(|s| s.0 == Some(*id)).collect();
+        let alt: Vec<(Option<i64>, Option<f64>, f64)> = alt_stmt
+            .query_map(params![id, a.id, a.start_time, ctx.von(BEST_TAGE)], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<Result<_, _>>()?;
+        let heute = bester_satz(eigene.iter().map(|s| (s.3, s.2)));
+        let jahr = bester_satz(alt.iter().map(|s| (s.1, s.0)));
+        let form = bester_satz(alt.iter().filter(|s| s.2 <= FORM_TAGE as f64).map(|s| (s.1, s.0)));
+        match (heute, form, jahr) {
+            (Some(h), _, Some(j)) if h.0 > j.0 + 0.05 => b.gut(
+                Bezug::Allgemein,
+                "Allgemein",
+                format!("{name}: {} war dein stärkster Satz seit mindestens zwölf Monaten. Bisher waren es {}.", satz_text(&h), satz_text(&j)),
+                Some("LeSuer 1997"),
+            ),
+            (Some(h), Some(f), _) if h.0 < f.0 * LEICHTER => b.hinweis(format!(
+                "{name}: Heute warst du leichter unterwegs als zuletzt, dein stärkster Satz war {} nach {} in den letzten zwölf Wochen. Als leichter Tag ist das völlig in Ordnung.",
+                satz_text(&h),
+                satz_text(&f)
+            )),
+            (Some(_), Some(_), _) => auf_stand.push(name.clone()),
+            (Some(h), None, Some(_)) => {
+                let tage = alt.iter().map(|s| s.2).fold(f64::MAX, f64::min) as i64;
+                b.hinweis(format!("{name}: Wieder dabei, das letzte Mal war {}. Dein neuer Ausgangswert ist {}.", vor(tage), satz_text(&h)));
             }
-            None => (None, None),
-        };
-        if let (Some(now_v), Some(prev)) = (e1rm, prev_e1rm) {
-            if now_v > prev + 0.05 {
-                b.gut(
-                    Bezug::Allgemein,
-                    "Allgemein",
-                    format!("Neuer Bestwert {}: geschaetztes 1RM {} kg (vorher {} kg).", name, de1(now_v), de1(prev)),
-                    Some("LeSuer 1997"),
-                );
-            } else {
-                b.hinweis(format!("{}: geschaetztes 1RM {} kg, Bestwert bisher {} kg.", name, de1(now_v), de1(prev)));
-            }
+            _ => {}
         }
-        if let (Some(w), Some(pw)) = (max_wdh_ohne_gewicht, prev_wdh) {
-            if w > pw {
+        // Ohne Zusatzgewicht zaehlen die Wiederholungen
+        let max_wdh = |s: &mut dyn Iterator<Item = (Option<i64>, Option<f64>)>| s.filter(|s| s.1.unwrap_or(0.0) <= 0.0).filter_map(|s| s.0).max();
+        let wdh = max_wdh(&mut eigene.iter().map(|s| (s.2, s.3)));
+        let wdh_alt = max_wdh(&mut alt.iter().map(|s| (s.0, s.1)));
+        if let (Some(w), Some(v), None) = (wdh, wdh_alt, heute) {
+            if w > v {
                 b.gut(
                     Bezug::Allgemein,
                     "Allgemein",
-                    format!("Neuer Wiederholungs-Bestwert {}: {} (vorher {}).", name, w, pw),
+                    format!("{name}: {w} Wiederholungen am Stück ohne Zusatzgewicht hast du in den letzten zwölf Monaten nicht geschafft, bisher waren es {v}."),
                     None,
                 );
             }
         }
+        if alt.is_empty() {
+            neu.push(name.clone());
+        }
         ex_json.push(json!({
             "name": name,
             "sets": eigene.len(),
-            "volume_kg": de1(eigene.iter().map(|s| s.2.unwrap_or(0) as f64 * s.3.unwrap_or(0.0)).sum::<f64>()),
+            "volume_kg": de(eigene.iter().map(|s| s.2.unwrap_or(0) as f64 * s.3.unwrap_or(0.0)).sum::<f64>(), 1),
             "top_weight_kg": eigene.iter().filter_map(|s| s.3).fold(None, |acc: Option<f64>, x| Some(acc.map_or(x, |m| m.max(x)))),
-            "e1rm_kg": e1rm.map(|v| (v * 10.0).round() / 10.0),
-            "e1rm_best_before_kg": prev_e1rm.map(|v| (v * 10.0).round() / 10.0),
+            "e1rm_kg": heute.map(|v| (v.0 * 10.0).round() / 10.0),
+            "e1rm_best_12_weeks_kg": form.map(|v| (v.0 * 10.0).round() / 10.0),
+            "e1rm_best_12_months_kg": jahr.map(|v| (v.0 * 10.0).round() / 10.0),
         }));
+    }
+    if !auf_stand.is_empty() {
+        b.gut(Bezug::Allgemein, "Allgemein", format!("Auf dem Niveau der letzten zwölf Wochen: {}.", und(&auf_stand)), None);
+    }
+    if !neu.is_empty() && neu.len() < uebungen.len() {
+        b.hinweis(format!("Neu oder seit über einem Jahr nicht gemacht: {}. Ab jetzt hast du dafür einen Vergleichswert.", und(&neu)));
     }
 
     // Saetze je Muskelgruppe in den letzten 7 Tagen (aus exercise.muscle_groups).
     // Nur gezaehlt, nicht bewertet: eine belegte Zielmenge haengt vom Plan ab.
-    let mut st = conn.prepare(
-        "SELECT e.muscle_groups FROM strength_set s JOIN activity ac ON ac.id = s.activity_id
-         JOIN exercise e ON e.id = s.exercise_id
-         WHERE ac.start_time >= ?1 AND ac.start_time < ?2 AND COALESCE(s.reps, 0) > 0",
-    )?;
-    let gruppen_roh: Vec<String> = st
-        .query_map(params![ctx.von(7), ctx.bis], |r| r.get(0))?
-        .collect::<Result<_, _>>()?;
-    let mut gruppen: Vec<(String, i64)> = Vec::new();
-    for g in gruppen_roh {
-        let liste: Vec<String> = serde_json::from_str(&g).unwrap_or_default();
-        for m in liste {
-            match gruppen.iter_mut().find(|x| x.0 == m) {
-                Some(x) => x.1 += 1,
-                None => gruppen.push((m, 1)),
-            }
-        }
-    }
-    gruppen.sort_by(|x, y| y.1.cmp(&x.1).then(x.0.cmp(&y.0)));
+    let gruppen = saetze_je_gruppe(conn, &ctx.von(7), &ctx.bis)?;
     if !gruppen.is_empty() {
         b.hinweis(format!(
-            "Saetze je Muskelgruppe (7 Tage): {}.",
+            "Sätze je Muskelgruppe in den letzten sieben Tagen: {}.",
             gruppen.iter().map(|g| format!("{} {}", g.0, g.1)).collect::<Vec<_>>().join(", ")
         ));
     }
@@ -553,25 +588,29 @@ fn evaluate_strength(ctx: &Ctx, b: &mut Bewertung) -> Result<Teil, sportpult_cor
         .map(|t| (ctx.start - t.with_timezone(&Utc)).num_days())
         .unwrap_or(-1);
 
-    let mut kopf = format!(
-        "Kraft-Einheit mit {} Uebungen und {} Saetzen, Gesamtvolumen {} kg.",
-        uebungen.len(),
-        saetze.len(),
-        de1(total_volume)
-    );
-    if days_since >= 0 {
-        kopf.push_str(&format!(" Letzte Kraft-Einheit vor {} Tagen.", days_since));
+    let mut kopf = format!("Du hast {} Kraft trainiert", dauer(a.duration_s));
+    if !saetze.is_empty() {
+        let n = uebungen.len();
+        kopf += &match n {
+            0 => format!(", {} Sätze", saetze.len()),
+            1 => format!(", {} Sätze einer Übung", saetze.len()),
+            _ => format!(", {} Sätze aus {n} Übungen", saetze.len()),
+        };
+    }
+    kopf += ".";
+    if total_volume > 0.0 {
+        kopf += &format!(" Zusammen hast du {} kg bewegt.", de(total_volume, 0));
     }
 
     // Saisonziel Ausdauer: Kraft parallel hilft [Berryman 2018]
-    if let Some(s) = ctx.ziele.saison.as_ref() {
+    if let Some(s) = ctx.ziele.saison.as_ref().filter(|s| s.sport_type.as_deref() != Some("strength")) {
         let n = ctx.anzahl(&["strength"], 28)?;
         b.gut(
             Bezug::Saisonziel,
-            &ctx.saison_label(s),
+            &s.title,
             format!(
-                "Kraft parallel zum Ausdauertraining ({} Einheiten in 4 Wochen): verbessert die Ausdauerleistung moderat, Maximalkraft am staerksten.",
-                n
+                "Krafttraining neben dem Ausdauertraining verbessert auch die Ausdauerleistung etwas, schweres Training am meisten. In den letzten vier Wochen waren es {}.",
+                if n == 1 { "eine Einheit".to_string() } else { format!("{n} Einheiten") }
             ),
             Some("Berryman 2018"),
         );
@@ -580,7 +619,7 @@ fn evaluate_strength(ctx: &Ctx, b: &mut Bewertung) -> Result<Teil, sportpult_cor
     let basis = json!({
         "exercises": ex_json,
         "sets": saetze.len(),
-        "total_volume_kg": de1(total_volume),
+        "total_volume_kg": de(total_volume, 1),
         "days_since_last_strength": days_since,
         "duration_s": a.duration_s,
         "sets_per_muscle_group_7d": gruppen.iter().map(|g| json!({"group": g.0, "sets": g.1})).collect::<Vec<_>>(),
@@ -588,50 +627,89 @@ fn evaluate_strength(ctx: &Ctx, b: &mut Bewertung) -> Result<Teil, sportpult_cor
     Ok(("strength".to_string(), kopf, basis))
 }
 
-fn evaluate_erg(ctx: &Ctx, b: &mut Bewertung) -> Result<Teil, sportpult_core::rusqlite::Error> {
+/// Saetze je Muskelgruppe zwischen zwei Zeitpunkten, haeufigste zuerst.
+pub(crate) fn saetze_je_gruppe(conn: &Connection, von: &str, bis: &str) -> Result<Vec<(String, i64)>, Error> {
+    let mut st = conn.prepare(
+        "SELECT e.muscle_groups FROM strength_set s JOIN activity ac ON ac.id = s.activity_id
+         JOIN exercise e ON e.id = s.exercise_id
+         WHERE ac.start_time >= ?1 AND ac.start_time < ?2 AND COALESCE(s.reps, 0) > 0",
+    )?;
+    let roh: Vec<String> = st.query_map(params![von, bis], |r| r.get(0))?.collect::<Result<_, _>>()?;
+    let mut gruppen: Vec<(String, i64)> = Vec::new();
+    for g in roh {
+        for m in serde_json::from_str::<Vec<String>>(&g).unwrap_or_default() {
+            match gruppen.iter_mut().find(|x| x.0 == m) {
+                Some(x) => x.1 += 1,
+                None => gruppen.push((m, 1)),
+            }
+        }
+    }
+    gruppen.sort_by(|x, y| y.1.cmp(&x.1).then(x.0.cmp(&y.0)));
+    Ok(gruppen)
+}
+
+fn evaluate_erg(ctx: &Ctx, b: &mut Bewertung) -> Result<Teil, Error> {
     let a = ctx.a;
     let conn = ctx.conn;
-    let erg: Option<(Option<f64>, Option<f64>, Option<f64>, Option<i64>, Option<f64>, Option<f64>, Option<f64>, Option<f64>)> = conn
+    #[derive(Default)]
+    struct Erg {
+        split: Option<f64>,
+        watt: Option<f64>,
+        drag: Option<f64>,
+        zuege: Option<i64>,
+        spm: Option<f64>,
+        laenge: Option<f64>,
+        kraft: Option<f64>,
+        peak_pos: Option<f64>,
+    }
+    let erg = conn
         .query_row(
             "SELECT split_500m_s, avg_power_w, drag_factor, stroke_count, stroke_rate_avg,
                     stroke_length_cm, peak_force_n, peak_force_position_pct
              FROM erg_detail WHERE activity_id = ?1",
             params![a.id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?)),
+            |r| {
+                Ok(Erg {
+                    split: r.get(0)?,
+                    watt: r.get(1)?,
+                    drag: r.get(2)?,
+                    zuege: r.get(3)?,
+                    spm: r.get(4)?,
+                    laenge: r.get(5)?,
+                    kraft: r.get(6)?,
+                    peak_pos: r.get(7)?,
+                })
+            },
         )
-        .optional()?;
-    // Historie: nur vergleichbare Erg-Einheiten (docs/sportwissen.md E6):
-    // Dauer +-20 %, Schlagzahl +-2/min und Drag +-10 (die beiden letzten nur,
-    // wenn beide Werte vorliegen). Hoechstens 4.
-    let rate_now: Option<f64> = erg.as_ref().and_then(|e| e.4);
-    let drag_now: Option<f64> = erg.as_ref().and_then(|e| e.2);
+        .optional()?
+        .unwrap_or_default();
+    // Historie: nur vergleichbare Einheiten der letzten zwoelf Wochen
+    // (docs/sportwissen.md E6): Dauer +-20 %, Schlagzahl +-2/min und Drag +-10
+    // (die beiden letzten nur, wenn beide Werte vorliegen). Hoechstens 4.
     let mut stmt = conn.prepare(
-        "SELECT e.split_500m_s, e.avg_power_w, e.peak_force_n FROM erg_detail e JOIN activity ac ON ac.id = e.activity_id
-         WHERE ac.sport_type = 'rowing' AND ac.start_time < ?1 AND e.split_500m_s IS NOT NULL
-           AND ac.duration_s BETWEEN ?2 * 0.8 AND ?2 * 1.2
+        "SELECT e.split_500m_s, e.avg_power_w, e.peak_force_n FROM erg_detail e JOIN einheit ac ON ac.id = e.activity_id
+         WHERE ac.sport_type = 'rowing' AND ac.start_time < ?1 AND ac.start_time >= ?5 AND e.split_500m_s IS NOT NULL
+           AND ac.zeit_s BETWEEN ?2 * 0.8 AND ?2 * 1.2
            AND (?3 IS NULL OR e.stroke_rate_avg IS NULL OR ABS(e.stroke_rate_avg - ?3) <= 2)
            AND (?4 IS NULL OR e.drag_factor IS NULL OR ABS(e.drag_factor - ?4) <= 10)
          ORDER BY ac.start_time DESC LIMIT 4",
     )?;
     let hist: Vec<(f64, Option<f64>, Option<f64>)> = stmt
-        .query_map(params![a.start_time, a.duration_s, rate_now, drag_now], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .query_map(params![a.start_time, a.duration_s, erg.spm, erg.drag, ctx.von(FORM_TAGE)], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
         .collect::<Result<_, _>>()?;
     let paces: Vec<f64> = conn
         .prepare("SELECT value FROM activity_samples WHERE activity_id = ?1 AND field = 'erg_pace_s500' ORDER BY seq")?
         .query_map(params![a.id], |r| r.get(0))?
         .collect::<Result<_, _>>()?;
-    let pace_sd = if paces.len() >= 20 {
+    let pace_sd = (paces.len() >= 20).then(|| {
         let m = paces.iter().sum::<f64>() / paces.len() as f64;
-        Some((paces.iter().map(|p| (p - m) * (p - m)).sum::<f64>() / paces.len() as f64).sqrt())
-    } else {
-        None
-    };
-    let dist_km = a.distance_m.unwrap_or(0.0) / 1000.0;
+        (paces.iter().map(|p| (p - m) * (p - m)).sum::<f64>() / paces.len() as f64).sqrt()
+    });
     // Arbeit pro Schlag (J) = Watt x 60 / Schlagzahl (docs/sportwissen.md)
-    let joule_pro_schlag = erg.as_ref().and_then(|e| match (e.1, e.4) {
+    let joule_pro_schlag = match (erg.watt, erg.spm) {
         (Some(w), Some(spm)) if spm > 0.0 => Some(w * 60.0 / spm),
         _ => None,
-    });
+    };
     let basis = json!({
         "avg_heart_rate": a.avg_heart_rate,
         "stroke_paces_n": paces.len(),
@@ -639,138 +717,98 @@ fn evaluate_erg(ctx: &Ctx, b: &mut Bewertung) -> Result<Teil, sportpult_core::ru
         // Zuglaenge/Kraft/Peak-Position liefert das Concept2-Logbook nicht;
         // Quelle ist erst eine spaetere PM5-Bluetooth-Anbindung.
         "technik_quelle": "nur PM5-Bluetooth",
-        "distance_km": de1(dist_km),
+        "distance_km": de(a.distance_m.unwrap_or(0.0) / 1000.0, 1),
         "duration_s": a.duration_s,
-        "split_500m_s": erg.as_ref().and_then(|e| e.0),
-        "avg_power_w": erg.as_ref().and_then(|e| e.1),
-        "drag_factor": erg.as_ref().and_then(|e| e.2),
-        "stroke_count": erg.as_ref().and_then(|e| e.3),
-        "stroke_length_cm": erg.as_ref().and_then(|e| e.5),
-        "peak_force_n": erg.as_ref().and_then(|e| e.6),
-        "peak_force_position_pct": erg.as_ref().and_then(|e| e.7),
+        "split_500m_s": erg.split,
+        "avg_power_w": erg.watt,
+        "drag_factor": erg.drag,
+        "stroke_count": erg.zuege,
+        "stroke_length_cm": erg.laenge,
+        "peak_force_n": erg.kraft,
+        "peak_force_position_pct": erg.peak_pos,
         "work_per_stroke_j": joule_pro_schlag.map(|j| j.round()),
         "previous_splits_500m_s": hist.iter().map(|h| h.0).collect::<Vec<_>>(),
-        "vergleich": "aehnliche Einheiten: Dauer +-20 %, Schlagzahl +-2, Drag +-10",
+        "vergleich": "ähnliche Einheiten der letzten zwölf Wochen: Dauer ±20 %, Schlagzahl ±2, Drag ±10",
     });
-    let mut v = format!("Erg ueber {} km in {} min.", de1(dist_km), de0(a.duration_s / 60.0));
-    if let Some((split, power, drag, strokes, rate, len_cm, force_n, pos_pct)) = &erg {
-        if let Some(s) = split {
-            v.push_str(&format!(" 500-m-Split {} s.", de1(*s)));
-            if !hist.is_empty() {
-                let prev = hist.iter().map(|h| h.0).sum::<f64>() / hist.len() as f64;
-                let delta = s - prev;
-                if delta.abs() >= 0.5 {
-                    v.push_str(&format!(
-                        " ({} s {} als der Schnitt der letzten {} aehnlichen Einheiten)",
-                        de1(delta.abs()),
-                        if delta < 0.0 { "schneller" } else { "langsamer" },
-                        hist.len()
-                    ));
-                    if delta < 0.0 {
-                        b.gut(
-                            Bezug::Allgemein,
-                            "Allgemein",
-                            format!(
-                                "{} s/500 m schneller als der Schnitt der letzten {} aehnlichen Einheiten.",
-                                de1(-delta),
-                                hist.len()
-                            ),
-                            None,
-                        );
-                    } else {
-                        // Langsamer ist ohne Planbezug kein Fehler (lockere Einheit?).
-                        b.hinweis(format!(
-                            "{} s/500 m langsamer als aehnliche Einheiten; ob das gewollt war, kann Sportpult erst mit Trainingsplan beurteilen.",
-                            de1(delta)
-                        ));
-                    }
-                } else {
-                    v.push_str(&format!(" (wie der Schnitt der letzten {} aehnlichen Einheiten)", hist.len()));
-                }
-            } else {
-                v.push_str(" Keine vergleichbare fruehere Einheit (Dauer +-20 %, Schlagzahl +-2, Drag +-10).");
+
+    let split_text = |s: f64| {
+        let zehntel = (s * 10.0).round();
+        format!("{}:{:04.1}", (zehntel / 600.0) as i64, zehntel % 600.0 / 10.0).replace('.', ",")
+    };
+    let mut kopf = format!("Du bist {} in {} gerudert", km(a.distance_m.unwrap_or(0.0)), dauer(a.duration_s));
+    if let Some(s) = erg.split {
+        kopf += &format!(", im Schnitt {} pro 500 m", split_text(s));
+    }
+    if let Some(r) = erg.spm {
+        kopf += &format!(" bei {} Schlägen pro Minute", de(r, 0));
+    }
+    kopf += ".";
+    kopf += &ctx.puls_satz();
+
+    let n = hist.len();
+    let mittel = |f: &dyn Fn(&(f64, Option<f64>, Option<f64>)) -> Option<f64>| {
+        let w: Vec<f64> = hist.iter().filter_map(f).collect();
+        (!w.is_empty()).then(|| w.iter().sum::<f64>() / w.len() as f64)
+    };
+    if let Some(s) = erg.split {
+        let bezug = if n == 1 { "bei deiner letzten ähnlichen Einheit".to_string() } else { format!("bei deinen letzten {n} ähnlichen Einheiten") };
+        match mittel(&|h| Some(h.0)).map(|p| s - p) {
+            Some(d) if d <= -0.5 => {
+                let watt = match (erg.watt, mittel(&|h| h.1)) {
+                    (Some(w), Some(v)) if w - v >= 1.0 => format!(" Das sind {} Watt nach zuvor {}.", de(w, 0), de(v, 0)),
+                    _ => String::new(),
+                };
+                b.gut(Bezug::Allgemein, "Allgemein", format!("Du warst {} Sekunden pro 500 m schneller als {bezug}.{watt}", de(-d, 1)), None);
             }
-        }
-        if let Some(p) = power {
-            let prev_avg = if hist.is_empty() {
-                None
-            } else {
-                let powers: Vec<f64> = hist.iter().filter_map(|h| h.1).collect();
-                if powers.is_empty() { None } else { Some(powers.iter().sum::<f64>() / powers.len() as f64) }
-            };
-            v.push_str(&format!(" Leistung {} W.", de0(*p)));
-            if let Some(pa) = prev_avg {
-                let delta = p - pa;
-                v.push_str(&format!(" ({} W zur mittleren Leistung der letzten {} aehnlichen Einheiten)", if delta >= 0.0 { format!("+{}", de0(delta)) } else { de0(delta) }, hist.len()));
-            }
-        }
-        if let Some(d) = drag {
-            v.push_str(&format!(" Drag-Faktor {}.", de0(*d)));
-        }
-        if let Some(st) = strokes {
-            v.push_str(&format!(" {} Zuege.", st));
-        }
-        if let Some(r) = rate {
-            v.push_str(&format!(" Schlagfrequenz {}/min.", de0(*r)));
-        }
-        if let Some(j) = joule_pro_schlag {
-            v.push_str(&format!(" Arbeit pro Schlag {} J.", de0(j)));
-        }
-        if let Some(sd) = pace_sd {
-            // Nur Beobachtung, keine Wertung (docs/sportwissen.md E7).
-            v.push_str(&format!(" Pace-Streuung {} s/500 m ueber {} Schlaege.", de1(sd), paces.len()));
-        }
-        if let Some(hr) = a.avg_heart_rate {
-            v.push_str(&format!(" Puls im Schnitt {}.", hr));
-        }
-        // Technikwerte nur aus PM5-Bluetooth, ohne Absolut-Zielbereiche (E2-E4).
-        if let Some(l) = len_cm {
-            v.push_str(&format!(" Zuglaenge {} cm.", de1(*l)));
-        }
-        if let Some(f) = force_n {
-            let prev_force = if hist.is_empty() {
-                None
-            } else {
-                let forces: Vec<f64> = hist.iter().filter_map(|h| h.2).collect();
-                if forces.is_empty() { None } else { Some(forces.iter().sum::<f64>() / forces.len() as f64) }
-            };
-            v.push_str(&format!(" Spitzenkraft {} N.", de0(*f)));
-            if let Some(pf) = prev_force {
-                let delta = f - pf;
-                v.push_str(&format!(" ({} N zur mittleren Spitzenkraft der letzten {} aehnlichen Einheiten)", if delta >= 0.0 { format!("+{}", de0(delta)) } else { de0(delta) }, hist.len()));
-            }
-        }
-        if let Some(p) = pos_pct {
-            v.push_str(&format!(" Peak-Position {} % des Zugs.", de1(*p)));
+            // Langsamer ist ohne Planbezug kein Fehler (lockere Einheit?).
+            Some(d) if d >= 0.5 => b.hinweis(format!(
+                "Du warst {} Sekunden pro 500 m langsamer als {bezug}. War die Einheit locker gedacht, ist das genau richtig.",
+                de(d, 1)
+            )),
+            Some(_) => b.gut(Bezug::Allgemein, "Allgemein", format!("Dein Tempo entsprach dem Niveau der letzten zwölf Wochen, verglichen mit {}.", if n == 1 { "einer ähnlichen Einheit".into() } else { format!("{n} ähnlichen Einheiten") }), None),
+            None => b.hinweis("In den letzten zwölf Wochen gab es keine ähnliche Einheit zum Vergleichen. Verglichen wird nur, was in Dauer, Schlagzahl und Widerstand zusammenpasst."),
         }
     }
-    Ok(("erg".to_string(), v, basis))
+    if let Some(sd) = pace_sd {
+        // Nur Beobachtung, keine Wertung (docs/sportwissen.md E7).
+        b.hinweis(format!("Dein Tempo schwankte von Schlag zu Schlag im Mittel um {} Sekunden pro 500 m.", de(sd, 1)));
+    }
+    // Technikwerte nur aus PM5-Bluetooth, ohne Absolut-Zielbereiche (E2-E4).
+    if let Some(l) = erg.laenge {
+        b.hinweis(format!("Deine Zuglänge lag bei {} cm.", de(l, 0)));
+    }
+    if let Some(f) = erg.kraft {
+        let v = mittel(&|h| h.2).map(|v| format!(", bei ähnlichen Einheiten zuvor bei {}", de(v, 0))).unwrap_or_default();
+        let wo = erg.peak_pos.map(|p| format!(" Sie kam nach {} % des Zugs.", de(p, 0))).unwrap_or_default();
+        b.hinweis(format!("Deine höchste Zugkraft lag bei {} Newton{v}.{wo}", de(f, 0)));
+    }
+    Ok(("erg".to_string(), kopf, basis))
 }
 
-fn evaluate_default(ctx: &Ctx, sport: &str) -> Teil {
+fn evaluate_default(ctx: &Ctx) -> Teil {
     let a = ctx.a;
     let basis = json!({
-        "sport_type": sport,
+        "sport_type": a.sport_type,
         "duration_s": a.duration_s,
         "distance_m": a.distance_m,
         "calories_kcal": a.calories_kcal,
         "avg_hr": a.avg_heart_rate,
     });
-    let mut kopf = format!(
-        "{} ueber {} min{}.",
-        sport,
-        de0(a.duration_s / 60.0),
-        a.distance_m.map(|d| format!(", {} km", de1(d / 1000.0))).unwrap_or_default()
-    );
-    if let Some(hr) = a.avg_heart_rate {
-        kopf.push_str(&format!(" Puls im Schnitt {}.", hr));
+    let mut kopf = format!("{}: {}", sportart::bezeichnung(&a.sport_type, a.source_sport.as_deref()), dauer(a.duration_s));
+    if let Some(d) = a.distance_m.filter(|d| *d > 0.0) {
+        kopf += &format!(", {}", km(d));
+        if a.sport_type == "cycling" && a.duration_s > 0.0 {
+            kopf += &format!(", im Schnitt {} km/h", de(d / a.duration_s * 3.6, 1));
+        }
     }
+    kopf += ".";
+    kopf += &ctx.puls_satz();
     ("default".to_string(), kopf, basis)
 }
 
 /// FIRST-Rahmen fuer Marathons: 3 Laeufe + 2 Cross-Einheiten pro Woche [FIRST].
 /// Bewertet nur den Teil, zu dem die aktuelle Einheit gehoert.
-fn regel_first_struktur(ctx: &Ctx, s: &Saisonziel, b: &mut Bewertung, basis: &mut Value) -> Result<(), sportpult_core::rusqlite::Error> {
+fn regel_first_struktur(ctx: &Ctx, s: &Saisonziel, b: &mut Bewertung, basis: &mut Value) -> Result<(), Error> {
     let sport = ctx.a.sport_type.as_str();
     let ist_lauf = sport == "running";
     let ist_cross = CROSS.contains(&sport);
@@ -780,30 +818,18 @@ fn regel_first_struktur(ctx: &Ctx, s: &Saisonziel, b: &mut Bewertung, basis: &mu
     let wochen = ctx.wochen_basis()?;
     let laeufe = ctx.anzahl(&["running"], 28)? as f64 / wochen;
     let cross = ctx.anzahl(&CROSS, 28)? as f64 / wochen;
-    let label = ctx.saison_label(s);
     if ist_lauf {
+        let satz = format!("In den letzten vier Wochen bist du im Schnitt {} Mal pro Woche gelaufen.", kurz(laeufe));
         if laeufe + 0.05 >= FIRST_LAEUFE {
-            b.gut(Bezug::Saisonziel, &label, format!("Im Schnitt {} Laeufe pro Woche, wie im FIRST-Rahmen (3 Laeufe pro Woche).", de1(laeufe)), Some("FIRST"));
+            b.gut(Bezug::Saisonziel, &s.title, format!("{satz} Drei gezielte Läufe pro Woche reichen im Marathonprogramm FIRST als Grundlage."), Some("FIRST"));
         } else {
-            b.besser(
-                Bezug::Saisonziel,
-                &label,
-                format!("Im Schnitt {} Laeufe pro Woche. Das FIRST-Programm fuer Marathons plant 3 gezielte Laeufe pro Woche.", de1(laeufe)),
-                Some("FIRST"),
-            );
+            b.besser(Bezug::Saisonziel, &s.title, format!("{satz} Das Marathonprogramm FIRST plant drei gezielte Läufe pro Woche."), Some("FIRST"));
         }
-    } else if cross + 0.05 >= FIRST_CROSS {
-        b.gut(
-            Bezug::Saisonziel,
-            &label,
-            format!("Zaehlt als Cross-Training: im Schnitt {} Rad- oder Erg-Einheiten pro Woche, FIRST plant 2.", de1(cross)),
-            Some("FIRST"),
-        );
     } else {
         b.gut(
             Bezug::Saisonziel,
-            &label,
-            format!("Zaehlt als Cross-Training zum Marathon (im Schnitt {} pro Woche, FIRST plant 2 neben 3 Laeufen).", de1(cross)),
+            &s.title,
+            format!("Rudern und Radfahren ergänzen dein Lauftraining: im Schnitt {} Mal pro Woche. Das Marathonprogramm FIRST plant zwei solche Einheiten neben drei Läufen.", kurz(cross)),
             Some("FIRST"),
         );
     }
@@ -818,33 +844,29 @@ fn regel_first_struktur(ctx: &Ctx, s: &Saisonziel, b: &mut Bewertung, basis: &mu
 
 /// Eigener Zeitrahmen (z. B. 4 Tage, 6-8 h pro Woche). Keine Sportregel,
 /// sondern die eigene Vorgabe; meldet sich nur bei Ueberschreitung.
-fn regel_budget(ctx: &Ctx, s: &Saisonziel, b: &mut Bewertung, basis: &mut Value) -> Result<(), sportpult_core::rusqlite::Error> {
+fn regel_budget(ctx: &Ctx, s: &Saisonziel, b: &mut Bewertung, basis: &mut Value) -> Result<(), Error> {
     let Some(budget) = &s.budget else { return Ok(()) };
     let wd = ctx.start.weekday().num_days_from_monday() as i64;
     let montag = (ctx.start - Duration::days(wd)).date_naive().and_hms_opt(0, 0, 0).unwrap().and_utc();
     let (sek, tage): (f64, i64) = ctx.conn.query_row(
-        "SELECT COALESCE(SUM(duration_s), 0), COUNT(DISTINCT substr(start_time, 1, 10)) FROM activity
+        "SELECT COALESCE(SUM(zeit_s), 0), COUNT(DISTINCT substr(start_time, 1, 10)) FROM einheit
          WHERE start_time >= ?1 AND start_time < ?2",
         params![ts(montag), ctx.bis],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
     let stunden = sek / 3600.0;
     let mut zuviel = Vec::new();
-    if let Some(max) = budget.hours_max {
-        if stunden > max {
-            zuviel.push(format!("{} h (Rahmen bis {} h)", de1(stunden), de1(max)));
-        }
+    if let Some(max) = budget.hours_max.filter(|m| stunden > *m) {
+        zuviel.push(format!("{} Stunden trainiert (dein Rahmen: höchstens {})", kurz(stunden), kurz(max)));
     }
-    if let Some(d) = budget.days_per_week {
-        if tage > d as i64 {
-            zuviel.push(format!("{} Trainingstage (Rahmen {})", tage, d));
-        }
+    if let Some(d) = budget.days_per_week.filter(|d| tage > *d as i64) {
+        zuviel.push(format!("an {tage} Tagen (dein Rahmen: {d})"));
     }
     if !zuviel.is_empty() {
         b.besser(
             Bezug::Saisonziel,
             "Dein Wochenrahmen",
-            format!("Diese Woche schon {}. Fuer den Rest der Woche eher Pause oder locker.", zuviel.join(" und ")),
+            format!("Diese Woche hast du schon {}{}. Plane für den Rest der Woche eher Pause oder lockere Einheiten.", zuviel.join(", "), if stunden <= budget.hours_max.unwrap_or(f64::MAX) { " trainiert" } else { "" }),
             None,
         );
     }

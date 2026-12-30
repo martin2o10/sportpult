@@ -521,6 +521,18 @@ fn aufgehen(tx: &Connection, master_id: i64, dublette: i64) -> Result<(), SyncEr
          VALUES (?1, ?2, ?3, ?4, 'merged')",
         params![master_id, version, snap.to_string(), quelle],
     )?;
+    // Hat der Nutzer zu beiden etwas eingetragen, bleibt nichts liegen.
+    tx.execute(
+        "UPDATE aktivitaet_eigen AS e SET
+           gefuehl = COALESCE(e.gefuehl, d.gefuehl), anstrengung = COALESCE(e.anstrengung, d.anstrengung),
+           notiz = NULLIF(TRIM(COALESCE(e.notiz, '') || char(10) || COALESCE(d.notiz, ''), char(10)), ''),
+           wettkampf = MAX(e.wettkampf, d.wettkampf), offiziell_m = COALESCE(e.offiziell_m, d.offiziell_m),
+           offiziell_s = COALESCE(e.offiziell_s, d.offiziell_s), goal_id = COALESCE(e.goal_id, d.goal_id)
+         FROM (SELECT gefuehl, anstrengung, notiz, wettkampf, offiziell_m, offiziell_s, goal_id
+                 FROM aktivitaet_eigen WHERE activity_id = ?2) d
+         WHERE e.activity_id = ?1",
+        params![master_id, dublette],
+    )?;
     for table in [
         "activity_source_link",
         "activity_history",
@@ -528,6 +540,7 @@ fn aufgehen(tx: &Connection, master_id: i64, dublette: i64) -> Result<(), SyncEr
         "planned_workouts",
         "activity_samples",
         "strength_set",
+        "aktivitaet_eigen",
     ] {
         tx.execute(
             &format!("UPDATE OR IGNORE {} SET activity_id = ?1 WHERE activity_id = ?2", table),

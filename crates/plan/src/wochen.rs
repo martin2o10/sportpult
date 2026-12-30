@@ -46,7 +46,7 @@ pub fn uebersicht(
         .map(|i| Woche { montag: start + Duration::weeks(i), dauer_s: 0.0, je_sportart: BTreeMap::new() })
         .collect();
     let mut stmt = conn.prepare(
-        "SELECT start_time, sport_type, duration_s, distance_m, elevation_gain_m, source_sport FROM activity
+        "SELECT start_time, sport_type, zeit_s, distance_m, elevation_gain_m, source_sport FROM einheit
          WHERE start_time >= ?1 AND (?2 = 0 OR source_master <> 'strava')",
     )?;
     // Ein Tag Reserve, weil start_time UTC ist, die Woche aber Ortszeit.

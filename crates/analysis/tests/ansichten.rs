@@ -1,0 +1,267 @@
+//! Aktivitaetsseite und Bereich "Analyse". Alle Daten sind erfunden.
+
+use chrono::{DateTime, Duration, Utc};
+use serde_json::{json, Value};
+use sportpult_analysis::eigen::{self, Eigen};
+use sportpult_analysis::ziele::{self, ZielEingabe};
+use sportpult_analysis::{dateien, einzel, renntag, tipps, zonen, zustand};
+use sportpult_core::rusqlite::{params, Connection};
+use sportpult_core::{db, rusqlite};
+use sportpult_verlauf::{Punkt, Verlauf};
+
+fn jetzt() -> DateTime<Utc> {
+    "2026-06-28T18:00:00Z".parse().unwrap()
+}
+
+fn iso(t: DateTime<Utc>) -> String {
+    t.format("%Y-%m-%dT%H:%M:%SZ").to_string()
+}
+
+/// Gleichmaessiger Lauf nach Osten, 5 m Hoehe je km.
+fn verlauf(km: f64, s_km: f64, puls: f64) -> Verlauf {
+    let n = (km * s_km) as usize;
+    let v = 1000.0 / s_km;
+    let punkte = (0..=n)
+        .map(|t| {
+            let m = t as f64 * v;
+            Punkt { t: t as f64, m: Some(m), lat: Some(48.0), lon: Some(13.0 + m / 74_500.0), hoehe: Some(300.0 + m * 0.005), puls: Some(puls), ..Default::default() }
+        })
+        .collect();
+    Verlauf { punkte, runden: vec![] }
+}
+
+fn lauf(conn: &Connection, id: i64, start: DateTime<Utc>, km: f64, s_km: f64, puls: f64) {
+    conn.execute(
+        "INSERT INTO activity (id, start_time, duration_s, sport_type, source_sport, source_master, distance_m, avg_heart_rate, max_heart_rate, elevation_gain_m)
+         VALUES (?1, ?2, ?3, 'running', 'running', 'garmin', ?4, ?5, ?5 + 10, 20)",
+        params![id, iso(start), km * s_km, km * 1000.0, puls],
+    )
+    .unwrap();
+    conn.execute("INSERT INTO activity_source_link (activity_id, source, external_id) VALUES (?1, 'garmin', ?1)", [id]).unwrap();
+    conn.execute("INSERT INTO original_file (source, external_id, path) VALUES ('garmin', ?1, 'x.zip')", [id]).unwrap();
+    let o = dateien::offene(conn, 1).unwrap().remove(0);
+    dateien::speichern(conn, &o, &Ok(dateien::auswerten(&verlauf(km, s_km, puls), true))).unwrap();
+}
+
+fn hfmax(conn: &Connection, wert: u32) {
+    conn.execute("INSERT INTO app_meta (key, value) VALUES ('training_profile', ?1)", [json!({"hfmax": wert}).to_string()]).unwrap();
+}
+
+/// 18 Wochen mit drei Laeufen; in den letzten sechs Wochen 5 % schneller bei
+/// gleichem Puls.
+fn halbes_jahr(conn: &Connection) {
+    let mut id = 0;
+    for w in 0..18 {
+        for (d, km) in [(1, 8.0), (3, 6.0), (5, 12.0)] {
+            id += 1;
+            let tempo = if w < 6 { 342.0 } else { 360.0 };
+            lauf(conn, id, jetzt() - Duration::days(w * 7 + d), km, tempo, 140.0);
+        }
+    }
+}
+
+fn ziel(conn: &Connection, zeit: f64) -> i64 {
+    ziele::save(
+        conn,
+        &ZielEingabe {
+            kind: "event".into(),
+            title: "Stadtmarathon".into(),
+            sport_type: Some("running".into()),
+            target_date: Some("2026-10-18".into()),
+            target_time_s: Some(zeit),
+            distance_m: Some(42195.0),
+            ..Default::default()
+        },
+    )
+    .unwrap()
+}
+
+fn aussage<'a>(v: &'a Value, thema: &str) -> &'a Value {
+    v["aussagen"].as_array().unwrap().iter().find(|a| a["thema"] == thema).unwrap_or_else(|| panic!("{thema} fehlt: {}", v["aussagen"]))
+}
+
+#[test]
+fn analyse_mit_genug_daten() {
+    let conn = db::open_in_memory().unwrap();
+    hfmax(&conn, 190);
+    halbes_jahr(&conn);
+    ziel(&conn, 14400.0);
+    let v = zustand::ansicht(&conn, jetzt()).unwrap();
+    let a = aussage(&v, "Ausdauer");
+    assert_eq!(a["ton"], "gut", "{a}");
+    assert_eq!(v["ausdauer"]["puls"], 145.0);
+    // 140 von 190 sind 74 %: alles in Zone 2, also locker
+    let z = aussage(&v, "Locker und hart");
+    assert!(z["text"].as_str().unwrap().contains("100 %"), "{z}");
+    let b = aussage(&v, "Belastung");
+    assert!(b["text"].as_str().unwrap().contains("etwa so viel wie"), "{b}");
+    // 10 km in 57:00 auf Marathon: 3420 x 4,2195^1,07 = 15.961 s
+    let p = &v["ziel"]["prognose"];
+    assert!((p["rechnerisch_s"].as_f64().unwrap() - 15961.0).abs() < 15.0, "{p}");
+    let text = aussage(&v, "Ziel")["text"].as_str().unwrap().to_string();
+    assert!(text.contains("oft 10 bis 20 Minuten zu schnell") && text.contains("Bis zu deiner Zielzeit von 4:00:00 fehlen"), "{text}");
+    assert!(v["entwicklung"]["monate"].as_array().unwrap().len() == 24);
+}
+
+#[test]
+fn analyse_ohne_daten_behauptet_nichts() {
+    let conn = db::open_in_memory().unwrap();
+    let v = zustand::ansicht(&conn, jetzt()).unwrap();
+    assert!(v["aussagen"].as_array().unwrap().iter().all(|a| a["ton"] == "neutral"), "{}", v["aussagen"]);
+    assert!(v["ausdauer"].is_null());
+    assert!(v["verteilung"]["zonen"].is_null());
+    lauf(&conn, 1, jetzt() - Duration::days(1), 10.0, 330.0, 150.0);
+    let v = zustand::ansicht(&conn, jetzt()).unwrap();
+    assert!(aussage(&v, "Belastung")["text"].as_str().unwrap().contains("fehlen noch"));
+}
+
+/// Alte Bestzeiten duerfen die Prognose nicht schoenen.
+#[test]
+fn prognose_nutzt_nur_die_aktuelle_form() {
+    let conn = db::open_in_memory().unwrap();
+    lauf(&conn, 1, jetzt() - Duration::days(3000), 10.0, 240.0, 170.0);
+    let p = |c: &Connection| sportpult_analysis::prognose::berechnen(c, 42195.0, jetzt()).unwrap();
+    assert!(p(&conn).is_none());
+    lauf(&conn, 2, jetzt() - Duration::days(20), 10.0, 360.0, 150.0);
+    assert_eq!(p(&conn).unwrap().activity_id, 2);
+}
+
+#[test]
+fn aktivitaetsseite_eines_laufs() {
+    let conn = db::open_in_memory().unwrap();
+    hfmax(&conn, 190);
+    halbes_jahr(&conn);
+    let v = einzel::ansicht(&conn, 1, Some(&verlauf(8.0, 342.0, 140.0)), jetzt()).unwrap().unwrap();
+    assert_eq!(v["art"], "Laufen");
+    assert_eq!(v["abschnitte"].as_array().unwrap().len(), 8);
+    assert_eq!(v["bestzeiten"].as_array().unwrap().len(), 2, "1 km und 5 km: {}", v["bestzeiten"]);
+    assert!(v["verlauf"].as_array().unwrap().len() > 300);
+    assert_eq!(v["zonen"]["sekunden"][1].as_f64().unwrap().round(), 2736.0);
+    // Gleiche Strecke, gleiche Laenge in den Wochen davor
+    assert_eq!(v["aehnliche"]["art"], "strecke");
+    assert!(v["bewertung"]["gut"].as_array().unwrap().iter().any(|p| p["text"].as_str().unwrap().contains("Bei gleichem Puls")), "{}", v["bewertung"]);
+    assert!(einzel::ansicht(&conn, 999, None, jetzt()).unwrap().is_none());
+
+    // Passt die Datei nicht zur Strecke (in Garmin gekuerzt), gibt es keine Zwischenzeiten.
+    let v = einzel::ansicht(&conn, 1, Some(&verlauf(9.0, 342.0, 140.0)), jetzt()).unwrap().unwrap();
+    assert!(v["abschnitte"].is_null());
+}
+
+#[test]
+fn rudern_mit_intervallen_und_tipps() {
+    let conn = db::open_in_memory().unwrap();
+    hfmax(&conn, 190);
+    let roh = json!({"distance": 2000, "workout_type": "FixedDistanceInterval", "workout": {"intervals": [
+        {"time": 2400, "distance": 1000, "stroke_rate": 24, "rest_time": 600, "heart_rate": {"average": 150}},
+        {"time": 2500, "distance": 1000, "stroke_rate": 23, "heart_rate": {"average": 158}}]}});
+    conn.execute_batch(
+        "INSERT INTO activity (id, start_time, duration_s, sport_type, source_sport, source_master, distance_m) VALUES (1, '2026-06-20T10:00:00Z', 490, 'rowing', 'indoor_rowing', 'concept2', 2000);
+         INSERT INTO activity_source_link (activity_id, source, external_id) VALUES (1, 'concept2', '1');
+         INSERT INTO erg_detail (activity_id, source, external_id, split_500m_s, stroke_rate_avg, drag_factor) VALUES (1, 'concept2', '1', 122.5, 24, 128);",
+    )
+    .unwrap();
+    conn.execute("INSERT INTO raw_payload (source, external_id, hash, payload) VALUES ('concept2', '1', 'h', ?1)", [roh.to_string()]).unwrap();
+    // Schlagdaten: im zweiten Intervall beginnt die Uhr neu
+    let start: DateTime<Utc> = "2026-06-20T10:00:00Z".parse().unwrap();
+    let mut seq = 0;
+    for teil in 0..2 {
+        for i in 0..80 {
+            seq += 1;
+            let t = (start + Duration::seconds(i * 3)).to_rfc3339();
+            for (feld, wert) in [("erg_pace_s500", 120.0 + teil as f64 * 5.0), ("erg_hr", 150.0 + teil as f64 * 20.0), ("erg_spm", 24.0)] {
+                conn.execute("INSERT INTO activity_samples (activity_id, seq, ts, field, value) VALUES (1, ?1, ?2, ?3, ?4)", params![seq, t, feld, wert]).unwrap();
+            }
+        }
+    }
+    let v = einzel::ansicht(&conn, 1, None, jetzt()).unwrap().unwrap();
+    assert_eq!(v["erg_stuecke"]["intervalle"], true);
+    assert_eq!(v["erg_stuecke"]["stuecke"][0]["split_s"], 120.0);
+    assert_eq!(v["erg_stuecke"]["stuecke"][1]["puls"], 158.0);
+    let letzter = v["verlauf"].as_array().unwrap().last().unwrap().clone();
+    assert!((letzter["t"].as_f64().unwrap() - 474.0).abs() < 2.0, "{letzter}");
+    assert!((500.0 / letzter["tempo"].as_f64().unwrap() - 125.0).abs() < 1.0);
+    // 150 von 190 = Zone 2, 170 = Zone 4
+    assert!(v["zonen"]["sekunden"][1].as_f64().unwrap() > 200.0 && v["zonen"]["sekunden"][3].as_f64().unwrap() > 200.0, "{}", v["zonen"]);
+    let titel: Vec<&str> = v["tipps"].as_array().unwrap().iter().map(|t| t["titel"].as_str().unwrap()).collect();
+    assert_eq!(titel, ["Widerstand einstellen", "Der Ablauf", "Vorschlag für die nächste Rudereinheit"]);
+    // Geuebte bekommen keine Einsteigertipps mehr
+    assert!(tipps::rudern(200, None, Some(24.0), 1800.0).is_empty());
+}
+
+#[test]
+fn eigene_angaben_und_wettkampf_mit_strecke() {
+    let conn = db::open_in_memory().unwrap();
+    lauf(&conn, 1, jetzt(), 10.0, 330.0, 160.0);
+    let g = ziele::save(
+        &conn,
+        &ZielEingabe { kind: "event".into(), title: "Zehner".into(), sport_type: Some("running".into()), target_date: Some("2026-06-28".into()), target_time_s: Some(3240.0), distance_m: Some(10000.0), ..Default::default() },
+    )
+    .unwrap();
+    let e = Eigen { gefuehl: Some(4), anstrengung: Some(8), notiz: Some("  lief gut ".into()), wettkampf: true, offiziell_m: Some(10000.0), offiziell_s: Some(3290.0), goal_id: Some(g) };
+    eigen::speichern(&conn, 1, &e).unwrap();
+    assert_eq!(eigen::laden(&conn, 1).unwrap().notiz.as_deref(), Some("lief gut"));
+    assert!(eigen::speichern(&conn, 1, &Eigen { anstrengung: Some(11), ..Default::default() }).is_err());
+
+    let gpx: String = (0..=200).map(|i| format!("<trkpt lat=\"48.0\" lon=\"{}\"><ele>{}</ele></trkpt>", 13.0 + i as f64 * 50.0 / 74_400.0, if i < 100 { 300.0 + i as f64 } else { 500.0 - i as f64 })).collect();
+    let gpx = format!("<gpx><trk><trkseg>{gpx}</trkseg></trk></gpx>");
+    renntag::speichern(&conn, g, "strecke.gpx", &gpx).unwrap();
+    let a = renntag::ansicht(&conn, g, jetzt()).unwrap().unwrap();
+    let plan = a["einteilung"].as_array().unwrap();
+    assert_eq!(plan.len(), 10);
+    assert!(plan[2]["s_km"].as_f64() > plan[7]["s_km"].as_f64(), "bergauf langsamer");
+    let v = einzel::ansicht(&conn, 1, Some(&verlauf(10.0, 330.0, 160.0)), jetzt()).unwrap().unwrap();
+    let r = v["rennen"].as_array().unwrap();
+    assert_eq!(r.len(), 10);
+    assert!((r.iter().map(|x| x["plan_s"].as_f64().unwrap()).sum::<f64>() - 3240.0).abs() < 1.0);
+    renntag::entfernen(&conn, g).unwrap();
+    assert!(renntag::ansicht(&conn, g, jetzt()).unwrap().is_none());
+    assert!(renntag::speichern(&conn, g, "x", "<html/>").is_err());
+}
+
+#[test]
+fn hfmax_braucht_genug_werte() -> rusqlite::Result<()> {
+    let conn = db::open_in_memory().unwrap();
+    for i in 0..9 {
+        lauf(&conn, i + 1, jetzt() - Duration::days(i), 1.0, 330.0, 160.0 + i as f64);
+    }
+    assert!(zonen::hfmax(&conn, jetzt())?.is_none());
+    lauf(&conn, 10, jetzt(), 1.0, 330.0, 205.0);
+    // Der einzelne Ausreisser 215 zaehlt nicht, sondern der zweithoechste Wert
+    assert_eq!(zonen::hfmax(&conn, jetzt())?.unwrap().wert, 178.0);
+    assert_eq!(zonen::zone(100.0, 200.0), 0);
+    assert_eq!(zonen::zone(164.0, 200.0), 2);
+    Ok(())
+}
+
+#[test]
+fn liste_sucht_filtert_und_summiert() {
+    use sportpult_analysis::liste::{suche, Filter};
+    let conn = db::open_in_memory().unwrap();
+    lauf(&conn, 1, "2026-06-10T08:00:00Z".parse().unwrap(), 12.0, 360.0, 140.0);
+    lauf(&conn, 2, "2026-05-10T08:00:00Z".parse().unwrap(), 6.0, 360.0, 140.0);
+    conn.execute_batch(
+        "UPDATE activity SET name = 'Seerunde MÜHLTAL' WHERE id = 2;
+         INSERT INTO activity (id, start_time, duration_s, sport_type, source_master, name) VALUES (3, '2026-06-12T08:00:00Z', 2400, 'strength', 'garmin', 'Abends');
+         INSERT INTO exercise (id, canonical_name) VALUES (900, 'Kniebeuge Langhantel');
+         INSERT INTO strength_set (activity_id, exercise_id, set_number, weight_kg, reps, performed_at, source) VALUES (3, 900, 1, 50, 8, '2026-06-12T08:05:00Z', 'garmin'), (3, 900, 2, 50, 8, '2026-06-12T08:09:00Z', 'garmin');",
+    )
+    .unwrap();
+    eigen::speichern(&conn, 1, &Eigen { wettkampf: true, notiz: Some("Rückenwind".into()), ..Default::default() }).unwrap();
+    let ids = |f: Filter| -> Vec<i64> {
+        suche(&conn, &Filter { limit: 50, ..f }).unwrap()["items"].as_array().unwrap().iter().map(|i| i["id"].as_i64().unwrap()).collect()
+    };
+    let text = |t: &str| ids(Filter { text: t.into(), ..Default::default() });
+    assert_eq!(ids(Filter::default()), [3, 1, 2]);
+    assert_eq!(text("mühltal"), [2]);
+    assert_eq!(text("rückenwind"), [1]);
+    assert_eq!(text("KNIEBEUGE"), [3]);
+    assert_eq!(text("juni 2026"), [3, 1]);
+    assert_eq!(text("laufen mai"), [2]);
+    assert_eq!(ids(Filter { von: Some("2026-06-01".into()), sport: Some("running".into()), ..Default::default() }), [1]);
+    assert_eq!(ids(Filter { min_km: Some(10.0), ..Default::default() }), [1]);
+    assert_eq!(ids(Filter { wettkampf: true, ..Default::default() }), [1]);
+    assert_eq!(ids(Filter { sortierung: "strecke".into(), ..Default::default() }), [1, 2, 3]);
+    let v = suche(&conn, &Filter { limit: 1, ..Default::default() }).unwrap();
+    assert_eq!((v["total"].as_i64(), v["distance_m"].as_f64()), (Some(3), Some(18000.0)));
+    assert_eq!((v["items"][0]["sets"].as_i64(), v["items"][0]["volume_kg"].as_f64()), (Some(2), Some(800.0)));
+}

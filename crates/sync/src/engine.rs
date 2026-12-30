@@ -5,6 +5,7 @@
 
 use chrono::{DateTime, Duration, Utc};
 use serde_json::json;
+use sportpult_core::uebungen;
 use sportpult_core::rusqlite::{Connection, OptionalExtension, params};
 
 use crate::connector::{Connector, Detail, SyncError, Window};
@@ -535,8 +536,8 @@ fn write_raw_payload(
     Ok(())
 }
 
-/// Uebung ueber exercise_alias normalisieren: canonical_name = getrimmter,
-/// kleingeschriebener Rohname. Legt exercise und Alias bei Bedarf an.
+/// Uebung ueber exercise_alias normalisieren: canonical_name ist der deutsche
+/// Name in richtiger Schreibweise. Legt exercise und Alias bei Bedarf an.
 fn resolve_exercise(
     tx: &sportpult_core::rusqlite::Transaction,
     source: &str,
@@ -552,21 +553,54 @@ fn resolve_exercise(
     {
         return Ok(id);
     }
-    let canonical = raw_name.trim().to_lowercase();
+    let name = uebungen::name(raw_name, None);
     tx.execute(
-        "INSERT OR IGNORE INTO exercise (canonical_name) VALUES (?1)",
-        params![canonical],
+        "INSERT OR IGNORE INTO exercise (canonical_name, muscle_groups) VALUES (?1, ?2)",
+        params![name, json!(uebungen::muskeln(&name)).to_string()],
     )?;
-    let id: i64 = tx.query_row(
-        "SELECT id FROM exercise WHERE canonical_name = ?1",
-        params![canonical],
-        |r| r.get(0),
-    )?;
+    let id: i64 = tx.query_row("SELECT id FROM exercise WHERE canonical_name = ?1", params![name], |r| r.get(0))?;
     tx.execute(
         "INSERT OR IGNORE INTO exercise_alias (exercise_id, source, raw_name) VALUES (?1, ?2, ?3)",
         params![id, source, raw_name],
     )?;
     Ok(id)
+}
+
+/// Bringt Uebungen aus frueheren Fassungen auf den deutschen Namen und legt
+/// zusammen, was danach gleich heisst. Beliebig oft aufrufbar. Liefert, wie
+/// viele Uebungen sich geaendert haben.
+pub fn uebungen_angleichen(conn: &Connection) -> Result<usize, SyncError> {
+    let tx = conn.unchecked_transaction()?;
+    // Der Rohname der Quelle hat noch die Gross- und Kleinschreibung.
+    let alle: Vec<(i64, String, String, Option<String>)> = tx
+        .prepare(
+            "SELECT e.id, e.canonical_name, e.muscle_groups,
+                    (SELECT x.raw_name FROM exercise_alias x WHERE x.exercise_id = e.id ORDER BY x.id LIMIT 1)
+             FROM exercise e ORDER BY e.id",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+        .collect::<Result<_, _>>()?;
+    let mut n = 0;
+    for (id, alt, muskeln, roh) in alle {
+        let neu = uebungen::name(roh.as_deref().unwrap_or(&alt), None);
+        let gruppen = if muskeln == "[]" { json!(uebungen::muskeln(&neu)).to_string() } else { muskeln.clone() };
+        if neu == alt && gruppen == muskeln {
+            continue;
+        }
+        n += 1;
+        let ziel: Option<i64> = tx
+            .query_row("SELECT id FROM exercise WHERE canonical_name = ?1 AND id != ?2", params![neu, id], |r| r.get(0))
+            .optional()?;
+        if let Some(ziel) = ziel {
+            tx.execute("UPDATE strength_set SET exercise_id = ?1 WHERE exercise_id = ?2", [ziel, id])?;
+            tx.execute("UPDATE exercise_alias SET exercise_id = ?1 WHERE exercise_id = ?2", [ziel, id])?;
+            tx.execute("DELETE FROM exercise WHERE id = ?1", [id])?;
+        } else {
+            tx.execute("UPDATE exercise SET canonical_name = ?2, muscle_groups = ?3 WHERE id = ?1", params![id, neu, gruppen])?;
+        }
+    }
+    tx.commit()?;
+    Ok(n)
 }
 
 /// Entfernt eine Aktivitaet samt Rohdaten. Nur erlaubt, wenn keine Quelle sie
@@ -590,7 +624,7 @@ pub fn entfernen(conn: &Connection, id: i64) -> Result<Vec<String>, SyncError> {
             .query_row("SELECT path FROM original_file WHERE source = ?1 AND external_id = ?2", [source, ext], |r| r.get(0))
             .optional()?;
         dateien.extend(datei.flatten());
-        for tabelle in ["original_file", "raw_payload", "raw_payload_history"] {
+        for tabelle in ["original_file", "datei_auswertung", "raw_payload", "raw_payload_history"] {
             tx.execute(&format!("DELETE FROM {tabelle} WHERE source = ?1 AND external_id = ?2"), [source, ext])?;
         }
     }

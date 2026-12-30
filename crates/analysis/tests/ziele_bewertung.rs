@@ -77,8 +77,8 @@ fn umfangssprung_ueber_30_prozent_kommt_unter_besser_machen() {
     lauf(&conn, 4, heute - Duration::days(4), 10.0, 360.0, 50.0);
     lauf(&conn, 5, heute, 10.0, 360.0, 50.0);
     let res = AnalysisEngine::new(&conn).analyze(5, now()).unwrap().unwrap();
-    assert!(res.verdict.contains("Besser machen:"), "{}", res.verdict);
-    assert!(res.verdict.contains("50 % mehr als die 2 Wochen davor"), "{}", res.verdict);
+    assert!(res.verdict.contains("Das geht besser:"), "{}", res.verdict);
+    assert!(res.verdict.contains("50 % mehr als in den zwei Wochen davor"), "{}", res.verdict);
     assert!(res.verdict.contains("[Nielsen 2014]"), "{}", res.verdict);
     assert_eq!(res.basis["volume_change_pct"], 50.0);
     assert!(res.suggestions.unwrap().contains("Nielsen 2014"));
@@ -93,9 +93,9 @@ fn moderate_steigerung_ist_gut() {
     lauf(&conn, 3, heute - Duration::days(10), 11.0, 360.0, 0.0);
     lauf(&conn, 4, heute, 11.0, 360.0, 0.0);
     let res = AnalysisEngine::new(&conn).analyze(4, now()).unwrap().unwrap();
-    assert!(res.verdict.contains("Gut:"), "{}", res.verdict);
-    assert!(res.verdict.contains("+10 %"), "{}", res.verdict);
-    assert!(!res.verdict.contains("Besser machen:"), "{}", res.verdict);
+    assert!(res.verdict.contains("Das war gut:"), "{}", res.verdict);
+    assert!(res.verdict.contains("10 % mehr als in den zwei Wochen davor"), "{}", res.verdict);
+    assert!(!res.verdict.contains("Das geht besser:"), "{}", res.verdict);
 }
 
 #[test]
@@ -107,13 +107,12 @@ fn saisonziel_und_richtung_stehen_im_zielbezug() {
     let res = AnalysisEngine::new(&conn).analyze(1, now()).unwrap().unwrap();
     // 4:00:00 auf 42,195 km = 5:41 min/km
     assert!(
-        res.verdict.contains("Zielbezug: Herbstmarathon am 10.10.2027 (noch 42 Wochen, Zielpace 5:41 min/km); Richtung: Trailrunning."),
+        res.verdict.contains("Deine Ziele: Herbstmarathon am 10.10.2027, in 42 Wochen, Zieltempo 5:41 pro km; dauerhafte Richtung Trailrunning."),
         "{}",
         res.verdict
     );
-    assert!(res.verdict.contains("Pace 6:10 min/km, 29 s/km langsamer als die Zielpace 5:41"), "{}", res.verdict);
-    assert!(res.verdict.contains("Trailrunning: 240 Hoehenmeter heute"), "{}", res.verdict);
-    assert!(res.verdict.contains("Bis zum Saisonziel steht es im Vordergrund"), "{}", res.verdict);
+    assert!(res.verdict.contains("Dein Tempo lag 29 Sekunden pro km über dem Zieltempo von 5:41."), "{}", res.verdict);
+    assert!(res.verdict.contains("Für Trailrunning zählen auch die Höhenmeter: heute 240"), "{}", res.verdict);
     assert_eq!(res.basis["ziele"]["saison"]["target_pace_s_per_km"], 341.0);
     assert_eq!(res.basis["ziele"]["richtungen"][0], "Trailrunning");
 }
@@ -127,8 +126,7 @@ fn ohne_saisonziel_bleibt_die_richtung_ohne_vorrang_hinweis() {
     lauf(&conn, 1, t("2026-12-20T08:00:00Z"), 12.0, 370.0, 240.0);
     let res = AnalysisEngine::new(&conn).analyze(1, now()).unwrap().unwrap();
     assert!(!res.verdict.contains("Herbstmarathon"), "{}", res.verdict);
-    assert!(res.verdict.contains("Zielbezug: Richtung: Trailrunning."), "{}", res.verdict);
-    assert!(!res.verdict.contains("Vordergrund"), "{}", res.verdict);
+    assert!(res.verdict.contains("Deine Ziele: dauerhafte Richtung Trailrunning."), "{}", res.verdict);
     assert!(res.basis["ziele"]["saison"].is_null());
 }
 
@@ -146,11 +144,11 @@ fn first_rahmen_zu_wenige_laeufe() {
         }
     }
     let res = AnalysisEngine::new(&conn).analyze(1, now()).unwrap().unwrap();
-    assert!(res.verdict.contains("Im Schnitt 2,0 Laeufe pro Woche. Das FIRST-Programm"), "{}", res.verdict);
+    assert!(res.verdict.contains("im Schnitt 2 Mal pro Woche gelaufen. Das Marathonprogramm FIRST plant drei"), "{}", res.verdict);
     assert!(res.verdict.contains("[FIRST]"), "{}", res.verdict);
     assert_eq!(res.basis["week_structure_4w"]["runs_per_week"], 2.0);
     // Alle Laeufe langsamer als Zielpace -> Verteilung gut
-    assert!(res.verdict.contains("Nur 0 % der Laufzeit"), "{}", res.verdict);
+    assert!(res.verdict.contains("kein Lauf schneller als dein Zieltempo"), "{}", res.verdict);
 }
 
 #[test]
@@ -167,9 +165,9 @@ fn zu_viele_laeufe_schneller_als_zielpace() {
         }
     }
     let res = AnalysisEngine::new(&conn).analyze(1, now()).unwrap().unwrap();
-    assert!(res.verdict.contains("100 % deiner Laufzeit der letzten 4 Wochen war schneller als die Zielpace 5:41"), "{}", res.verdict);
-    assert!(res.verdict.contains("[Stoeggl 2015]"), "{}", res.verdict);
-    assert!(res.verdict.contains("3,0 Laeufe pro Woche, wie im FIRST-Rahmen"), "{}", res.verdict);
+    assert!(res.verdict.contains("war 100 % deiner Laufzeit schneller als dein Zieltempo von 5:41"), "{}", res.verdict);
+    assert!(res.verdict.contains("[Stöggl 2015]"), "{}", res.verdict);
+    assert!(res.verdict.contains("im Schnitt 3 Mal pro Woche gelaufen. Drei gezielte Läufe"), "{}", res.verdict);
 }
 
 #[test]
@@ -187,10 +185,10 @@ fn erg_zaehlt_als_cross_training_und_schneller_ist_gut() {
         .unwrap();
     }
     let res = AnalysisEngine::new(&conn).analyze(2, now()).unwrap().unwrap();
-    assert!(res.verdict.contains("2,0 s/500 m schneller"), "{}", res.verdict);
-    assert!(res.verdict.contains("Cross-Training"), "{}", res.verdict);
+    assert!(res.verdict.contains("2,0 Sekunden pro 500 m schneller"), "{}", res.verdict);
+    assert!(res.verdict.contains("Rudern und Radfahren ergänzen dein Lauftraining"), "{}", res.verdict);
     // 168 W x 60 / 20 spm = 504 J
-    assert!(res.verdict.contains("Arbeit pro Schlag 504 J"), "{}", res.verdict);
+    assert_eq!(res.basis["work_per_stroke_j"], 504.0);
 }
 
 fn uebung(conn: &Connection, id: i64, name: &str, gruppen: &str) {
@@ -227,11 +225,11 @@ fn kraft_e1rm_bestwert_und_saetze_je_muskelgruppe() {
     satz(&conn, 2, 1, 2, 5, 85.0, "2026-12-20T08:15:00Z");
     satz(&conn, 2, 2, 3, 8, 0.0, "2026-12-20T08:20:00Z");
     let res = AnalysisEngine::new(&conn).analyze(2, now()).unwrap().unwrap();
-    assert!(res.verdict.contains("Neuer Bestwert Kniebeuge: geschaetztes 1RM 99,2 kg (vorher 93,3 kg)."), "{}", res.verdict);
+    assert!(res.verdict.contains("Kniebeuge: 85 kg × 5 war dein stärkster Satz seit mindestens zwölf Monaten. Bisher waren es 80 kg × 5."), "{}", res.verdict);
     assert!(res.verdict.contains("[LeSuer 1997]"), "{}", res.verdict);
-    assert!(res.verdict.contains("Neuer Wiederholungs-Bestwert Klimmzug: 8 (vorher 6)."), "{}", res.verdict);
+    assert!(res.verdict.contains("Klimmzug: 8 Wiederholungen am Stück ohne Zusatzgewicht"), "{}", res.verdict);
     // 7 Tage: Kniebeuge 4 Saetze (Beine+Rumpf), Klimmzug 2 Saetze
-    assert!(res.verdict.contains("Saetze je Muskelgruppe (7 Tage): Beine 4, Rumpf 4, Ruecken 2."), "{}", res.verdict);
+    assert!(res.verdict.contains("Sätze je Muskelgruppe in den letzten sieben Tagen: Beine 4, Rumpf 4, Ruecken 2."), "{}", res.verdict);
     assert!(res.verdict.contains("[Berryman 2018]"), "{}", res.verdict);
     assert_eq!(res.basis["exercises"][0]["e1rm_kg"], 99.2);
 }
@@ -250,7 +248,7 @@ fn wochenrahmen_ueberschritten() {
     }
     let res = AnalysisEngine::new(&conn).analyze(5, now()).unwrap().unwrap();
     assert!(
-        res.verdict.contains("Dein Wochenrahmen: Diese Woche schon 10,0 h (Rahmen bis 8,0 h) und 5 Trainingstage (Rahmen 4)."),
+        res.verdict.contains("Dein Wochenrahmen: Diese Woche hast du schon 10 Stunden trainiert (dein Rahmen: höchstens 8), an 5 Tagen (dein Rahmen: 4)."),
         "{}",
         res.verdict
     );
@@ -262,7 +260,7 @@ fn ohne_daten_und_ziel_keine_erfundene_bewertung() {
     let conn = db::open_in_memory().unwrap();
     einheit(&conn, 1, t("2026-12-20T08:00:00Z"), "cycling", 3600.0);
     let res = AnalysisEngine::new(&conn).analyze(1, now()).unwrap().unwrap();
-    assert!(res.verdict.contains("Noch keine Bewertung"), "{}", res.verdict);
+    assert!(res.verdict.contains("fehlen noch Vergleichswerte"), "{}", res.verdict);
     assert!(res.suggestions.is_none());
 }
 
@@ -295,4 +293,46 @@ fn ziele_speichern_aendern_und_pruefen() {
     assert!(ziele::save(&conn, &ZielEingabe { kind: "event".into(), title: "Ohne Datum".into(), ..Default::default() }).is_err());
     assert!(ziele::save(&conn, &ZielEingabe { kind: "direction".into(), title: "  ".into(), ..Default::default() }).is_err());
     assert!(ziele::set_status(&conn, id, "egal").is_err());
+}
+
+/// Martins Einwand: ein zehn Jahre alter Rekord ist kein Massstab fuer heute.
+#[test]
+fn alte_rekorde_sind_kein_massstab() {
+    let conn = db::open_in_memory().unwrap();
+    uebung(&conn, 1, "Bankdrücken Langhantel", "[]");
+    for (id, wann) in [(1, "2017-05-01T08:00:00Z"), (2, "2026-11-20T08:00:00Z"), (3, "2026-12-20T08:00:00Z")] {
+        einheit(&conn, id, t(wann), "strength", 2400.0);
+    }
+    satz(&conn, 1, 1, 1, 5, 90.0, "2017-05-01T08:00:00Z");
+    satz(&conn, 2, 1, 1, 8, 50.0, "2026-11-20T08:00:00Z");
+    satz(&conn, 3, 1, 1, 8, 50.0, "2026-12-20T08:00:00Z");
+    let e = AnalysisEngine::new(&conn);
+    let v = e.analyze(3, now()).unwrap().unwrap().verdict;
+    assert!(v.contains("Auf dem Niveau der letzten zwölf Wochen: Bankdrücken Langhantel."), "{v}");
+    assert!(!v.contains("90") && !v.contains("1RM"), "{v}");
+
+    // Deutlich leichter: neutral erklaert, nicht als Fehler
+    conn.execute("UPDATE strength_set SET weight_kg = 35 WHERE activity_id = 3", []).unwrap();
+    let v = e.analyze(3, now()).unwrap().unwrap();
+    assert!(v.verdict.contains("Bankdrücken Langhantel: Heute warst du leichter unterwegs als zuletzt, dein stärkster Satz war 35 kg × 8 nach 50 kg × 8"), "{}", v.verdict);
+    assert!(v.suggestions.is_none());
+
+    // Laenger als zwoelf Wochen her: kein Vergleich, neuer Ausgangswert
+    conn.execute("UPDATE activity SET start_time = '2026-06-20T08:00:00Z' WHERE id = 2", []).unwrap();
+    let v = e.analyze(3, now()).unwrap().unwrap().verdict;
+    assert!(v.contains("Wieder dabei, das letzte Mal war vor 6 Monaten."), "{v}");
+}
+
+/// Kein Satz in den Bewertungen darf Umlaute umschreiben oder Kuerzel ohne
+/// Erklaerung enthalten.
+#[test]
+fn texte_ohne_umschriebene_umlaute_und_kuerzel() {
+    let quelle = include_str!("../src/evaluators.rs");
+    for zeile in quelle.lines().filter(|z| !z.trim_start().starts_with("//")) {
+        for text in zeile.split('"').skip(1).step_by(2) {
+            for falsch in ["1RM", "Laeufe", "Saetze", "Hoehen", "fuer ", "naechst", "laengst", "ueber", "geschaetzt", "Pace", "Split"] {
+                assert!(!text.contains(falsch), "{falsch} in: {text}");
+            }
+        }
+    }
 }

@@ -9,6 +9,7 @@
 pub mod auftrag;
 pub mod claude;
 pub mod fassungen;
+pub mod kalender;
 pub mod profil;
 pub mod wochen;
 
@@ -20,6 +21,6 @@ pub enum PlanFehler {
     Eingabe(String),
     #[error("SQLite: {0}")]
     Sqlite(#[from] sportpult_core::rusqlite::Error),
-    #[error("Claude: {0}")]
+    #[error("KI: {0}")]
     Claude(String),
 }

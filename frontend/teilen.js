@@ -242,7 +242,7 @@ function teileAktivitaet(a) {
 
 async function ladeTeilen() {
   const wahl = $('#t-akt');
-  const liste = await invoke('activities_list', { limit: 100 });
+  const liste = (await invoke('activities_list', { filter: { limit: 100 } })).items;
   // Die gewaehlte Einheit kann aelter sein als die Liste.
   const gewaehlte = teilen.akt && (liste.find((a) => a.id === teilen.akt.id) || teilen.akt);
   if (gewaehlte && !liste.includes(gewaehlte)) liste.push(gewaehlte);

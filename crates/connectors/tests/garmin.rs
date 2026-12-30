@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use std::sync::Mutex;
 
 use chrono::{TimeZone, Utc};
-use sportpult_connectors::garmin::{GarminConnector, GarminTokens};
+use sportpult_connectors::garmin::{Datei, GarminConnector, GarminTokens};
 use sportpult_connectors::http::{HttpClient, HttpError, HttpResponse};
 use sportpult_connectors::http::UreqClient;
 use sportpult_core::db;
@@ -460,10 +460,48 @@ fn originaldatei_oder_keine() {
     let mock = MockHttp::new();
     mock.route(
         "https://connectapi.garmin.com/download-service/files/activity/5",
-        vec![(200, "ZIPDATEN"), (404, ""), (429, "")],
+        vec![(200, "ZIPDATEN"), (404, ""), (500, ""), (429, "")],
     );
     let c = GarminConnector::new(Box::new(mock), tokens());
-    assert_eq!(c.originaldatei("5").unwrap().as_deref(), Some(b"ZIPDATEN".as_slice()));
-    assert_eq!(c.originaldatei("5").unwrap(), None);
+    assert_eq!(c.originaldatei("5").unwrap(), Datei::Da(b"ZIPDATEN".to_vec()));
+    assert_eq!(c.originaldatei("5").unwrap(), Datei::Keine);
+    assert_eq!(c.originaldatei("5").unwrap(), Datei::Abgelehnt(500));
     assert!(c.originaldatei("5").is_err(), "Ratenlimit bricht ab, statt die Datei als fehlend zu merken");
+}
+
+#[test]
+fn eine_kaputte_datei_haelt_die_uebrigen_nicht_auf() {
+    use sportpult_connectors::originale::paket;
+    let conn = db::open_in_memory().unwrap();
+    for (id, tag) in [(1, "2026-02-03"), (2, "2026-02-02"), (3, "2026-02-01")] {
+        conn.execute_batch(&format!(
+            "INSERT INTO activity (id, start_time, duration_s, sport_type, source_master) VALUES ({id}, '{tag}T08:00:00Z', 600, 'running', 'garmin');
+             INSERT INTO activity_source_link (activity_id, source, external_id) VALUES ({id}, 'garmin', '{id}');"
+        ))
+        .unwrap();
+    }
+    let lade = |antworten: [(u16, &str); 3]| {
+        let mock = MockHttp::new();
+        for (i, a) in antworten.into_iter().enumerate() {
+            mock.route(&format!("https://connectapi.garmin.com/download-service/files/activity/{}", i + 1), vec![a]);
+        }
+        GarminConnector::new(Box::new(mock), tokens())
+    };
+    let basis = std::env::temp_dir().join(format!("sportpult-originale-{}", std::process::id()));
+    let zahl = |sql: &str| conn.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+    // Die neueste scheitert, die anderen kommen trotzdem.
+    let c = lade([(500, ""), (200, "ZIP"), (404, "")]);
+    assert_eq!(paket(&conn, &c, &basis, 10, Default::default()), Ok(3));
+    assert_eq!(paket(&conn, &c, &basis, 10, Default::default()), Ok(0), "die kaputte wartet bis morgen");
+    assert_eq!(std::fs::read(basis.join("2026/2026-02-02_2.zip")).unwrap(), b"ZIP");
+    assert_eq!(zahl("SELECT COUNT(*) FROM original_file"), 2);
+    // Am naechsten Tag klappt sie.
+    conn.execute("UPDATE original_fehler SET zuletzt = '2020-01-01T00:00:00Z'", []).unwrap();
+    assert_eq!(paket(&conn, &lade([(200, "ZIP"), (404, ""), (404, "")]), &basis, 10, Default::default()), Ok(1));
+    assert_eq!(zahl("SELECT COUNT(*) FROM original_fehler"), 0);
+    // Lehnt Garmin alles ab, nennt der Abbruch den Grund.
+    conn.execute("DELETE FROM original_file", []).unwrap();
+    let e = paket(&conn, &lade([(403, ""), (403, ""), (403, "")]), &basis, 10, Default::default()).unwrap_err();
+    assert!(e.contains("403"), "{e}");
+    let _ = std::fs::remove_dir_all(&basis);
 }

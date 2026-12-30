@@ -14,6 +14,8 @@ pub struct Trainingsprofil {
     pub stunden_von: Option<f64>,
     pub stunden_bis: Option<f64>,
     pub einheiten: Option<u32>,
+    /// Maximale Herzfrequenz; leer: aus den Aufzeichnungen geschaetzt.
+    pub hfmax: Option<u32>,
     /// Beschwerden, Verletzungen, Uebungen, die nicht gehen.
     pub einschraenkungen: String,
     pub ausruestung: String,
@@ -40,6 +42,9 @@ pub fn speichern(conn: &Connection, p: &Trainingsprofil) -> Result<(), PlanFehle
     }
     if p.einheiten.is_some_and(|e| e == 0 || e > 21) {
         return Err(PlanFehler::Eingabe("Einheiten pro Woche müssen zwischen 1 und 21 liegen".into()));
+    }
+    if p.hfmax.is_some_and(|h| !(120..=230).contains(&h)) {
+        return Err(PlanFehler::Eingabe("Die maximale Herzfrequenz muss zwischen 120 und 230 liegen".into()));
     }
     let json = serde_json::to_string(p).map_err(|e| PlanFehler::Eingabe(e.to_string()))?;
     conn.execute(

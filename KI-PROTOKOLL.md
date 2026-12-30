@@ -136,3 +136,12 @@ Dieses Protokoll ist die zentrale Uebergabe-Stelle fuer alle KI-Sessions, die an
 - Neuer CI-Job "Zugaenge im Windows-Schluesselbund" prueft das mit dem echten Schluesselbund von Windows.
 - Der Weg Anmeldung, Neustart, Abgleich ist jetzt ein Test (crates/connectors/tests/zugang.rs), in der CI auch gegen den Windows-Schluesselbund. Zugaenge lesen und speichern liegt dafuer in crates/connectors/src/zugang.rs. Meldungen nennen keine internen Schluesselnamen mehr, "Abgleichen" bleibt auch nach einem Absturz des Abgleichs bedienbar.
 - Doppelte Rudereinheiten: Martins Logbook kopiert jede Einheit automatisch zu Garmin. Kopien werden jetzt an Dauer und Strecke erkannt, auch mit Pausen oder anderer Uhrzeit; das Logbook fuehrt. Laeuft die Uhr mit, entscheidet die gemeinsame Zeit. Unsichere Paare stehen unter Aktivitaeten zur Auswahl. Beim Start fuehrt die App auch schon geladene Paare zusammen. Migration 0010 (neben, Startzeit von Intervallen). Tests: crates/sync/tests/rudern_doppelt.rs.
+
+### 2026-12-30, 21:15 UTC (Claude Code)
+- Martins Wuensche aus dem ersten Windows-Test gesammelt umgesetzt, Branch feature/verlaeufe, Version 0.3.0: Suche und Filter, eigene Seite je Aktivitaet, "Analyse", "Kalender", "Begriffe", Wettkaempfe mit offizieller Zeit, Strecke (GPX) zum Ziel, Tipps, Notizen, Bestleistungen mit Alter, Bewertungen in ganzen Saetzen.
+- crates/verlauf liest FIT, TCX und GPX aus den Originaldateien und rechnet Bestzeiten, Pulsverteilung und Tempo auf der Ebene selbst. Strecken zeichnet die App ohne Kartendienst.
+- Originaldateien: eine einzelne abgelehnte Datei hielt bisher alle anderen auf. Sie wird jetzt vermerkt (original_fehler), der Grund steht unter Verbindungen.
+- Update: Vor jeder Migration entsteht eine Kopie im Ordner kopien (hoechstens fuenf). crates/core/tests/update.rs prueft den Weg von 0.2.3 und 0.2.4 mit gefuellter Datenbank. Sicherungen lassen sich unter Verbindungen einspielen, eingesetzt wird beim Neustart.
+- In der App heisst es "KI" statt "Claude" (Martins Vorgabe), der Anbieter steht nur beim Link, beim API-Key und beim Hinweis, wohin die Daten gehen.
+- Updates per Klick sind gebaut, brauchen aber einen Signaturschluessel: `npx tauri signer generate`, dann das Secret TAURI_SIGNING_PRIVATE_KEY (und _PASSWORD) sowie die Variable SPORTPULT_UPDATE_PUBKEY auf GitHub. Bis dahin oeffnet der Klick auf die Version die Releases.
+- tests/beispieldaten.py erzeugt eine erfundene Datenbank zum Ansehen der App.

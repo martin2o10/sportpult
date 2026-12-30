@@ -1,27 +1,37 @@
 //! Persoenliche Bestleistungen. Werden bei jeder Abfrage aus dem aktuellen
-//! Datenstand berechnet: eine Korrektur in der Quelle wirkt damit sofort.
+//! Datenstand berechnet: eine Korrektur in der Quelle wirkt damit sofort. Neben
+//! dem Bestwert aller Zeiten steht immer der des letzten Jahres.
 
-use std::collections::BTreeMap;
-
+use chrono::{DateTime, Duration, Utc};
 use serde::Serialize;
 use sportpult_core::rusqlite::{Connection, Error};
 use sportpult_core::sportart;
 
-use crate::evaluators::e1rm_epley;
+use crate::evaluators::{e1rm_epley, ts, BEST_TAGE};
+use crate::text::{km, kurz};
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
-pub struct Bestleistung {
-    pub gruppe: String,
-    pub name: String,
+pub struct Wert {
     pub wert: f64,
-    /// "s" (Zeit), "m" (Strecke), "hm" (Hoehenmeter) oder "kg"
-    pub einheit: &'static str,
     pub zusatz: String,
     pub activity_id: i64,
     pub start_time: String,
 }
 
-const LAUF: &[(&str, f64, &str)] = &[
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Bestleistung {
+    pub gruppe: String,
+    pub name: String,
+    /// "s" (Zeit), "m" (Strecke), "hm" (Hoehenmeter) oder "kg"
+    pub einheit: &'static str,
+    /// Bestwert aller Zeiten.
+    #[serde(flatten)]
+    pub immer: Wert,
+    /// Bestwert der letzten zwoelf Monate: der Massstab fuer heute.
+    pub jahr: Option<Wert>,
+}
+
+pub(crate) const LAUF: &[(&str, f64, &str)] = &[
     ("5 km", 5000.0, "$.fastestSplit_5000"),
     ("10 km", 10000.0, "$.fastestSplit_10000"),
     ("Halbmarathon", 21097.5, "$.fastestSplit_21098"),
@@ -30,35 +40,54 @@ const LAUF: &[(&str, f64, &str)] = &[
 /// Ohne gemessenen Abschnitt zaehlt eine ganze Einheit, wenn sie hoechstens
 /// so viel laenger ist als die Distanz (GPS-Abweichung im Wettkampf).
 const LAUF_TOLERANZ: f64 = 1.03;
+/// So weit darf eine eingetragene Wettkampfstrecke gerundet sein (42,2 km).
+const OFFIZIELL_TOLERANZ: f64 = 0.005;
 
-fn km(m: f64) -> String {
-    format!("{:.1} km", m / 1000.0).replace('.', ",")
+/// Alle Bestleistungen. `heute` bestimmt, was "letzte zwoelf Monate" heisst.
+pub fn berechnen(conn: &Connection, heute: DateTime<Utc>) -> Result<Vec<Bestleistung>, Error> {
+    let mut s = Sammler { ab: ts(heute - Duration::days(BEST_TAGE)), liste: Vec::new() };
+    laufen(conn, &mut s)?;
+    rad(conn, &mut s)?;
+    ergo(conn, &mut s)?;
+    kraft(conn, &mut s)?;
+    Ok(s.liste)
 }
 
-pub fn berechnen(conn: &Connection) -> Result<Vec<Bestleistung>, Error> {
-    let mut out = laufen(conn)?;
-    out.extend(rad(conn)?);
-    out.extend(ergo(conn)?);
-    out.extend(kraft(conn)?);
-    Ok(out)
+/// Fuehrt je Gruppe und Name den besten Wert, einmal immer und einmal im Jahr.
+struct Sammler {
+    ab: String,
+    liste: Vec<Bestleistung>,
 }
 
-/// Behaelt den besseren Wert; bei Gleichstand den frueheren.
-fn besser(alt: &mut Option<Bestleistung>, neu: Bestleistung, klein_ist_gut: bool) {
-    let ersetzen = match alt {
-        None => true,
-        Some(a) if a.wert == neu.wert => neu.start_time < a.start_time,
-        Some(a) => (neu.wert < a.wert) == klein_ist_gut,
-    };
-    if ersetzen {
-        *alt = Some(neu);
+impl Sammler {
+    fn dazu(&mut self, gruppe: &str, name: &str, einheit: &'static str, neu: Wert) {
+        let klein_ist_gut = einheit == "s";
+        // Bei Gleichstand gilt der fruehere.
+        let besser = |alt: &Wert| if neu.wert == alt.wert { neu.start_time < alt.start_time } else { (neu.wert < alt.wert) == klein_ist_gut };
+        let im_jahr = neu.start_time >= self.ab;
+        match self.liste.iter_mut().find(|b| b.gruppe == gruppe && b.name == name) {
+            Some(b) => {
+                if im_jahr && b.jahr.as_ref().map_or(true, besser) {
+                    b.jahr = Some(neu.clone());
+                }
+                if besser(&b.immer) {
+                    b.immer = neu;
+                }
+            }
+            None => self.liste.push(Bestleistung {
+                gruppe: gruppe.into(),
+                name: name.into(),
+                einheit,
+                jahr: im_jahr.then(|| neu.clone()),
+                immer: neu,
+            }),
+        }
     }
 }
 
 struct Einheit {
     id: i64,
     start: String,
-    dauer: f64,
     distanz: f64,
     hoehe: f64,
     art: String,
@@ -66,105 +95,137 @@ struct Einheit {
 
 fn einheiten(conn: &Connection, sport: &str) -> Result<Vec<Einheit>, Error> {
     let mut stmt = conn.prepare(
-        "SELECT id, start_time, duration_s, COALESCE(distance_m, 0), COALESCE(elevation_gain_m, 0), source_sport
+        "SELECT id, start_time, COALESCE(distance_m, 0), COALESCE(elevation_gain_m, 0), source_sport
          FROM activity WHERE sport_type = ?1",
     )?;
     let rows = stmt.query_map([sport], |r| {
         Ok(Einheit {
             id: r.get(0)?,
             start: r.get(1)?,
-            dauer: r.get(2)?,
-            distanz: r.get(3)?,
-            hoehe: r.get(4)?,
-            art: sportart::bezeichnung(sport, r.get::<_, Option<String>>(5)?.as_deref()),
+            distanz: r.get(2)?,
+            hoehe: r.get(3)?,
+            art: sportart::bezeichnung(sport, r.get::<_, Option<String>>(4)?.as_deref()),
         })
     })?;
     rows.collect()
 }
 
 /// Laengste Einheit und meiste Hoehenmeter einer Gruppe.
-fn weiteste(gruppe: &str, lang: &str, liste: &[&Einheit]) -> Vec<Bestleistung> {
-    let mut distanz = None;
-    let mut hoehe = None;
+fn weiteste(s: &mut Sammler, gruppe: &str, lang: &str, liste: &[&Einheit]) {
     for e in liste {
-        let neu = |name: &str, wert, einheit, zusatz| Bestleistung {
-            gruppe: gruppe.into(),
-            name: name.into(),
-            wert,
-            einheit,
-            zusatz,
-            activity_id: e.id,
-            start_time: e.start.clone(),
-        };
+        let neu = |wert, zusatz| Wert { wert, zusatz, activity_id: e.id, start_time: e.start.clone() };
         if e.distanz > 0.0 {
-            besser(&mut distanz, neu(lang, e.distanz, "m", String::new()), false);
-        }
-        if e.hoehe > 0.0 {
-            besser(&mut hoehe, neu("Meiste Höhenmeter", e.hoehe, "hm", km(e.distanz)), false);
+            s.dazu(gruppe, lang, "m", neu(e.distanz, String::new()));
         }
     }
-    distanz.into_iter().chain(hoehe).collect()
+    for e in liste.iter().filter(|e| e.hoehe > 0.0) {
+        s.dazu(gruppe, "Meiste Höhenmeter", "hm", Wert { wert: e.hoehe, zusatz: km(e.distanz), activity_id: e.id, start_time: e.start.clone() });
+    }
 }
 
-fn laufen(conn: &Connection) -> Result<Vec<Bestleistung>, Error> {
-    let laeufe = einheiten(conn, "running")?;
+/// Zeit ueber eine Wettkampfdistanz.
+pub(crate) struct Laufzeit {
+    /// Index in LAUF
+    pub strecke: usize,
+    pub wert: Wert,
+}
+
+/// Alle Zeiten ueber die Distanzen aus LAUF zwischen `ab` und `bis`. Je Lauf und
+/// Distanz zaehlt nur die beste Quelle: das offizielle Ergebnis, sonst Garmins
+/// Abschnitt, sonst der selbst berechnete, sonst der ganze Lauf.
+pub(crate) fn laufzeiten(conn: &Connection, ab: &str, bis: &str) -> Result<Vec<Laufzeit>, Error> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT a.id, a.start_time, COALESCE(a.distance_m, 0), a.duration_s, p.s5, p.s10, p.s21, p.s42,
+                (SELECT d.bestzeiten FROM activity_source_link l
+                   JOIN datei_auswertung d ON d.source = l.source AND d.external_id = l.external_id
+                  WHERE l.activity_id = a.id AND ABS(COALESCE(d.distanz_m, 0) - a.distance_m) <= 0.02 * a.distance_m
+                  ORDER BY l.neben LIMIT 1),
+                w.wettkampf, w.offiziell_m, w.offiziell_s
+         FROM activity a
+         LEFT JOIN (SELECT l.activity_id, MIN(json_extract(r.payload, '$.fastestSplit_5000')) s5, MIN(json_extract(r.payload, '$.fastestSplit_10000')) s10,
+                           MIN(json_extract(r.payload, '$.fastestSplit_21098')) s21, MIN(json_extract(r.payload, '$.fastestSplit_42195')) s42
+                      FROM activity_source_link l JOIN activity x ON x.id = l.activity_id
+                      JOIN raw_payload r ON r.source = l.source AND r.external_id = l.external_id
+                     WHERE l.source = 'garmin' AND x.sport_type = 'running' AND x.start_time >= ?1 AND x.start_time < ?2 AND json_valid(r.payload)
+                     GROUP BY l.activity_id) p ON p.activity_id = a.id
+         LEFT JOIN aktivitaet_eigen w ON w.activity_id = a.id
+         WHERE a.sport_type = 'running' AND a.start_time >= ?1 AND a.start_time < ?2",
+    )?;
     let mut out = Vec::new();
-    for (name, strecke, pfad) in LAUF {
-        let mut best = None;
-        let neu = |id: i64, start: &str, wert: f64, zusatz: String| Bestleistung {
-            gruppe: "Laufen".into(),
-            name: name.to_string(),
-            wert,
-            einheit: "s",
-            zusatz,
-            activity_id: id,
-            start_time: start.to_string(),
-        };
-        // Garmins schnellster Abschnitt innerhalb eines Laufs
-        let mut stmt = conn.prepare_cached(
-            "SELECT a.id, a.start_time, json_extract(p.payload, ?1), COALESCE(a.distance_m, 0)
-             FROM activity a
-             JOIN activity_source_link l ON l.activity_id = a.id AND l.source = 'garmin'
-             JOIN raw_payload p ON p.source = l.source AND p.external_id = l.external_id
-             WHERE a.sport_type = 'running' AND json_extract(p.payload, ?1) > 0",
-        )?;
-        let abschnitte = stmt.query_map([pfad], |r| {
-            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, f64>(2)?, r.get::<_, f64>(3)?))
-        })?;
-        for a in abschnitte {
-            let (id, start, zeit, distanz) = a?;
-            let zusatz = if distanz > strecke * LAUF_TOLERANZ {
-                format!("Abschnitt in {}", km(distanz))
-            } else {
-                String::new()
+    let mut rows = stmt.query([ab, bis])?;
+    while let Some(r) = rows.next()? {
+        let (id, start, distanz, dauer): (i64, String, f64, f64) = (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?);
+        let eigene: Vec<(f64, f64)> =
+            r.get::<_, Option<String>>(8)?.and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
+        let wettkampf = r.get::<_, Option<bool>>(9)?.unwrap_or(false);
+        let offiziell_m: Option<f64> = r.get::<_, Option<f64>>(10)?.filter(|_| wettkampf);
+        let offiziell_s: Option<f64> = r.get(11)?;
+        for (i, (_, m, _)) in LAUF.iter().enumerate() {
+            let garmin: Option<f64> = r.get::<_, Option<f64>>(4 + i)?.filter(|s| *s > 0.0);
+            let berechnet = eigene.iter().find(|e| e.0 == *m).map(|e| e.1);
+            let offiziell = match (offiziell_m, offiziell_s) {
+                (Some(o), _) => (o - m).abs() <= m * OFFIZIELL_TOLERANZ,
+                // Nur die Zeit eingetragen: die Uhr misst die Strecke auf etwa 2 % genau.
+                (None, Some(_)) => wettkampf && (distanz - m).abs() <= m * 0.02,
+                _ => false,
             };
-            besser(&mut best, neu(id, &start, zeit, zusatz), true);
+            let treffer = if offiziell {
+                Some((offiziell_s.unwrap_or(dauer), if offiziell_s.is_some() { "Wettkampf, offizielle Zeit".to_string() } else { "Wettkampf".to_string() }))
+            } else if let Some(s) = garmin.or(berechnet) {
+                Some((s, if distanz > m * LAUF_TOLERANZ { format!("schnellster Abschnitt in {}", km(distanz)) } else { String::new() }))
+            } else if dauer > 0.0 && distanz >= *m && distanz <= m * LAUF_TOLERANZ {
+                Some((dauer, format!("ganzer Lauf, {}", km(distanz))))
+            } else {
+                None
+            };
+            if let Some((wert, zusatz)) = treffer {
+                out.push(Laufzeit { strecke: i, wert: Wert { wert, zusatz, activity_id: id, start_time: start.clone() } });
+            }
         }
-        for e in laeufe.iter().filter(|e| {
-            e.dauer > 0.0 && e.distanz >= *strecke && e.distanz <= strecke * LAUF_TOLERANZ
-        }) {
-            besser(&mut best, neu(e.id, &e.start, e.dauer, format!("ganzer Lauf, {}", km(e.distanz))), true);
-        }
-        out.extend(best);
     }
-    out.extend(weiteste("Laufen", "Längster Lauf", &laeufe.iter().collect::<Vec<_>>()));
     Ok(out)
 }
 
-fn rad(conn: &Connection) -> Result<Vec<Bestleistung>, Error> {
-    let fahrten = einheiten(conn, "cycling")?;
+/// Zeiten eines Laufs neben der besten Zeit frueherer Laeufe seit `ab`:
+/// (Distanz, Zeit, bisher beste).
+pub(crate) fn vergleich_lauf(conn: &Connection, id: i64, start: &str, ab: &str) -> Result<Vec<(&'static str, f64, Option<f64>)>, Error> {
+    let alle = laufzeiten(conn, ab, &format!("{start}~"))?;
     let mut out = Vec::new();
+    for (i, (name, ..)) in LAUF.iter().enumerate() {
+        let Some(heute) = alle.iter().find(|z| z.strecke == i && z.wert.activity_id == id) else { continue };
+        let vorher = alle
+            .iter()
+            .filter(|z| z.strecke == i && z.wert.activity_id != id)
+            .map(|z| z.wert.wert)
+            .min_by(f64::total_cmp);
+        out.push((*name, heute.wert.wert, vorher));
+    }
+    Ok(out)
+}
+
+fn laufen(conn: &Connection, s: &mut Sammler) -> Result<(), Error> {
+    let mut zeiten = laufzeiten(conn, "", "~")?;
+    zeiten.sort_by_key(|z| z.strecke);
+    for z in zeiten {
+        s.dazu("Laufen", LAUF[z.strecke].0, "s", z.wert);
+    }
+    let laeufe = einheiten(conn, "running")?;
+    weiteste(s, "Laufen", "Längster Lauf", &laeufe.iter().collect::<Vec<_>>());
+    Ok(())
+}
+
+fn rad(conn: &Connection, s: &mut Sammler) -> Result<(), Error> {
+    let fahrten = einheiten(conn, "cycling")?;
     // "Radfahren" steht fuer Fahrten, bei denen die Quelle keinen Radtyp nennt.
     for typ in ["Gravel", "Rennrad", "Mountainbike", "Radfahren"] {
         let liste: Vec<&Einheit> = fahrten.iter().filter(|e| e.art == typ).collect();
-        let gruppe = if typ == "Radfahren" { "Rad ohne Typ" } else { typ };
-        out.extend(weiteste(gruppe, "Längste Fahrt", &liste));
+        weiteste(s, if typ == "Radfahren" { "Rad ohne Typ" } else { typ }, "Längste Fahrt", &liste);
     }
-    Ok(out)
+    Ok(())
 }
 
 /// Nur durchgehende Ruder-Ergebnisse aus dem Concept2 Logbook, keine Intervalle.
-fn ergo(conn: &Connection) -> Result<Vec<Bestleistung>, Error> {
+fn ergo(conn: &Connection, s: &mut Sammler) -> Result<(), Error> {
     let mut stmt = conn.prepare(
         "SELECT a.id, a.start_time, a.duration_s, json_extract(p.payload, '$.distance')
          FROM activity a
@@ -177,68 +238,58 @@ fn ergo(conn: &Connection) -> Result<Vec<Bestleistung>, Error> {
     let rows: Vec<(i64, String, f64, f64)> = stmt
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
         .collect::<Result<_, _>>()?;
-    let mut best: [Option<Bestleistung>; 3] = Default::default();
-    for (id, start, dauer, distanz) in rows {
-        let split = dauer / (distanz / 500.0);
-        let neu = |name: &str, wert, einheit| Bestleistung {
-            gruppe: "Ergometer".into(),
-            name: name.into(),
-            wert,
-            einheit,
-            zusatz: format!("{}:{:04.1} /500 m", (split / 60.0) as i64, split % 60.0).replace('.', ","),
-            activity_id: id,
-            start_time: start.clone(),
-        };
-        if distanz == 2000.0 {
-            besser(&mut best[0], neu("2.000 m", dauer, "s"), true);
+    let mut je = |name: &str, einheit, passt: &dyn Fn(f64, f64) -> bool| {
+        for (id, start, dauer, distanz) in rows.iter().filter(|r| passt(r.2, r.3)) {
+            let split = dauer / (distanz / 500.0);
+            s.dazu(
+                "Ergometer",
+                name,
+                einheit,
+                Wert {
+                    wert: if einheit == "s" { *dauer } else { *distanz },
+                    zusatz: format!("{}:{:04.1} pro 500 m", (split / 60.0) as i64, split % 60.0).replace('.', ","),
+                    activity_id: *id,
+                    start_time: start.clone(),
+                },
+            );
         }
-        if distanz == 5000.0 {
-            besser(&mut best[1], neu("5.000 m", dauer, "s"), true);
-        }
-        if (dauer - 1800.0).abs() < 1.0 {
-            besser(&mut best[2], neu("30 Minuten", distanz, "m"), false);
-        }
-    }
-    Ok(best.into_iter().flatten().collect())
+    };
+    je("2.000 m", "s", &|_, m| m == 2000.0);
+    je("5.000 m", "s", &|_, m| m == 5000.0);
+    je("10.000 m", "s", &|_, m| m == 10000.0);
+    je("30 Minuten", "m", &|s, _| (s - 1800.0).abs() < 1.0);
+    je("60 Minuten", "m", &|s, _| (s - 3600.0).abs() < 1.0);
+    Ok(())
 }
 
 /// Hoechstes Gewicht je Uebung, bei gleichem Gewicht mit mehr Wiederholungen.
-fn kraft(conn: &Connection) -> Result<Vec<Bestleistung>, Error> {
+fn kraft(conn: &Connection, s: &mut Sammler) -> Result<(), Error> {
     let mut stmt = conn.prepare(
-        "SELECT e.canonical_name, s.weight_kg, COALESCE(s.reps, 0), a.id, a.start_time
+        "SELECT e.canonical_name, s.weight_kg, MAX(COALESCE(s.reps, 0)), a.id, a.start_time
          FROM strength_set s JOIN exercise e ON e.id = s.exercise_id JOIN activity a ON a.id = s.activity_id
-         WHERE s.weight_kg > 0 ORDER BY s.weight_kg DESC, s.reps DESC, a.start_time",
+         WHERE s.weight_kg > 0 GROUP BY e.id, s.weight_kg, a.id
+         ORDER BY e.canonical_name, s.weight_kg DESC, 3 DESC, a.start_time",
     )?;
-    let rows = stmt.query_map([], |r| {
-        Ok((
-            r.get::<_, String>(0)?,
-            r.get::<_, f64>(1)?,
-            r.get::<_, i64>(2)?,
-            r.get::<_, i64>(3)?,
-            r.get::<_, String>(4)?,
-        ))
-    })?;
-    let mut je: BTreeMap<String, Bestleistung> = BTreeMap::new();
-    for z in rows {
-        let (uebung, kg, wdh, id, start) = z?;
-        let mut zusatz = if wdh > 0 { format!("{wdh} Wdh.") } else { String::new() };
-        if let Some(e) = e1rm_epley(kg, wdh).filter(|_| wdh > 1) {
-            zusatz += &format!(", geschätztes 1RM {e:.0} kg");
+    let mut rows = stmt.query([])?;
+    let mut gesehen: Vec<(String, bool)> = Vec::new();
+    while let Some(r) = rows.next()? {
+        let (uebung, kg, wdh, id, start): (String, f64, i64, i64, String) = (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?);
+        // Beste Zeile zuerst: je Uebung zaehlt die erste, einmal immer, einmal im Jahr.
+        let im_jahr = start >= s.ab;
+        let kennung = |j| (uebung.clone(), j);
+        if gesehen.contains(&kennung(true)) || (gesehen.contains(&kennung(false)) && !im_jahr) {
+            continue;
         }
-        je.entry(uebung.clone()).or_insert(Bestleistung {
-            gruppe: "Kraft".into(),
-            name: gross(&uebung),
-            wert: kg,
-            einheit: "kg",
-            zusatz,
-            activity_id: id,
-            start_time: start,
-        });
+        gesehen.push(kennung(im_jahr));
+        let mut zusatz = match wdh {
+            0 => String::new(),
+            1 => "1 Wiederholung".to_string(),
+            n => format!("{n} Wiederholungen"),
+        };
+        if let Some(e) = e1rm_epley(kg, wdh).filter(|_| wdh > 1) {
+            zusatz += &format!(", entspricht etwa {} kg für eine einzelne", kurz(e.round()));
+        }
+        s.dazu("Kraft", &uebung, "kg", Wert { wert: kg, zusatz, activity_id: id, start_time: start });
     }
-    Ok(je.into_values().collect())
-}
-
-fn gross(s: &str) -> String {
-    let mut c = s.chars();
-    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+    Ok(())
 }

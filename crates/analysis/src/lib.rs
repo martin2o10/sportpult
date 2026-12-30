@@ -8,10 +8,20 @@
 
 pub mod bestleistungen;
 pub mod bewertung;
+pub mod dateien;
+pub mod eigen;
+pub mod einzel;
 pub mod engine;
 pub mod evaluators;
+pub mod liste;
+pub mod prognose;
+pub mod renntag;
 pub mod teilen;
+pub mod text;
+pub mod tipps;
 pub mod ziele;
+pub mod zonen;
+pub mod zustand;
 
 pub use bewertung::{Bewertung, Bezug, Punkt};
 pub use engine::{AnalysisEngine, AnalysisResult, AnalysisRunReport, PushBudget};

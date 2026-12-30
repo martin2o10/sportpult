@@ -7,6 +7,7 @@
 pub mod concept2;
 pub mod garmin;
 pub mod http;
+pub mod originale;
 pub mod sanitize;
 pub mod strava;
 pub mod zugang;
