@@ -10,6 +10,7 @@ pub mod bestleistungen;
 pub mod bewertung;
 pub mod engine;
 pub mod evaluators;
+pub mod teilen;
 pub mod ziele;
 
 pub use bewertung::{Bewertung, Bezug, Punkt};

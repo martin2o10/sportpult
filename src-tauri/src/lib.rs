@@ -821,6 +821,47 @@ fn records_list(app: AppHandle) -> Result<Vec<sportpult_analysis::bestleistungen
     sportpult_analysis::bestleistungen::berechnen(&*state_conn(&app)?).map_err(|e| e.to_string())
 }
 
+/// Tageswerte fuer ein teilbares Bild, beide Tage eingeschlossen.
+#[tauri::command]
+fn share_period(app: AppHandle, from: chrono::NaiveDate, to: chrono::NaiveDate) -> Result<Vec<sportpult_analysis::teilen::Tageswert>, String> {
+    sportpult_analysis::teilen::zeitraum(&*state_conn(&app)?, from, to).map_err(|e| e.to_string())
+}
+
+/// Die Aktivitaet und bis zu neun fruehere derselben Sportart, aelteste zuerst.
+#[tauri::command]
+fn share_activity(app: AppHandle, id: i64) -> Result<Vec<sportpult_analysis::teilen::Vergleichswert>, String> {
+    sportpult_analysis::teilen::vergleich(&*state_conn(&app)?, id, 10).map_err(|e| e.to_string())
+}
+
+/// Speichert ein in der Oberflaeche gezeichnetes PNG an einem selbst gewaehlten
+/// Ort. Liefert den Pfad oder null, wenn der Nutzer abbricht.
+#[tauri::command]
+async fn image_save(app: AppHandle, name: String, png_base64: String) -> Result<Option<String>, String> {
+    use base64::Engine;
+    use tauri_plugin_dialog::DialogExt;
+    tauri::async_runtime::spawn_blocking(move || {
+        let bild = base64::engine::general_purpose::STANDARD.decode(png_base64).map_err(|e| e.to_string())?;
+        if !bild.starts_with(b"\x89PNG\r\n\x1a\n") {
+            return Err("Das Bild ist keine PNG-Datei".into());
+        }
+        let Some(ziel) = app
+            .dialog()
+            .file()
+            .set_title("Bild speichern")
+            .set_file_name(name)
+            .add_filter("PNG-Bild", &["png"])
+            .blocking_save_file()
+        else {
+            return Ok(None);
+        };
+        let ziel = ziel.into_path().map_err(|e| e.to_string())?;
+        std::fs::write(&ziel, bild).map_err(|e| e.to_string())?;
+        Ok(Some(ziel.display().to_string()))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Entfernt eine Aktivitaet, die es in der Quelle nicht mehr gibt.
 #[tauri::command]
 async fn activity_remove(app: AppHandle, id: i64) -> Result<(), String> {
@@ -1239,6 +1280,9 @@ pub fn run() {
             backup_create,
             backup_last,
             records_list,
+            share_period,
+            share_activity,
+            image_save,
             activity_remove,
             merge_run,
             insights_run,

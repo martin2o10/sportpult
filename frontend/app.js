@@ -87,6 +87,7 @@ const ansichten = {
   uebersicht: ladeUebersicht,
   aktivitaeten: () => ladeAktivitaeten(true),
   bestleistungen: ladeBestleistungen,
+  teilen: ladeTeilen,
   plan: ladePlan,
   ziele: () => Promise.all([ladeZiele(), ladeProfil()]),
   verbindungen: ladeVerbindungen,
@@ -372,7 +373,9 @@ function analyse(a) {
     const [neu] = await invoke('activities_list', { limit: 1, id: a.id });
     if (neu) box.replaceWith(analyse(neu));
   });
-  box.append(knopf);
+  const bild = el('button', { className: 'text' }, 'Bild teilen');
+  bild.onclick = () => teileAktivitaet(a);
+  box.append(el('div', { className: 'zeile links' }, knopf, bild));
   return box;
 }
 
@@ -752,6 +755,7 @@ async function auffrischen() {
 }
 
 window.addEventListener('DOMContentLoaded', async () => {
+  verdrahteTeilen();
   verdrahtePlan();
   verdrahteZiele();
   verdrahteVerbindungen();
