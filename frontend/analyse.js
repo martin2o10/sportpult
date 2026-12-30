@@ -17,7 +17,7 @@ async function ladeAnalyse() {
   if (aktuelleAnsicht() !== 'analyse') return;
   const box = $('#analyse-inhalt');
   await ladeTagesform($('#analyse-tagesform'));
-  if (!d.entwicklung.jahre.length) return box.replaceChildren(el('p', { className: 'karte' }, 'Noch keine Aktivitäten geladen. Verbinde zuerst Garmin oder Concept2 unter ', el('a', { href: '#verbindungen' }, 'Verbindungen'), '.'));
+  if (!d.entwicklung.jahre.length) return box.replaceChildren(nochNichts('Hier siehst du, wie sich Ausdauer, Kraft und Belastung entwickeln.'));
   box.replaceChildren(
     el('h2', {}, 'Wo du heute stehst'), el('div', { className: 'raster aussagen' }, ...d.aussagen.map(aussageKarte)),
     el('div', { className: 'raster breit-2' }, ...[zielBild(d.ziel), belastungBild(d.belastung), ausdauerBild(d.ausdauer), verteilungBild(d.verteilung), kraftBild(d.kraft), gruppenBild(d.kraft)].filter(Boolean).map((f) => el('div', { className: 'karte' }, f))),
@@ -98,7 +98,7 @@ function gruppenBild(k) {
 function entwicklungBild(e) {
   const w = analyseWahl;
   const reihe = e[w.zeit];
-  const masse = { stunden: ['Trainingszeit', (v) => `${zahl(v, v % 1 && v < 10 ? 1 : 0)} h`], km: ['Kilometer', (v) => `${zahl(v)} km`], hoehenmeter: ['Höhenmeter', (v) => `${zahl(v)} m`], anzahl: ['Einheiten', (v) => zahl(v)] };
+  const masse = { stunden: ['Trainingszeit', stunden], km: ['Kilometer', (v) => `${zahl(v)} km`], hoehenmeter: ['Höhenmeter', (v) => `${zahl(v)} m`], anzahl: ['Einheiten', (v) => zahl(v)] };
   const [name, text] = masse[w.mass];
   const werte = reihe.map((r) => {
     const g = {};

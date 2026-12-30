@@ -60,6 +60,7 @@ Jede Analyse sagt "Gut" und "Besser machen", jeweils mit Bezug: Allgemein, Saiso
 | Saetze je Muskelgruppe (7 Tage) | Allgemein | nur Info, Zielmenge haengt vom Plan ab | - |
 | Laeufe pro Woche (4-Wochen-Schnitt) gegen 3; Rad/Erg zaehlen als Cross-Training gegen 2 | Saisonziel Lauf | ja | [FIRST] |
 | Anteil Laufzeit schneller als Zielpace (4 Wochen, ab 3 Laeufen): ueber 30 % "besser machen". Schneller als Wettkampfpace ist sicher nicht locker; der Anteil ist also eine Untergrenze fuer harte Zeit | Saisonziel Lauf | ja | [Stöggl 2015] |
+| Lauftraining ueberwiegend ruhig (4 Wochen): Lob nur, wenn mindestens 70 % der gemessenen Laufzeit in den Pulszonen 1 und 2 liegen. Langsamer als Zielpace allein genuegt nicht | Saisonziel Lauf | ja | [Stöggl 2015] |
 | Pace gegen Zielpace der Einheit | Saisonziel | nur Info (ohne Plan unklar, ob locker oder schnell gewollt) | Rechnung |
 | Kraft parallel zum Ausdauerziel | Saisonziel | gut | [Berryman 2018] |
 | Wochenstunden und Trainingstage gegen den eigenen Rahmen | Saisonziel | nur bei Ueberschreitung | eigene Vorgabe |

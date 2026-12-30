@@ -56,13 +56,35 @@ function vor(iso) {
   return `vor ${Math.round(min / 1440)} Tagen`;
 }
 
+/// Stunden als Zahl: "2 h" oder "1:52 h", grosse Werte gerundet.
+const stunden = (h) => (h % 1 && h < 10 ? dauer(h * 3600) : `${zahl(h)} h`);
+
 // --- Meldungen -------------------------------------------------------------
+
+/// Uebersetzt technische Fehler aus dem Kern in das, was zu tun ist.
+function verstaendlich(fehler) {
+  const text = String(fehler);
+  const quelle = text.match(/^(?:Connector-Fehler|Ungueltige Daten vom Connector) \((\w+)\): (.*)$/s);
+  if (!quelle) {
+    return /^(SQLite-Fehler|SQLite|Datenbankfehler|Dateisystemfehler): /.test(text)
+      ? `Sportpult konnte seine Daten nicht lesen oder speichern. Starte die App neu. Bleibt der Fehler, hilft diese Angabe weiter: ${text}`
+      : text;
+  }
+  const name = QUELLEN[quelle[1]] || quelle[1];
+  const status = Number(quelle[2].match(/HTTP (\d{3})/)?.[1]);
+  if (quelle[2].includes('Transportfehler')) return `${name} ist gerade nicht erreichbar. Prüfe deine Internetverbindung und versuche es noch einmal.`;
+  if (status === 401 || status === 403) return quelle[1] === 'concept2' ? 'Concept2 hat den Token nicht angenommen. Kopiere ihn noch einmal vollständig aus dem Logbook oder erzeuge dort einen neuen.' : `${name} hat den Zugang abgelehnt. Melde dich unter „Einstellungen“ neu an.`;
+  if (status === 429) return `${name} lässt gerade keine weiteren Abfragen zu. Versuche es in einer Stunde noch einmal.`;
+  if (status >= 500) return `Bei ${name} gibt es gerade eine Störung. Versuche es später noch einmal.`;
+  return `${name}: ${quelle[2]}`;
+}
 
 let meldungTimer;
 function melde(text, fehler = false) {
   const m = $('#meldung');
-  m.textContent = text;
+  m.setAttribute('role', fehler ? 'alert' : 'status');
   m.classList.toggle('fehler', fehler);
+  $('#meldung-text').textContent = text;
   m.hidden = false;
   clearTimeout(meldungTimer);
   if (!fehler) meldungTimer = setTimeout(() => (m.hidden = true), 6000);
@@ -74,7 +96,7 @@ async function tue(knopf, fn) {
   try {
     return await fn();
   } catch (e) {
-    melde(String(e), true);
+    melde(verstaendlich(e), true);
     return undefined;
   } finally {
     if (knopf) knopf.disabled = false;
@@ -173,10 +195,12 @@ async function abgleichen(quellen) {
     await tue($('#btn-abgleich'), async () => {
       $('#meldung').hidden = true;
       const r = (await invoke('sync_run', { source: q })).sync;
-      const teile = [`${r.new} neu`, `${r.changed} geändert`];
+      const teile = [];
+      if (r.new) teile.push(r.new === 1 ? 'eine neue Einheit' : `${zahl(r.new)} neue Einheiten`);
+      if (r.changed) teile.push(`${zahl(r.changed)} geändert`);
       if (r.missing) teile.push(`${r.missing} in der Quelle gelöscht`);
       if (r.failed.length) teile.push(`${r.failed.length} nicht geladen, wird erneut versucht`);
-      melde(`${QUELLEN[q]} abgeglichen: ${teile.join(', ')}.`, r.failed.length > 0);
+      melde(`${QUELLEN[q]}: ${teile.join(', ') || 'Alles ist auf dem neuesten Stand'}.`, r.failed.length > 0);
     });
   }
   await ladeStand();
@@ -207,7 +231,7 @@ async function ladeUebersicht() {
     invoke('plan_list'),
     invoke('calendar_range', { from: tagText(heute), to: tagText(plusTage(heute, 14)) }),
   ]);
-  zeigeSchritte(ziele, profil, plaene);
+  zeigeSchritte(ziele, plaene, letzte.length > 0);
   zeigeCountdown(ziele);
   zeigeDieseWoche(wochen[wochen.length - 1], profil);
   zeigeWochen(wochen);
@@ -215,10 +239,13 @@ async function ladeUebersicht() {
   // Die Seite steht, die Rechnungen kommen nach.
   const [a, stand] = await Promise.all([letzte.length ? invoke('activity_detail', { id: letzte[0].id }) : null, letzte.length ? invoke('analysis_overview') : null]);
   $('#letzte').replaceChildren();
+  $('#uebersicht-raster').hidden = !a && !ziele.length && !plaene.length;
+  $('#uebersicht-raster').classList.toggle('schmal', !a);
+  $('#wochen').hidden = !a;
   await ladeTagesform($('#tagesform'));
   $('#letzte-analyse').hidden = !a;
   $('#stand-heute').hidden = !stand;
-  if (!a) return $('#letzte').append(el('p', { className: 'karte hinweis' }, 'Noch keine Aktivitäten geladen.'));
+  if (!a) return;
   $('#letzte').append(kopfbild(a, a.id, [
     el('p', { className: 'art' }, sportzeichen(a.sport_type), `Letzte Einheit: ${a.art}`),
     el('h2', { className: 'titel' }, el('a', { href: '#aktivitaet/' + a.id }, hatName(a) ? a.name : a.art)),
@@ -228,7 +255,7 @@ async function ladeUebersicht() {
   if (!teile.length && b.hinweise.length) teile.push(punkte('Zur Einordnung', b.hinweise.slice(0, 2), 'einordnung'));
   $('#letzte-analyse').className = 'karte analyse';
   $('#letzte-analyse').replaceChildren(el('h2', {}, 'So war deine letzte Einheit'), ...(teile.length ? teile : [el('p', { className: 'hinweis' }, 'Für eine Bewertung fehlen noch ähnliche Einheiten oder ein Ziel.')]),
-    a.zielzeile ? el('p', { className: 'zielbezug' }, a.zielzeile) : null || '', el('p', {}, el('a', { href: '#aktivitaet/' + a.id }, 'Ganze Auswertung ansehen')));
+    a.zielzeile ? el('p', { className: 'zielbezug' }, 'Darauf trainierst du hin: ' + ohneVorspann(a.zielzeile)) : '', el('p', {}, el('a', { href: '#aktivitaet/' + a.id }, 'Ganze Auswertung ansehen')));
   const wichtig = [...stand.aussagen].sort((x, y) => ({ achtung: 0, gut: 1, neutral: 2 })[x.ton] - { achtung: 0, gut: 1, neutral: 2 }[y.ton]).slice(0, 3);
   $('#stand-heute').replaceChildren(el('h2', {}, 'Dein Stand heute'), ...wichtig.map(aussageKarte), el('p', {}, el('a', { href: '#analyse' }, 'Zur Analyse')));
 }
@@ -241,23 +268,38 @@ function zeigeNaechste(liste, plaene) {
   el('p', {}, liste.length || plaene.length ? el('a', { href: '#kalender' }, 'Zum Kalender') : el('a', { href: '#plan' }, 'Trainingsplan erstellen')));
 }
 
-function zeigeSchritte(ziele, profil, plaene) {
+/// Der Weg vom ersten Start bis zum Plan. Nur der naechste Schritt hat einen
+/// Knopf. Garmin oder Concept2 genuegt, nicht jeder hat beides.
+function zeigeSchritte(ziele, plaene, hatDaten) {
   const schritte = [
-    [verbindungen.garmin?.connected, '#verbindungen', 'Garmin verbinden'],
-    [verbindungen.concept2?.connected, '#verbindungen', 'Concept2 Logbook verbinden'],
-    [ziele.some((z) => z.status === 'active'), '#ziele', 'Ziele eintragen'],
-    [profil.einheiten || profil.stunden_von || profil.stunden_bis, '#ziele', 'Zeit, Einschränkungen und Ausrüstung angeben'],
-    [plaene.length > 0, '#plan', 'Trainingsplan erstellen'],
+    [hatDaten || Object.keys(QUELLEN).some((q) => verbindungen[q]?.connected), '#verbindungen', 'Garmin oder Concept2 verbinden', 'Sportpult holt dann deine Trainings der letzten Jahre.'],
+    [ziele.some((z) => z.status === 'active'), '#ziele', 'Ziel eintragen', 'Zum Beispiel ein Lauf mit Termin oder einfach „kräftiger werden“. Dazu, wie viel Zeit du hast.'],
+    [plaene.length > 0, '#plan', 'Trainingsplan erstellen', 'Er richtet sich nach deinem Ziel, deiner Zeit und deinem bisherigen Training.'],
   ];
   const box = $('#start-schritte');
   box.hidden = schritte.every(([fertig]) => fertig);
-  box.textContent = '';
-  box.append(
-    el('h2', {}, 'So legst du los'),
-    el('ol', { className: 'schritte' }, ...schritte.map(([fertig, ziel, text]) =>
-      el('li', { className: fertig ? 'fertig' : '' }, fertig ? `${text}: erledigt` : el('a', { href: ziel }, text)))),
+  // Wer schon Trainings hat, sieht zuerst die letzte Einheit.
+  $(hatDaten ? '#uebersicht-raster' : '#letzte').before(box);
+  const dran = schritte.findIndex(([fertig]) => !fertig);
+  box.replaceChildren(
+    el('h2', {}, hatDaten ? 'Noch zu tun' : 'Willkommen bei Sportpult'),
+    ...(hatDaten ? [] : [el('p', {}, 'Sportpult sammelt deine Trainings, erklärt dir, was gut lief und was besser geht, und hilft dir mit einem Trainingsplan. In drei Schritten geht es los.')]),
+    el('ol', { className: 'schritte' }, ...schritte.map(([fertig, ziel, name, text], i) => el('li', { className: fertig ? 'fertig' : i === dran ? 'dran' : '' },
+      el('div', {}, el('b', {}, name), fertig ? el('span', { className: 'erledigt' }, symbol('haken'), 'Erledigt') : el('small', {}, text)),
+      fertig ? null : el('a', { href: ziel, className: i === dran ? 'knopf' : '', 'aria-label': `${name}: los geht’s` }, i === dran ? 'Los geht’s' : 'Öffnen')))),
+    ...(laufend.size ? [el('p', { className: 'hinweis' }, 'Deine Trainings werden gerade geladen. Beim ersten Mal dauert das einige Minuten.')] : []),
   );
 }
+
+/// Leere Seite: wofuer sie da ist und was als Naechstes zu tun ist.
+function nochNichts(wofuer) {
+  const verbunden = Object.keys(QUELLEN).some((q) => verbindungen[q]?.connected);
+  return el('div', { className: 'karte leerseite' }, el('p', {}, wofuer),
+    el('p', {}, laufend.size ? 'Deine Trainings werden gerade geladen. Beim ersten Mal dauert das einige Minuten.' : verbunden ? 'Bisher ist noch keine Einheit geladen. Klicke im Menü auf „Neue Daten holen“.' : 'Dafür braucht Sportpult zuerst deine Trainings.'),
+    laufend.size || verbunden ? null : el('a', { className: 'knopf', href: '#verbindungen' }, 'Garmin oder Concept2 verbinden'));
+}
+
+const ohneVorspann = (zielzeile) => zielzeile.replace(/^Deine Ziele: /, '');
 
 function zeigeCountdown(ziele) {
   const box = $('#countdown');
@@ -279,7 +321,7 @@ function zeigeDieseWoche(woche, profil) {
   const h = (n) => zahl(n, n % 1 ? 1 : 0);
   const ziel = von && bis && von !== bis ? `${h(von)} bis ${h(bis)}` : von || bis ? h(von || bis) : '';
   $('#diese-woche').replaceChildren(
-    el('strong', {}, zahl((woche?.dauer_s || 0) / 3600, 1) + ' h'),
+    el('strong', {}, woche?.dauer_s ? dauer(woche.dauer_s) : '0 h'),
     ...(ziel ? [el('p', { className: 'hinweis' }, `Ziel ${ziel} h`)] : []),
   );
 }
@@ -298,7 +340,7 @@ function zeigeWochen(wochen) {
   const benutzt = SPORT.filter(([s]) => gruppen.some((g) => g[s]));
   box.replaceChildren(figur('Trainingszeit pro Woche', '', balkendiagramm({
     titel: 'Trainingszeit pro Woche', beschriftung: (i) => ((wochen.length - 1 - i) % 2 === 0 ? tagKurz(wochen[i].montag) : ''), lang: (i) => wochenText(wochen[i]),
-    werte: gruppen, reihen: benutzt, text: (h) => `${zahl(h, h % 1 ? 1 : 0)} h`, hoehe: 220,
+    werte: gruppen, reihen: benutzt, text: stunden, hoehe: 220,
   }), { legende: benutzt, tabelle: [['Woche ab', ...benutzt.map(([, n]) => n), 'Gesamt'],
     () => wochen.map((w, i) => [datum(w.montag + 'T00:00'), ...benutzt.map(([s]) => (gruppen[i][s] ? dauer(gruppen[i][s] * 3600) : '–')), dauer(w.dauer_s)]).reverse()] }));
 }
@@ -306,7 +348,7 @@ function zeigeWochen(wochen) {
 function wochenText(w) {
   const zeilen = [`Woche ab ${datum(w.montag + 'T00:00')}: ${dauer(w.dauer_s)}`];
   for (const [name, u] of Object.entries(w.je_sportart)) {
-    zeilen.push([`${name} ${u.anzahl}×`, dauer(u.dauer_s), km(u.distanz_m), u.hoehenmeter >= 1 ? zahl(u.hoehenmeter) + ' Hm' : ''].filter(Boolean).join(', '));
+    zeilen.push([`${name} ${u.anzahl}×`, dauer(u.dauer_s), km(u.distanz_m), u.hoehenmeter >= 1 ? zahl(u.hoehenmeter) + ' m bergauf' : ''].filter(Boolean).join(', '));
   }
   return zeilen;
 }
@@ -332,7 +374,7 @@ function werte(a) {
   return [
     dauer(a.duration_s),
     km(a.distance_m),
-    a.elevation_gain_m >= 1 ? zahl(a.elevation_gain_m) + ' Hm' : '',
+    a.elevation_gain_m >= 1 ? zahl(a.elevation_gain_m) + ' m bergauf' : '',
     a.avg_heart_rate ? 'Puls ' + a.avg_heart_rate : '',
     a.calories_kcal ? zahl(a.calories_kcal) + ' kcal' : '',
   ].filter(Boolean);
@@ -342,7 +384,7 @@ function werte(a) {
 function spalten(a) {
   const m = a.distance_m, t = a.duration_s;
   const strecke = m ? [zahl(m / 1000, m < 100000 ? 1 : 0), 'km'] : null;
-  const hm = a.elevation_gain_m >= 1 ? [zahl(a.elevation_gain_m), 'Höhenm.'] : null;
+  const hm = a.elevation_gain_m >= 1 ? [zahl(a.elevation_gain_m), 'm bergauf'] : null;
   const je = {
     running: [strecke, m ? [uhrzeit(t / (m / 1000)), 'pro km'] : null, hm],
     cycling: [strecke, m ? [zahl((m / t) * 3.6, 1), 'km/h'] : null, hm],
@@ -439,7 +481,9 @@ async function ladeAktivitaeten(neu) {
     if (a.missing) zeile.append(geloescht(a, zeile));
     block.append(zeile);
   }
-  if (!geladen) liste.append(el('p', { className: 'karte' }, Object.values(f).some((v) => v && v !== 'datum') ? 'Dazu passt keine Aktivität. Ändere die Suche oder setze die Filter zurück.' : 'Noch keine Aktivitäten geladen.'));
+  const gefiltert = Object.values(f).some((v) => v && v !== 'datum');
+  $('#filter').hidden = !geladen && !gefiltert;
+  if (!geladen) liste.append(gefiltert ? el('p', { className: 'karte' }, 'Dazu passt keine Aktivität. Ändere die Suche oder setze die Filter zurück.') : nochNichts('Hier findest du später alle deine Einheiten.'));
   $('#btn-mehr').hidden = geladen >= r.total;
 }
 
@@ -468,7 +512,7 @@ function pbWert(p) {
   // Das Ergometer misst Zehntelsekunden, sie zaehlen dort fuer die Bestzeit.
   if (p.einheit === 's' && p.gruppe === 'Ergometer') return `${Math.floor(p.wert / 60)}:${zahl(p.wert % 60, 1).padStart(4, '0')}`;
   if (p.einheit === 's') return uhrzeit(p.wert);
-  if (p.einheit === 'hm') return zahl(p.wert) + ' Hm';
+  if (p.einheit === 'hm') return zahl(p.wert) + ' m';
   if (p.einheit === 'kg') return zahl(p.wert, p.wert % 1 ? 1 : 0) + ' kg';
   return p.gruppe === 'Ergometer' ? zahl(p.wert) + ' m' : zahl(p.wert / 1000, 1) + ' km';
 }
@@ -489,12 +533,13 @@ async function ladeBestleistungen() {
   const liste = await invoke('records_list');
   const box = $('#pb');
   box.textContent = '';
+  $('#pb-hinweis').hidden = !liste.length;
   if (!liste.length) {
-    box.append(el('p', { className: 'karte' }, 'Noch keine Bestleistungen. Sie erscheinen, sobald passende Aktivitäten geladen sind.'));
+    box.append(nochNichts('Hier stehen deine schnellsten Zeiten, längsten Strecken und schwersten Gewichte.'));
     return;
   }
   const wert = (p, w) => (w
-    ? [el('a', { href: '#aktivitaet/' + w.activity_id }, pbWert({ ...p, ...w })), el('small', {}, [w.zusatz, `${datum(w.start_time)}, ${alter(w.start_time)}`].filter(Boolean).join(', '))]
+    ? [el('a', { href: '#aktivitaet/' + w.activity_id }, pbWert({ ...p, ...w })), w.zusatz ? el('small', {}, w.zusatz) : '', el('small', {}, `${datum(w.start_time)}, ${alter(w.start_time)}`)]
     : [el('span', { className: 'leer' }, '–'), el('small', {}, 'nichts in dieser Zeit')]);
   const raster = el('div', { className: 'raster breit-2' });
   for (const gruppe of new Set(liste.map((p) => p.gruppe))) {
@@ -504,8 +549,8 @@ async function ladeBestleistungen() {
         el('tbody', {}, ...liste.filter((p) => p.gruppe === gruppe).map((p) => {
           const gleich = p.jahr && p.jahr.wert === p.wert;
           return el('tr', {}, el('th', { scope: 'row' }, p.name), el('td', { className: 'jetzt' }, ...wert(p, p.jahr)),
-            gleich ? el('td', {}, el('span', { className: 'schild' }, symbol('bestleistungen'), 'Aktueller Rekord')) : el('td', {}, ...wert(p, p)));
-        })))));
+            gleich ? el('td', {}, el('span', { className: 'schild' }, symbol('bestleistungen'), 'Dein Rekord')) : el('td', {}, ...wert(p, p)));
+        }))), s === 'strength' ? begriffe(['maximalkraft']) : ''));
   }
   box.append(raster, el('p', { className: 'hinweis' }, 'Berechnet aus allen geladenen Aktivitäten. Offizielle Wettkampfzeiten kannst du auf der Seite einer Aktivität eintragen, sie zählen dann hier.'));
 }
@@ -865,7 +910,7 @@ async function ladeVerbindungen() {
     if (q !== 'claude' && v.activities) stand.append(`, ${zahl(v.activities)} Aktivitäten`);
     if (laufend.has(q)) stand.append(', lädt gerade. Beim ersten Mal kann das einige Minuten dauern.');
     else if (q !== 'claude' && v.last_success_at) stand.append(`, zuletzt geladen ${vor(v.last_success_at)}`);
-    if (v.last_error && !laufend.has(q)) stand.append(el('p', { className: 'warnung' }, 'Letzter Versuch fehlgeschlagen: ' + v.last_error));
+    if (v.last_error && !laufend.has(q)) stand.append(el('p', { className: 'warnung' }, 'Der letzte Versuch hat nicht geklappt. ' + verstaendlich(v.last_error)));
     const eingabe = karte.querySelector('.eingabe');
     if (eingabe) eingabe.hidden = v.connected;
     karte.querySelector('[data-trennen]').hidden = !v.connected;
@@ -886,7 +931,7 @@ async function ladeOriginale() {
   const text = fertig
     ? `Alle Originaldateien sind auf diesem PC gesichert: ${zahl(o.files)} Dateien, ${groesse(o.bytes)}.`
     : `Originaldateien: ${zahl(o.done)} von ${zahl(o.total)} gesichert, ${groesse(o.bytes)}. ` +
-      (o.running ? 'Der Rest lädt im Hintergrund, neueste zuerst. Das dauert beim ersten Mal eine Weile.' : 'Der Rest lädt beim nächsten Abgleich oder Start weiter, spätestens in einer Stunde.');
+      (o.running ? 'Der Rest lädt im Hintergrund, neueste zuerst. Das dauert beim ersten Mal eine Weile.' : 'Der Rest lädt beim nächsten Holen der Daten oder beim nächsten Start weiter, spätestens in einer Stunde.');
   box.append(el('progress', { max: o.total, value: o.done, 'aria-label': 'Gesicherte Originaldateien' }), el('p', { className: 'hinweis' }, text));
   if (o.refused) box.append(el('p', { className: 'hinweis' }, `${zahl(o.refused)} ${o.refused === 1 ? 'Datei hat' : 'Dateien hat'} Garmin bisher nicht herausgegeben. Sportpult versucht es am nächsten Tag wieder.`));
   if (o.error && !o.running && !fertig) box.append(el('p', { className: 'vermerk' }, `Das Laden der Originaldateien wurde unterbrochen: ${o.error}.`));
@@ -958,16 +1003,22 @@ async function verdrahteVersion() {
   const i = await invoke('app_info');
   const k = $('#btn-version');
   k.textContent = `Version ${i.version}`;
-  k.title = i.updates ? 'Nach Updates suchen' : 'Versionen im Browser ansehen';
+  k.title = i.updates ? 'Nach Updates suchen' : 'Zu Version und Updates';
   k.setAttribute('aria-label', `Version ${i.version}, ${k.title.toLowerCase()}`);
-  k.onclick = () => tue(k, async () => {
-    if (!i.updates) return invoke('open_link', { ziel: 'versionen' });
+  $('#update-stand').textContent = `Du nutzt Version ${i.version}.`;
+  $('#update-hinweis').textContent = i.updates ? 'Sportpult sucht nur nach Updates, wenn du es sagst. Deine Daten bleiben beim Update erhalten.' : 'Updates per Klick sind noch nicht eingerichtet. Bis dahin installierst du eine neue Version einfach über die alte. Deine Daten bleiben dabei erhalten.';
+  $('#btn-update').textContent = 'Nach Updates suchen';
+  $('#btn-update').hidden = !i.updates;
+  const suchen = (ev) => tue(ev.currentTarget, async () => {
+    if (!i.updates) return (location.hash = '#verbindungen');
     const u = await invoke('update_check');
     if (!u) return melde('Sportpult ist aktuell.');
     if (!(await frage(`Version ${u.version} ist da`, 'Sportpult lädt das Update, installiert es und startet neu. Deine Daten bleiben erhalten.', 'Jetzt aktualisieren'))) return;
     melde('Das Update wird geladen. Sportpult startet danach von selbst neu.');
     await invoke('update_install');
   });
+  k.onclick = suchen;
+  $('#btn-update').onclick = suchen;
 }
 
 // --- Start -----------------------------------------------------------------
@@ -997,7 +1048,12 @@ window.addEventListener('DOMContentLoaded', async () => {
   for (const b of document.querySelectorAll('[data-schliessen]')) b.onclick = () => b.closest('dialog').close();
   verdrahteKalender();
   tue(null, verdrahteVersion);
-  const designKnopf = () => ($('#btn-design').textContent = istHell() ? 'Dunkles Design' : 'Helles Design');
+  const designKnopf = () => {
+    $('#btn-design').textContent = istHell() ? 'Dunkles Design' : 'Helles Design';
+    document.querySelector(`[name=design][value=${istHell() ? 'hell' : 'dunkel'}]`).checked = true;
+  };
+  for (const r of document.querySelectorAll('[name=design]')) r.onchange = () => { setzeDesign(r.value === 'hell'); designKnopf(); };
+  $('#meldung-zu').onclick = () => ($('#meldung').hidden = true);
   designKnopf();
   $('#btn-design').onclick = () => {
     setzeDesign(!istHell());
@@ -1011,7 +1067,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     if (payload.phase === 'done') laufend.delete(payload.source);
     // Ein neuer Versuch laeuft oder hat geklappt: der alte Fehler gilt nicht mehr.
     if (payload.phase !== 'merge' && !payload.error && abgleichFehler) {
-      if ($('#meldung').textContent === abgleichFehler) $('#meldung').hidden = true;
+      if ($('#meldung-text').textContent === verstaendlich(abgleichFehler)) $('#meldung').hidden = true;
       if (payload.phase === 'done') abgleichFehler = '';
     }
     if (payload.error) abgleichFehler = payload.error;
@@ -1020,7 +1076,7 @@ window.addEventListener('DOMContentLoaded', async () => {
   });
   await listen('zusammengefuehrt', () => tue(null, auffrischen));
   await listen('garmin-connected', ({ payload }) => {
-    if (!payload.ok) return melde('Garmin wurde nicht verbunden: ' + payload.error, true);
+    if (!payload.ok) return melde('Garmin wurde nicht verbunden. ' + verstaendlich(payload.error), true);
     melde('Garmin ist verbunden. Die letzten 10 Jahre werden geladen.');
     return abgleichen(['garmin']);
   });

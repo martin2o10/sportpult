@@ -74,11 +74,11 @@ function zeigeAbruf(a, da) {
   const box = $('#gesundheit-abruf');
   const offen = a.gesamt - a.geholt;
   box.hidden = a.verbunden && !a.fehler && da && offen < 30;
-  if (!a.verbunden) return box.replaceChildren(el('p', {}, 'Verbinde zuerst Garmin unter ', el('a', { href: '#verbindungen' }, 'Verbindungen'), '. Dann holt Sportpult deine Gesundheitswerte.'));
+  if (!a.verbunden) return box.replaceChildren(el('p', {}, 'Verbinde zuerst Garmin unter ', el('a', { href: '#verbindungen' }, 'Einstellungen'), '. Dann holt Sportpult deine Gesundheitswerte.'));
   box.replaceChildren(el('h2', {}, a.laeuft ? 'Deine Werte werden geladen' : 'Noch nicht alles geladen'),
     el('progress', { max: a.gesamt, value: a.geholt, 'aria-label': 'Geladene Gesundheitswerte' }),
     el('p', { className: 'hinweis' }, 'Sportpult holt bis zu zehn Jahre, das Neueste zuerst und mit Pausen, um Garmin nicht zu überlasten. Das kann beim ersten Mal mehrere Stunden dauern. Du kannst die App dabei normal benutzen und jederzeit schließen, danach geht es weiter.'));
-  if (a.fehler && !a.laeuft) box.append(el('p', { className: 'vermerk' }, `Das Laden wurde unterbrochen: ${a.fehler}. Sportpult versucht es in einer Stunde wieder.`));
+  if (a.fehler && !a.laeuft) box.append(el('p', { className: 'vermerk' }, `Das Laden wurde unterbrochen. ${verstaendlich(a.fehler).replace(/\.?$/, '.')} Sportpult macht spätestens in einer Stunde von selbst weiter.`));
 }
 
 function formVerlauf(d) {

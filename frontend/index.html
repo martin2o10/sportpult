@@ -20,11 +20,11 @@
       <a href="#bestleistungen" data-symbol="bestleistungen">Bestleistungen</a>
       <a href="#plan" data-symbol="plan">Trainingsplan</a>
       <a href="#ziele" data-symbol="ziele">Ziele &amp; Profil</a>
-      <a href="#teilen" data-symbol="teilen">Bilder teilen</a>
+      <a href="#teilen" data-symbol="teilen" class="absatz">Bilder teilen</a>
       <a href="#lexikon" data-symbol="lexikon">Begriffe</a>
-      <a href="#verbindungen" data-symbol="verbindungen">Verbindungen</a>
+      <a href="#verbindungen" data-symbol="einstellungen">Einstellungen</a>
       <div class="abgleich">
-        <button id="btn-abgleich">Abgleichen</button>
+        <button id="btn-abgleich">Neue Daten holen</button>
         <p id="abgleich-text" role="status" aria-live="polite"></p>
         <button id="btn-design" class="leise"></button>
         <button id="btn-version" class="version"></button>
@@ -32,13 +32,13 @@
     </nav>
 
     <main id="inhalt" tabindex="-1">
-      <p id="meldung" role="status" aria-live="polite" hidden></p>
+      <div id="meldung" role="status" hidden><p id="meldung-text"></p><button type="button" id="meldung-zu" class="leise">Schließen</button></div>
 
       <section id="uebersicht" aria-labelledby="h-uebersicht">
         <h1 id="h-uebersicht" class="nur-vorlesen">Übersicht</h1>
         <div id="start-schritte" class="karte" hidden></div>
         <div id="letzte"></div>
-        <div class="uebersicht-raster">
+        <div class="uebersicht-raster" id="uebersicht-raster">
           <div>
             <div class="karte" id="letzte-analyse"></div>
             <div class="karte" id="stand-heute"></div>
@@ -159,14 +159,14 @@
 
       <section id="bestleistungen" aria-labelledby="h-pb" hidden>
         <h1 id="h-pb">Bestleistungen</h1>
-        <p class="hinweis">Dein Maßstab sind die letzten zwölf Monate. Ältere Rekorde stehen daneben, mit ihrem Alter.</p>
+        <p class="hinweis" id="pb-hinweis">Dein Maßstab sind die letzten zwölf Monate. Ältere Rekorde stehen daneben, mit ihrem Alter.</p>
         <div id="pb"></div>
       </section>
 
       <section id="teilen" aria-labelledby="h-teilen" hidden>
         <h1 id="h-teilen">Bilder teilen</h1>
         <div class="teilen">
-          <div class="karte">
+          <div class="karte" id="t-steuerung">
             <fieldset class="wahl">
               <legend>Inhalt</legend>
               <label><input type="radio" name="t-inhalt" value="aktivitaet" checked /> Aktivität</label>
@@ -203,15 +203,16 @@
             </div>
             <div class="zeile links ausgabe">
               <button id="btn-t-speichern">Bild speichern</button>
-              <button id="btn-t-kopieren" class="leise">Kopieren</button>
+              <button id="btn-t-kopieren" class="leise">Bild kopieren</button>
             </div>
-            <p class="hinweis">Sportpult lädt nichts hoch. Du teilst das Bild selbst in Instagram oder Strava. Zeit und Tempo sind ohne Pausen gerechnet.</p>
+            <p class="hinweis">Sportpult lädt nichts hoch, du teilst das Bild selbst. Beiträge kannst du auf instagram.com oder strava.com direkt am PC hochladen. Für eine Story schickst du dir das Bild aufs Handy. Zeit und Tempo sind ohne Pausen gerechnet.</p>
           </div>
           <div>
             <canvas id="t-bild" role="img" aria-label="Vorschau des Bildes"></canvas>
-            <p id="t-leer" class="karte" hidden>Hier gibt es noch keine Aktivitäten.</p>
+            <p id="t-leer" class="karte" hidden>In diesem Zeitraum hast du nichts aufgezeichnet.</p>
           </div>
         </div>
+        <div id="t-nichts" hidden></div>
       </section>
 
       <section id="plan" aria-labelledby="h-plan" hidden>
@@ -361,7 +362,8 @@
       </section>
 
       <section id="verbindungen" aria-labelledby="h-verb" hidden>
-        <h1 id="h-verb">Verbindungen</h1>
+        <h1 id="h-verb">Einstellungen</h1>
+        <h2 class="jahr">Woher deine Trainings kommen</h2>
         <div class="karte" id="v-garmin">
           <h2>Garmin</h2>
           <p class="stand"></p>
@@ -376,24 +378,45 @@
           <h2>Concept2 Logbook</h2>
           <p class="stand"></p>
           <div class="eingabe">
-            <p class="hinweis">Im <button type="button" class="text" data-link="concept2">Concept2 Logbook</button> unter „Edit Profile“, „Applications“, „Concept2 Logbook API“ einen Token erzeugen und hier einfügen.</p>
-            <label for="c2-token">Token</label>
+            <p class="hinweis">Nur nötig, wenn du auf einem Ergometer von Concept2 ruderst. Concept2 gibt dir dafür einen Token, das ist ein langer Zugangscode.</p>
+            <ol class="hinweis">
+              <li>Öffne dein <button type="button" class="text" data-link="concept2">Concept2 Logbook</button> und melde dich an. Die Seite ist englisch.</li>
+              <li>Gehe zu „Edit Profile“, dann zu „Applications“ und erzeuge unter „Concept2 Logbook API“ einen Token.</li>
+              <li>Kopiere den Token und füge ihn hier ein.</li>
+            </ol>
+            <label for="c2-token">Token von Concept2</label>
             <input id="c2-token" type="password" autocomplete="off" />
             <button type="submit">Mit Concept2 verbinden</button>
           </div>
           <button type="button" class="leise" data-trennen="concept2">Trennen</button>
         </form>
+        <h2 class="jahr">Trainingsplan</h2>
         <form class="karte" id="v-claude">
           <h2>KI für Trainingspläne (freiwillig)</h2>
           <p class="stand"></p>
           <div class="eingabe">
-            <p class="hinweis">Mit einem API-Key schreibt die KI den Plan direkt in Sportpult. Das kostet je Plan extra und ist nicht im claude.ai-Abo enthalten. Ohne Key kopierst du den Auftrag nach claude.ai. Es ist die KI Claude von Anthropic. Den Key gibt es in der <button type="button" class="text" data-link="claude-keys">Konsole von Anthropic</button>.</p>
+            <p class="hinweis">Du brauchst das nicht: Ohne API-Key kopierst du den Auftrag nach claude.ai und die Antwort zurück. Mit einem API-Key, einem bezahlten Zugangscode, schreibt die KI den Plan direkt in Sportpult. Das kostet je Plan extra und ist nicht im claude.ai-Abo enthalten. Es ist die KI Claude von Anthropic. Den Key gibt es in der <button type="button" class="text" data-link="claude-keys">Konsole von Anthropic</button>.</p>
             <label for="claude-key">API-Key</label>
             <input id="claude-key" type="password" autocomplete="off" />
             <button type="submit">API-Key speichern</button>
           </div>
           <button type="button" class="leise" data-trennen="claude">Entfernen</button>
         </form>
+        <h2 class="jahr">Die App</h2>
+        <div class="karte">
+          <h2>Aussehen</h2>
+          <fieldset class="wahl">
+            <legend class="nur-vorlesen">Aussehen</legend>
+            <label><input type="radio" name="design" value="dunkel" /> Dunkel</label>
+            <label><input type="radio" name="design" value="hell" /> Hell</label>
+          </fieldset>
+        </div>
+        <div class="karte">
+          <h2>Version und Updates</h2>
+          <p id="update-stand" class="stand"></p>
+          <p id="update-hinweis" class="hinweis"></p>
+          <button id="btn-update" class="leise"></button>
+        </div>
         <div class="karte">
           <h2>Datensicherung</h2>
           <p id="sicherung-stand" class="stand"></p>

@@ -9,7 +9,7 @@ Blick auf deine Ziele, zeigt Bestleistungen und erstellt einen Trainingsplan als
 1. Installer aus dem letzten erfolgreichen Lauf unter Actions laden (Artefakt
    `Sportpult-Windows-Installer`) und starten. Er ist nicht signiert, Windows warnt deshalb:
    "Weitere Informationen", dann "Trotzdem ausfuehren".
-2. **Garmin** unter Verbindungen verbinden. Du meldest dich in einem Fenster auf der Garmin-Seite an,
+2. **Garmin** unter Einstellungen verbinden. Du meldest dich in einem Fenster auf der Garmin-Seite an,
    die App speichert dein Passwort nicht. Danach laedt sie die letzten 10 Jahre und sichert im
    Hintergrund die Originaldateien. Es ist keine offizielle Garmin-Schnittstelle, sie kann ausfallen.
 3. **Concept2** mit einem persoenlichen Token verbinden (Logbook: Edit Profile, Applications,
