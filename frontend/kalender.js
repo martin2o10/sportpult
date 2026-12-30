@@ -13,12 +13,12 @@ const tagName = (k) => TAGE[(alsTag(k).getDay() + 6) % 7];
 const tagLang = (k) => `${tagName(k)}, ${tagMonat(alsTag(k))}`;
 const STUFEN = { locker: 1, mittel: 2, hart: 3 };
 
-/// Zeigt Wochen oder Monat. `info`: Wochen und Phasen des Plans.
-async function ladeKalender(info = kalInfo) {
-  kalInfo = info;
+/// Seite "Kalender": alle Wochen oder ein Monat.
+async function ladeKalender() {
   const lauf = ++kalLauf;
   const heute = new Date();
   const monat = kalAnsicht === 'monat';
+  const plan = await invoke('plan_state');
   let von, anzahl, titel;
   if (monat) {
     const m = kalStart ? new Date(kalStart.getFullYear(), kalStart.getMonth(), 1) : new Date(heute.getFullYear(), heute.getMonth(), 1);
@@ -29,29 +29,38 @@ async function ladeKalender(info = kalInfo) {
   } else {
     von = montagVon(kalStart || heute);
     // Alle genau geplanten Wochen auf einen Blick, mindestens vier.
-    const ende = info?.letzter_tag ? Math.floor(Math.round((alsTag(info.letzter_tag) - von) / 864e5) / 7) + 1 : 0;
+    const ende = plan.letzter_tag ? Math.floor(Math.round((alsTag(plan.letzter_tag) - von) / 864e5) / 7) + 1 : 0;
     anzahl = Math.max(4, Math.min(6, ende));
     titel = `${tagMonat(von)} bis ${tagMonat(plusTage(von, anzahl * 7 - 1))}`;
   }
-  const d = await invoke('calendar_range', { from: tagText(von), to: tagText(plusTage(von, anzahl * 7 - 1)) });
+  const tabelle = await wochengitter(von, anzahl, titel, plan.plan?.struktur, monat ? (kalStart || heute).getMonth() : null);
   if (lauf !== kalLauf) return;
   $('#kal-titel').textContent = titel;
   for (const r of document.querySelectorAll('[name=kal-ansicht]')) r.checked = r.value === kalAnsicht;
   $('#kal-frueher').setAttribute('aria-label', monat ? 'Voriger Monat' : 'Frühere Wochen');
   $('#kal-spaeter').setAttribute('aria-label', monat ? 'Nächster Monat' : 'Spätere Wochen');
-  const zeilen = [];
-  for (let w = 0; w < anzahl; w++) zeilen.push(wochenzeile(plusTage(von, w * 7), d, heute, monat ? (kalStart || heute).getMonth() : null));
-  $('#kal-gitter').replaceChildren(el('table', { className: 'kalender' }, el('caption', { className: 'nur-vorlesen' }, titel),
-    el('thead', {}, el('tr', {}, ...TAGE.map((t) => el('th', { scope: 'col' }, t)))), ...zeilen));
+  $('#kal-gitter').replaceChildren(tabelle);
 }
-let kalInfo = null;
 
-function wochenzeile(montag, d, heute, monat) {
+/// Seite "Mein Plan": nur diese und naechste Woche.
+async function ladePlanWochen() {
+  $('#plan-gitter').replaceChildren(await wochengitter(montagVon(new Date()), 2, 'Diese und nächste Woche', planStand.plan?.struktur, null));
+}
+
+async function wochengitter(von, anzahl, titel, info, monat) {
+  const heute = new Date();
+  const d = await invoke('calendar_range', { from: tagText(von), to: tagText(plusTage(von, anzahl * 7 - 1)) });
+  return el('table', { className: 'kalender' }, el('caption', { className: 'nur-vorlesen' }, titel),
+    el('thead', {}, el('tr', {}, ...TAGE.map((t) => el('th', { scope: 'col' }, t)))),
+    ...Array.from({ length: anzahl }, (_, w) => wochenzeile(plusTage(von, w * 7), d, heute, monat, info)));
+}
+
+function wochenzeile(montag, d, heute, monat, planInfo) {
   const tage = Array.from({ length: 7 }, (_, t) => tagText(plusTage(montag, t)));
   const geplant = d.planned.filter((e) => tage.includes(e.datum) && e.status !== 'skipped');
   const fertig = d.done.filter((e) => tage.includes(e.datum));
-  const info = kalInfo?.wochen?.find((w) => w.montag === tage[0]);
-  const phase = kalInfo?.phasen?.find((p) => p.von <= tage[6] && p.bis >= tage[0]);
+  const info = planInfo?.wochen?.find((w) => w.montag === tage[0]);
+  const phase = planInfo?.phasen?.find((p) => p.von <= tage[6] && p.bis >= tage[0]);
   const heuteText = tagText(heute);
   const kopf = el('tr', { className: 'wochenkopf' }, el('th', { colSpan: 7, scope: 'colgroup' }, el('div', { className: 'zeile' },
     el('span', {}, el('b', {}, tage.includes(heuteText) ? 'Diese Woche' : `Woche ab ${tagMonat(montag)}`), info?.motto ? `: ${info.motto}` : '', info?.leichter ? el('span', { className: 'schild ruhig' }, 'Leichtere Woche') : null),

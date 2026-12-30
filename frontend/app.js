@@ -103,6 +103,23 @@ async function tue(knopf, fn) {
   }
 }
 
+// --- Aufklappen -------------------------------------------------------------
+
+/// Titel eines Bereichs, daneben zugeklappt das Wichtigste in Kurzform.
+const klappKopf = (titel, kurz) => el('summary', {}, el('h2', {}, titel), kurz ? el('span', { className: 'kurztext' }, kurz) : null);
+
+/// Merkt sich je Bereich, ob er offen ist. Nur was der Nutzer selbst klappt,
+/// zaehlt, nicht was die App zum Anspringen oeffnet.
+function verdrahteKlapp() {
+  for (const d of document.querySelectorAll('[data-klapp]')) {
+    const merk = localStorage.getItem('klapp-' + d.id);
+    if (merk) d.open = merk === 'auf';
+    d.addEventListener('click', (ev) => {
+      if (ev.target.closest('summary')?.parentElement === d) setTimeout(() => localStorage.setItem('klapp-' + d.id, d.open ? 'auf' : 'zu'));
+    });
+  }
+}
+
 // --- Navigation ------------------------------------------------------------
 
 const ansichten = {
@@ -114,6 +131,7 @@ const ansichten = {
   bestleistungen: ladeBestleistungen,
   teilen: ladeTeilen,
   plan: ladePlan,
+  kalender: ladeKalender,
   ziele: ladeZielUndRahmen,
   verbindungen: ladeVerbindungen,
 };
@@ -130,8 +148,6 @@ let vorigeAnsicht = null;
 const rollorte = {};
 
 async function zeigeAnsicht() {
-  // Der Kalender war einmal eine eigene Seite.
-  if (location.hash === '#kalender') { kalAnsicht = 'monat'; history.replaceState(null, '', '#plan'); }
   const name = aktuelleAnsicht();
   const erste = vorigeAnsicht === null;
   // Zurueck aus einer Aktivitaet: Liste an derselben Stelle, ohne neu zu laden.
@@ -564,9 +580,9 @@ async function verdrahteVersion() {
 async function auffrischen() {
   await ladeStand();
   const name = aktuelleAnsicht();
-  if (['uebersicht', 'aktivitaeten', 'bestleistungen', 'verbindungen', 'analyse'].includes(name)) await ansichten[name]();
+  if (['uebersicht', 'aktivitaeten', 'bestleistungen', 'verbindungen', 'analyse', 'kalender'].includes(name)) await ansichten[name]();
   // Beim Plan nur der Kalender, damit eine eingefuegte Antwort stehen bleibt.
-  if (name === 'plan') await ladeKalender();
+  if (name === 'plan') await ladePlanWochen();
 }
 
 window.addEventListener('DOMContentLoaded', async () => {
@@ -586,6 +602,7 @@ window.addEventListener('DOMContentLoaded', async () => {
   for (const a of document.querySelectorAll('[data-symbol]')) a.prepend(symbol(a.dataset.symbol));
   for (const b of document.querySelectorAll('[data-schliessen]')) b.onclick = () => b.closest('dialog').close();
   verdrahteKalender();
+  verdrahteKlapp();
   tue(null, verdrahteVersion);
   const designKnopf = () => {
     $('#btn-design').textContent = istHell() ? 'Dunkles Design' : 'Helles Design';

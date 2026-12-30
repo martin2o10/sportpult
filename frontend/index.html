@@ -14,7 +14,8 @@
     <nav class="leiste" aria-label="Bereiche">
       <p class="marke"><span role="img" aria-label="Sportpult"></span></p>
       <a href="#uebersicht" data-symbol="uebersicht">Übersicht</a>
-      <a href="#plan" data-symbol="kalender">Mein Plan</a>
+      <a href="#plan" data-symbol="plan">Mein Plan</a>
+      <a href="#kalender" data-symbol="kalender">Kalender</a>
       <a href="#aktivitaeten" data-symbol="aktivitaeten">Aktivitäten</a>
       <a href="#analyse" data-symbol="analyse">Analyse</a>
       <a href="#bestleistungen" data-symbol="bestleistungen">Bestleistungen</a>
@@ -40,19 +41,18 @@
           <div>
             <div id="tagesform" hidden></div>
             <div class="karte" id="heute"></div>
-            <div class="karte" id="naechste"></div>
+            <details class="karte klapp" id="naechste" data-klapp open><summary><h2>Als Nächstes</h2></summary><div id="naechste-liste"></div></details>
           </div>
           <div>
             <div class="kennzahlen">
               <div class="karte kennzahl"><h2>Bis zum Ziel</h2><div id="countdown"></div></div>
               <div class="karte kennzahl"><h2>Diese Woche</h2><div id="diese-woche"></div></div>
             </div>
-            <div class="karte" id="tendenz"></div>
+            <details class="karte klapp" id="tendenz" data-klapp open><summary><h2>Deine Leistung zurzeit</h2></summary><div id="tendenz-inhalt"></div></details>
           </div>
         </div>
         <div id="letzte"></div>
-        <div class="karte analyse" id="letzte-analyse" hidden></div>
-        <div id="achtung"></div>
+        <details class="karte klapp" id="achtung" data-klapp hidden></details>
       </section>
 
       <section id="aktivitaeten" aria-labelledby="h-akt" hidden>
@@ -176,33 +176,19 @@
           <h1 id="h-plan">Mein Plan</h1>
           <button id="btn-feedback" class="leise" hidden>Feedback geben</button>
         </div>
-        <div id="plan-banner" class="karte banner" hidden></div>
-        <div class="karte" id="plan-rahmen" hidden></div>
-        <div id="plan-oben"><div id="plan-schritt" hidden></div></div>
-        <div class="karte" id="plan-geaendert" hidden></div>
-        <div class="karte" id="plan-phasen" hidden></div>
-        <section id="plan-kalender" aria-labelledby="h-kal" hidden>
+        <div id="plan-schritt" hidden></div>
+        <details class="karte klapp" id="plan-geaendert" hidden></details>
+        <details class="karte klapp" id="plan-weg" data-klapp hidden></details>
+        <section id="plan-kalender" aria-labelledby="h-wochen" hidden>
           <div class="zeile">
-            <h2 id="h-kal">Deine Einheiten</h2>
-            <div class="zeile links">
-              <fieldset class="wahl">
-                <legend class="nur-vorlesen">Ansicht</legend>
-                <label><input type="radio" name="kal-ansicht" value="wochen" checked /> Wochen</label>
-                <label><input type="radio" name="kal-ansicht" value="monat" /> Monat</label>
-              </fieldset>
-              <button id="kal-frueher" class="leise">‹</button>
-              <strong id="kal-titel" role="status"></strong>
-              <button id="kal-spaeter" class="leise">›</button>
-              <button id="kal-heute" class="leise">Heute</button>
-              <button id="kal-planen" class="leise">Einheit eintragen</button>
-            </div>
+            <h2 id="h-wochen">Diese und nächste Woche</h2>
+            <a href="#kalender">Ganzen Kalender öffnen</a>
           </div>
-          <div id="kal-gitter" class="rollen" tabindex="0" role="group" aria-label="Kalender"></div>
-          <p class="hinweis">Klick auf eine Einheit, um zu sehen, wie sie abläuft. Zum Verschieben zieh sie auf einen anderen Tag oder öffne sie. Was Garmin oder Concept2 aufzeichnet, hakt Sportpult von selbst ab.</p>
+          <div id="plan-gitter" class="rollen gitterplatz" tabindex="0" role="group" aria-label="Diese und nächste Woche"></div>
         </section>
-        <section class="karte" id="feedback" aria-labelledby="h-feedback" hidden>
-          <h2 id="h-feedback">Feedback</h2>
-          <p class="hinweis">Schreib, was nicht passt oder anders sein soll. Sportpult speichert es mit Uhrzeit und zeigt dir darunter, wie es in den Plan kommt.</p>
+        <details class="karte klapp" id="feedback" data-klapp hidden>
+          <summary><h2>Feedback</h2><span class="kurztext" id="feedback-kurz"></span></summary>
+          <p class="hinweis">Schreib, was nicht passt oder anders sein soll. Sportpult speichert es mit Uhrzeit. Oben auf der Seite steht dann, wie es in den Plan kommt.</p>
           <form id="feedback-form">
             <label for="plan-feedback" class="nur-vorlesen">Dein Feedback zum Plan</label>
             <textarea id="plan-feedback" rows="3" required maxlength="2000" placeholder="z. B. Dienstags habe ich keine Zeit. Der lange Lauf war zu anstrengend."></textarea>
@@ -219,29 +205,47 @@
             </div>
             <button type="submit">Feedback speichern</button>
           </form>
-          <ul id="feedback-neu" class="feedbackliste"></ul>
-          <div id="feedback-schritt"></div>
-          <details id="feedback-frueher" hidden><summary></summary><ul id="feedback-alt" class="feedbackliste"></ul></details>
-        </section>
-        <div class="karte" id="plan-geprueft" hidden></div>
-        <div class="karte" id="plan-mehr" hidden>
-          <details><summary>Über diesen Plan</summary><div id="plan-ueber"></div></details>
-          <details><summary>Neuen oder eigenen Plan verwenden</summary>
-            <p>Für kleinere Änderungen reicht Feedback. Hier fängst du ganz neu an.</p>
-            <div class="zeile links">
-              <button id="btn-plan-umwandeln" class="leise">Aufbau der Einheiten von der KI ergänzen lassen</button>
-              <button id="btn-plan-neu" class="leise">Ganz neuen Plan erstellen</button>
-              <button id="btn-plan-eigen-oeffnen" class="leise">Eigenen Plan einfügen</button>
-            </div>
-          </details>
-          <details><summary>Frühere Fassungen</summary><div id="plan-fassungen"></div></details>
-          <details><summary>Plan als Text</summary>
-            <div class="zeile links">
-              <button id="btn-plan-text" class="leise">Als Text kopieren</button>
-              <button id="btn-plan-datei" class="leise">Als Datei speichern</button>
-            </div>
-          </details>
+          <div id="feedback-frueher" hidden><h3>Früheres Feedback</h3><ul id="feedback-alt" class="feedbackliste"></ul></div>
+        </details>
+        <details class="karte klapp" id="plan-geprueft" data-klapp hidden></details>
+        <details class="karte klapp" id="plan-mehr" data-klapp hidden>
+          <summary><h2>Mehr zum Plan</h2><span class="kurztext">Erklärung, neuer oder eigener Plan, frühere Fassungen</span></summary>
+          <h3>Über diesen Plan</h3>
+          <div id="plan-ueber"></div>
+          <div class="zeile links">
+            <button id="btn-plan-text" class="leise">Als Text kopieren</button>
+            <button id="btn-plan-datei" class="leise">Als Datei speichern</button>
+          </div>
+          <h3>Neu anfangen</h3>
+          <p>Für kleinere Änderungen reicht Feedback.</p>
+          <div class="zeile links">
+            <button id="btn-plan-umwandeln" class="leise">Aufbau der Einheiten von der KI ergänzen lassen</button>
+            <button id="btn-plan-neu" class="leise">Ganz neuen Plan erstellen</button>
+            <button id="btn-plan-eigen-oeffnen" class="leise">Eigenen Plan einfügen</button>
+          </div>
+          <h3>Frühere Fassungen</h3>
+          <div id="plan-fassungen"></div>
+        </details>
+      </section>
+
+      <section id="kalender" aria-labelledby="h-kal" hidden>
+        <div class="zeile seitenkopf">
+          <h1 id="h-kal">Kalender</h1>
+          <div class="zeile links">
+            <fieldset class="wahl">
+              <legend class="nur-vorlesen">Ansicht</legend>
+              <label><input type="radio" name="kal-ansicht" value="wochen" checked /> Wochen</label>
+              <label><input type="radio" name="kal-ansicht" value="monat" /> Monat</label>
+            </fieldset>
+            <button id="kal-frueher" class="leise">‹</button>
+            <strong id="kal-titel" role="status"></strong>
+            <button id="kal-spaeter" class="leise">›</button>
+            <button id="kal-heute" class="leise">Heute</button>
+            <button id="kal-planen" class="leise">Einheit eintragen</button>
+          </div>
         </div>
+        <div id="kal-gitter" class="rollen gitterplatz" tabindex="0" role="group" aria-label="Kalender"></div>
+        <p class="hinweis">Klick auf eine Einheit, um zu sehen, wie sie abläuft. Zum Verschieben zieh sie auf einen anderen Tag oder öffne sie. Was Garmin oder Concept2 aufzeichnet, hakt Sportpult von selbst ab.</p>
       </section>
 
       <section id="ziele" aria-labelledby="h-ziele" hidden>

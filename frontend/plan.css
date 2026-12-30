@@ -135,15 +135,94 @@ summary > h4 {
   color: var(--akzent-text);
 }
 
-#plan-rahmen .hinweis {
-  margin: 0.3rem 0 0;
-}
 
 a.knopf.leise {
   border: 1px solid var(--rand);
   background: none;
   color: var(--tinte);
   font-weight: 400;
+}
+
+/* Bereiche zum Auf- und Zuklappen */
+.klapp {
+  padding: 0;
+}
+
+.klapp > summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.15rem 0.9rem;
+  align-items: center;
+  padding: 0.85rem 1.25rem;
+  border-radius: 8px;
+  list-style: none;
+}
+
+.klapp > summary::-webkit-details-marker {
+  display: none;
+}
+
+.klapp > summary::after {
+  content: "";
+  order: 1;
+  width: 0.5rem;
+  height: 0.5rem;
+  margin: 0 0.2rem 0 auto;
+  border: solid var(--leise);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+.klapp[open] > summary::after {
+  transform: rotate(225deg);
+}
+
+.klapp > summary:hover::after {
+  border-color: var(--tinte);
+}
+
+.klapp > :not(summary) {
+  margin-left: 1.25rem;
+  margin-right: 1.25rem;
+}
+
+.klapp > :last-child:not(summary) {
+  margin-bottom: 1.1rem;
+}
+
+.klapp h3 {
+  margin-top: 1.2rem;
+}
+
+.kurztext {
+  color: var(--leise);
+  font-size: 0.92rem;
+}
+
+.klapp[open] > summary .kurztext:not(.immer) {
+  display: none;
+}
+
+.wegbalken {
+  order: 2;
+  display: flex;
+  gap: 3px;
+  flex: 1 0 100%;
+  margin-top: 0.4rem;
+}
+
+.wegbalken span {
+  flex: 1 1 0;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--linie);
+}
+
+.wegbalken i {
+  display: block;
+  height: 100%;
+  background: var(--akzent-rand);
 }
 
 /* Der naechste Schritt */
@@ -153,11 +232,6 @@ a.knopf.leise {
   border: 2px solid var(--akzent-rand);
   border-radius: 8px;
   background: var(--flaeche);
-}
-
-#feedback-schritt #plan-schritt {
-  margin: 1rem 0;
-  background: var(--seite);
 }
 
 .planschritte > li.fertig::before {
@@ -232,10 +306,10 @@ a.knopf.leise {
 }
 
 #plan-kalender {
-  margin: 1.5rem 0;
+  margin: 1.25rem 0;
 }
 
-#plan-kalender .wahl {
+#kalender .wahl {
   margin: 0;
 }
 
@@ -244,7 +318,7 @@ a.knopf.leise {
   text-align: center;
 }
 
-#kal-gitter {
+.gitterplatz {
   container-type: inline-size;
 }
 
@@ -618,12 +692,6 @@ dialog a {
   color: var(--warnung);
 }
 
-#plan-mehr details + details {
-  margin-top: 0.75rem;
-  padding-top: 0.75rem;
-  border-top: 1px solid var(--linie);
-}
-
 /* Uebersicht */
 .heute-einheit + .heute-einheit {
   margin-top: 1rem;
@@ -684,10 +752,47 @@ dialog a {
   margin-top: 0.5rem;
 }
 
-.nebeneinander {
+.tendenz {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr));
-  gap: 0 2rem;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  gap: 0.25rem 1rem;
+  align-items: center;
+  margin-top: 0.8rem;
+}
+
+.tendenz .richtung {
+  margin: 0;
+}
+
+.tendenz .hinweis {
+  margin: 0.15rem 0 0;
+}
+
+.tendenz > :only-child {
+  grid-column: 1 / -1;
+}
+
+.letztekarte {
+  overflow: hidden;
+  margin-bottom: 1rem;
+  border: 1px solid var(--linie);
+  border-radius: 10px;
+  background: var(--flaeche);
+}
+
+.letztekarte .kopfbild {
+  margin: 0;
+  border-radius: 0;
+}
+
+.fazit {
+  padding: 0.7rem 1.25rem;
+}
+
+.fazit p {
+  display: flex;
+  gap: 0.6rem;
+  max-width: 60rem;
 }
 
 /* Schmales Fenster: jede Woche als Liste ihrer Tage */

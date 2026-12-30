@@ -23,35 +23,49 @@ async function ladePlan() {
   const [s, ziele, profil, wochen] = await Promise.all([invoke('plan_state'), invoke('goals_list'), invoke('profile_get'), invoke('weeks_overview', { weeks: 8 })]);
   planStand = { ...s, ziele: aktiveZiele(ziele), profil, trainiert: wochen.some((w) => w.dauer_s > 0) };
   const da = !!s.plan;
-  zeigeRahmen();
-  zeigePhasen();
+  zeigeWeg();
   zeigePlanSchritt();
+  for (const id of ['#feedback', '#btn-feedback', '#plan-mehr']) $(id).hidden = !da;
   $('#plan-kalender').hidden = !da && !s.letzter_tag;
-  $('#feedback').hidden = !da;
-  $('#btn-feedback').hidden = !da;
-  $('#plan-mehr').hidden = !da;
   zeigeFeedback();
   zeigeAenderungen();
   zeigeUeberPlan();
-  await ladeKalender({ ...s.plan?.struktur, letzter_tag: s.letzter_tag });
+  await ladePlanWochen();
   setzeVorgabe();
 }
 
 // --- Kopf ---------------------------------------------------------------------
 
-function zeigeRahmen() {
-  const { ziele, profil: p } = planStand;
+/// Ziel und Weg in einer Karte: zugeklappt Ziel, Phase und ein Balken.
+function zeigeWeg() {
+  const { ziele, profil: p } = planStand, box = $('#plan-weg');
   const heute = tagText(new Date());
   const kommend = ziele.filter((z) => z.target_date >= heute).sort((a, b) => a.target_date.localeCompare(b.target_date));
   const ohneTermin = ziele.filter((z) => !z.target_date);
+  box.hidden = !ziele.length;
+  if (box.hidden) return;
+  const phasen = planStand.plan?.struktur?.phasen || [];
+  const jetzt = phasen.find((x) => x.von <= heute && x.bis >= heute) || phasen.find((x) => x.von > heute) || phasen.at(-1);
+  const zuerst = kommend[0] || ohneTermin[0] || ziele[0];
+  const weite = (x) => Math.max(1, alsTag(x.bis) - alsTag(x.von)) / 864e5;
+  const balken = phasen.length ? el('span', { className: 'wegbalken', 'aria-hidden': 'true' }, ...phasen.map((x) => {
+    // Vergangenes ist gefuellt, die laufende Phase bis heute.
+    const anteil = Math.max(0, Math.min(1, (alsTag(heute) - alsTag(x.von)) / 864e5 / weite(x)));
+    const voll = el('i', {}), teil = el('span', {}, voll);
+    voll.style.width = `${anteil * 100}%`;
+    teil.style.flexGrow = weite(x);
+    return teil;
+  })) : null;
   const zeile = [stundenText(p), p.einheiten ? `${p.einheiten} Einheiten pro Woche` : ''].filter(Boolean).join(', ');
-  $('#plan-rahmen').hidden = !ziele.length;
-  $('#plan-rahmen').replaceChildren(el('div', { className: 'zeile' },
-    el('div', {}, ...kommend.map((z) => el('p', { className: 'zielzeile' }, symbol('flagge'), el('span', {}, el('b', {}, z.title), ` ${bisZiel(z)}`))),
-      ...ohneTermin.map((z) => el('p', { className: 'zielzeile' }, symbol('ziele'), el('span', {}, el('b', {}, z.title)))),
-      el('p', { className: 'hinweis' }, zeile || 'Noch keine Zeit pro Woche angegeben.')),
-    el('a', { href: '#ziele', className: 'knopf leise' }, 'Ziel und Rahmen ändern')));
+  box.replaceChildren(el('summary', {}, el('h2', {}, zuerst.title), el('span', { className: 'kurztext immer' }, [zuerst.target_date >= heute ? wannZiel(zuerst) : '', jetzt ? `jetzt: ${jetzt.name}` : ''].filter(Boolean).join(' · ')), balken),
+    ...kommend.map((z) => el('p', { className: 'zielzeile' }, symbol('flagge'), el('span', {}, el('b', {}, z.title), ` ${bisZiel(z)}`))),
+    ...ohneTermin.map((z) => el('p', { className: 'zielzeile' }, symbol('ziele'), el('span', {}, el('b', {}, z.title)))),
+    el('p', { className: 'zeile' }, el('span', { className: 'hinweis' }, zeile || 'Noch keine Zeit pro Woche angegeben.'), el('a', { href: '#ziele' }, 'Ziel und Rahmen ändern')),
+    el('div', { id: 'plan-phasen' }));
+  zeigePhasen();
 }
+
+const wannZiel = (z) => bisZiel(z).split(',')[0];
 
 function bisZiel(z) {
   const tage = Math.round((alsTag(z.target_date) - new Date().setHours(0, 0, 0, 0)) / 864e5);
@@ -62,7 +76,6 @@ function bisZiel(z) {
 /// Der ganze Weg bis zum Ziel als Leiste. Ferne Wochen stehen nur hier.
 function zeigePhasen() {
   const box = $('#plan-phasen'), phasen = planStand.plan?.struktur?.phasen || [];
-  box.hidden = !phasen.length;
   if (!phasen.length) return;
   const heute = tagText(new Date());
   const jetzt = phasen.find((p) => p.von <= heute && p.bis >= heute) || phasen.find((p) => p.von > heute) || phasen.at(-1);
@@ -77,7 +90,7 @@ function zeigePhasen() {
     return b;
   }));
   const o = phaseOffen;
-  box.replaceChildren(el('h2', {}, 'Dein Weg zum Ziel'), leiste, el('div', { className: 'phase', role: 'status' }, el('h3', {}, `${o.name}, ${spanne(o)}`), o.schwerpunkt ? el('p', {}, o.schwerpunkt) : null,
+  box.replaceChildren(leiste, el('div', { className: 'phase', role: 'status' }, el('h3', {}, `${o.name}, ${spanne(o)}`), o.schwerpunkt ? el('p', {}, o.schwerpunkt) : null,
     o.typische_woche.length ? el('p', { className: 'hinweis' }, `Typische Woche: ${o.typische_woche.join(', ')}${o.stunden_pro_woche ? `, zusammen etwa ${zahl(o.stunden_pro_woche, o.stunden_pro_woche % 1 ? 1 : 0)} Stunden` : ''}.`) : null));
 }
 
@@ -118,23 +131,13 @@ function offenerSchritt() {
 
 function zeigePlanSchritt() {
   const box = $('#plan-schritt'), art = naechsteAufgabe();
-  // Beim Feedback steht der Schritt direkt unter dem Eintrag, sonst oben.
-  const beimFeedback = art === 'anpassen' && planStand.plan;
-  (beimFeedback ? $('#feedback-schritt') : $('#plan-oben')).append(box);
-  const banner = $('#plan-banner');
-  banner.hidden = !beimFeedback;
-  if (beimFeedback) {
-    const zumSchritt = el('button', { type: 'button', className: 'leise' }, 'Zum nächsten Schritt');
-    zumSchritt.onclick = () => { box.scrollIntoView({ block: 'center' }); box.querySelector('h3, h2').focus({ preventScroll: true }); };
-    banner.replaceChildren(el('p', {}, symbol('neutral'), planStand.offen && !hatKey() ? 'Dein Feedback ist kopiert. Die Antwort der KI fehlt noch, der Kalender zeigt den bisherigen Plan.' : 'Dein Feedback ist gespeichert, aber noch nicht im Plan. Der Kalender zeigt den bisherigen Stand.'), zumSchritt);
-  }
   box.hidden = !art;
   if (!art) return box.replaceChildren();
   if (art === 'ziel') return box.replaceChildren(...ersteSchritte(1));
-  if (planErstelltSeit) return box.replaceChildren(titel('Die KI schreibt gerade'), el('p', { id: 'plan-laeuft' }));
+  if (planErstelltSeit) return box.replaceChildren(titel('Die KI schreibt gerade'), feedbackNeu(), el('p', { id: 'plan-laeuft' }));
   if (planStand.offen && !hatKey()) return box.replaceChildren(...warteSchritt(art));
   if (art === 'neu' && !planStand.plan) return box.replaceChildren(...ersteSchritte(3));
-  box.replaceChildren(titel(AUFGABE[art][0]), ...einleitung(art), auftragKnopf(art), ...(planAbgelehnt ? [fehlerKasten()] : []), wohin());
+  box.replaceChildren(titel(AUFGABE[art][0]), feedbackNeu(), ...einleitung(art), auftragKnopf(art), ...(planAbgelehnt ? [fehlerKasten()] : []), wohin());
 }
 
 const titel = (t) => el('h2', { tabIndex: -1 }, t);
@@ -203,7 +206,7 @@ function warteSchritt(art) {
   feld.addEventListener('paste', () => setTimeout(() => feld.value.trim().length > 40 && pruefen.click()));
   if (planAbgelehnt) feld.value = planAbgelehnt.text;
   const seit = planStand.offen.seit ? ` (${zeitpunkt(planStand.offen.seit)})` : '';
-  return [titel(`${AUFGABE[art][0]}: Die Antwort der KI fehlt noch`), el('ol', { className: 'planschritte' },
+  return [titel(`${AUFGABE[art][0]}: Die Antwort der KI fehlt noch`), feedbackNeu(), el('ol', { className: 'planschritte' },
     el('li', { className: 'fertig' }, el('h3', {}, 'Auftrag kopiert'), el('p', {}, `Er liegt in der Zwischenablage${seit}. `, planKnopf('Noch einmal kopieren', async () => { await navigator.clipboard.writeText(await invoke('plan_prompt', { kind: art })); melde('Der Auftrag ist wieder in der Zwischenablage.'); }, 'text'))),
     el('li', { className: 'dran' }, el('h3', {}, 'In claude.ai einfügen und abschicken'), el('p', {}, 'Klick dort in das Textfeld, drück Strg + V und dann Enter. Warte, bis die Antwort fertig ist. ', planKnopf('claude.ai öffnen', () => invoke('open_link', { ziel: 'claude' }), 'text'))),
     el('li', { className: 'dran' }, el('h3', {}, 'Antwort kopieren und hier einfügen'), el('p', { id: 'plan-antwort-hilfe' }, 'Kopiere die ganze Antwort mit dem Kopieren-Zeichen darunter, klick in dieses Feld und drück Strg + V. Sportpult trägt den Plan dann von selbst in den Kalender ein.'),
@@ -229,10 +232,8 @@ async function ergebnis(r, text) {
 
 async function fertigMelden(r) {
   if (aktuelleAnsicht() === 'plan') {
-    kalStart = null;
     await ladePlan();
-    const ziel = planStand.plan.aenderungen.length && planStand.fassungen.length > 1 ? $('#plan-geaendert') : $('#plan-kalender');
-    if (!ziel.hidden) ziel.scrollIntoView({ block: 'start' });
+    window.scrollTo(0, 0);
   }
   melde(r.einheiten ? `Dein Plan ist da: ${r.einheiten} ${r.einheiten === 1 ? 'Einheit steht' : 'Einheiten stehen'} im Kalender.` : 'Gespeichert. Im Kalender steht dafür keine neue Einheit.');
 }
@@ -275,24 +276,32 @@ function feedbackStatus(f) {
   return ['neu', 'neu, noch nicht im Plan'];
 }
 
+const nochOffen = (f) => ['neu', 'wartet'].includes(feedbackStatus(f)[0]);
+
+function feedbackEintrag(f) {
+  const [klasse, text] = feedbackStatus(f);
+  const weg = f.beendet_at ? null : planKnopf(f.plan_id ? 'Gilt nicht mehr' : 'Löschen', async () => {
+    await invoke('feedback_remove', { id: f.id });
+    await ladePlan();
+    melde(f.plan_id ? 'Beim nächsten Anpassen gilt dieses Feedback nicht mehr.' : 'Feedback gelöscht.');
+  }, 'text');
+  weg?.setAttribute('aria-label', `${weg.textContent}: ${f.text.slice(0, 40)}`);
+  return el('li', { className: klasse }, el('div', { className: 'zeile' }, el('time', { dateTime: f.created_at }, zeitpunkt(f.created_at)), el('span', { className: `schild ${klasse}` }, symbol(klasse === 'drin' ? 'haken' : 'neutral'), text)),
+    el('p', {}, f.text), f.woche ? el('small', {}, `Gilt nur für die Woche ab ${tagMonat(alsTag(f.woche))}.`) : null, f.antwort ? el('p', { className: 'antwort' }, el('b', {}, 'Antwort der KI: '), f.antwort) : null, weg);
+}
+
+/// Neues Feedback steht beim naechsten Schritt, nicht versteckt darunter.
+function feedbackNeu() {
+  const neu = planStand.feedback.filter(nochOffen);
+  return neu.length ? el('ul', { className: 'feedbackliste' }, ...neu.map(feedbackEintrag)) : '';
+}
+
 function zeigeFeedback() {
-  const eintrag = (f) => {
-    const [klasse, text] = feedbackStatus(f);
-    const weg = f.beendet_at ? null : planKnopf(f.plan_id ? 'Gilt nicht mehr' : 'Löschen', async () => {
-      await invoke('feedback_remove', { id: f.id });
-      await ladePlan();
-      melde(f.plan_id ? 'Beim nächsten Anpassen gilt dieses Feedback nicht mehr.' : 'Feedback gelöscht.');
-    }, 'text');
-    weg?.setAttribute('aria-label', `${weg.textContent}: ${f.text.slice(0, 40)}`);
-    return el('li', { className: klasse }, el('div', { className: 'zeile' }, el('time', { dateTime: f.created_at }, zeitpunkt(f.created_at)), el('span', { className: `schild ${klasse}` }, symbol({ drin: 'haken', neu: 'neutral', wartet: 'neutral', ruht: 'neutral' }[klasse]), text)),
-      el('p', {}, f.text), f.woche ? el('small', {}, `Gilt nur für die Woche ab ${tagMonat(alsTag(f.woche))}.`) : null, f.antwort ? el('p', { className: 'antwort' }, el('b', {}, 'Antwort der KI: '), f.antwort) : null, weg);
-  };
-  const neu = planStand.feedback.filter((f) => ['neu', 'wartet'].includes(feedbackStatus(f)[0]));
-  const alt = planStand.feedback.filter((f) => !neu.includes(f));
-  $('#feedback-neu').replaceChildren(...neu.map(eintrag));
-  $('#feedback-alt').replaceChildren(...alt.map(eintrag));
+  const alt = planStand.feedback.filter((f) => !nochOffen(f)), neu = planStand.feedback.length - alt.length;
+  $('#feedback-alt').replaceChildren(...alt.map(feedbackEintrag));
   $('#feedback-frueher').hidden = !alt.length;
-  $('#feedback-frueher summary').textContent = `Früheres Feedback (${alt.length})`;
+  const drin = alt.filter((f) => f.plan_id && !f.beendet_at).length;
+  $('#feedback-kurz').textContent = [neu ? `${neu} noch nicht im Plan` : '', drin ? `${drin} im Plan berücksichtigt` : ''].filter(Boolean).join(', ') || 'Sag, was am Plan nicht passt';
 }
 
 /// Oeffnet das Feedback mit Bezug auf eine Einheit.
@@ -308,6 +317,7 @@ function setzeVorgabe() {
   const f = $('#plan-feedback');
   if ($('#feedback').hidden) melde('Feedback kannst du geben, sobald du einen Plan hast.');
   else {
+    $('#feedback').open = true;
     f.value = feedbackVorgabe;
     f.scrollIntoView({ block: 'center' });
     f.focus({ preventScroll: true });
@@ -324,19 +334,21 @@ async function rahmenGeaendert() {
   return true;
 }
 
+/// Eine Zeile. Einmal aufgeklappt gilt sie als gelesen und fehlt beim naechsten Besuch.
 function zeigeAenderungen() {
   const p = planStand.plan, box = $('#plan-geaendert');
   const liste = p?.aenderungen || [], ki = p?.struktur?.aenderungen || [];
   // Beim ersten Plan ist alles neu, das sagt nichts.
-  box.hidden = !p || planStand.fassungen.length < 2 || !(liste.some((a) => a.art !== 'neu') || ki.length);
+  const gelesen = localStorage.getItem('plan-gelesen') === String(p?.id);
+  box.hidden = !p || gelesen || planStand.fassungen.length < 2 || !(liste.some((a) => a.art !== 'neu') || ki.length);
   if (box.hidden) return;
   const WORT = { neu: 'Neu', entfallen: 'Entfällt', verschoben: 'Verschoben', geaendert: 'Geändert' };
   const zeile = (a) => el('li', {}, sportzeichen(a.sport), el('span', {}, el('b', {}, `${WORT[a.art]}: `), `${tagLang(a.datum)}, ${a.titel}`, a.text ? el('small', {}, a.text) : null));
-  // Erklaert die KI es selbst, reicht die Liste zum Aufklappen.
-  const zuerst = ki.length ? 0 : 3, rest = liste.slice(zuerst);
-  box.replaceChildren(el('h2', {}, 'Das hat sich zuletzt geändert'), el('p', { className: 'hinweis' }, `Mit der Fassung vom ${zeitpunkt(p.created_at)}.`),
-    ki.length ? el('ul', {}, ...ki.map((t) => el('li', {}, t))) : '', zuerst && liste.length ? el('ul', { className: 'termine' }, ...liste.slice(0, zuerst).map(zeile)) : liste.length ? '' : el('p', {}, 'Im Kalender ist alles gleich geblieben.'),
-    rest.length ? el('details', {}, el('summary', {}, rest.length === 1 ? 'Eine Änderung im Kalender ansehen' : `${rest.length} ${zuerst ? 'weitere ' : ''}Änderungen im Kalender ansehen`), el('ul', { className: 'termine' }, ...rest.map(zeile))) : '');
+  const n = liste.length;
+  box.open = false;
+  box.ontoggle = () => { if (box.open) localStorage.setItem('plan-gelesen', p.id); };
+  box.replaceChildren(klappKopf('Dein Plan wurde angepasst', n ? `${n} ${n === 1 ? 'Einheit hat' : 'Einheiten haben'} sich geändert` : 'im Kalender ist alles gleich geblieben'),
+    ki.length ? el('ul', {}, ...ki.map((t) => el('li', {}, t))) : '', n ? el('ul', { className: 'termine' }, ...liste.map(zeile)) : '');
 }
 
 // --- Weniger Wichtiges --------------------------------------------------------------
@@ -344,7 +356,8 @@ function zeigeAenderungen() {
 function zeigeUeberPlan() {
   const { plan: p, hinweise } = planStand;
   $('#plan-geprueft').hidden = !hinweise.length;
-  $('#plan-geprueft').replaceChildren(el('h2', {}, 'Von Sportpult geprüft'), el('ul', { className: 'geprueft' }, ...hinweise.map((h) => el('li', {}, symbol(h.ton === 'gut' ? 'haken' : 'achtung', h.ton === 'gut' ? 'ok' : 'warnung'), el('span', {}, el('span', { className: 'nur-vorlesen' }, h.ton === 'gut' ? 'In Ordnung: ' : 'Beachten: '), h.text)))),
+  const achtung = hinweise.filter((h) => h.ton === 'achtung').length;
+  $('#plan-geprueft').replaceChildren(klappKopf('Von Sportpult geprüft', achtung ? `${achtung} ${achtung === 1 ? 'Hinweis' : 'Hinweise'}` : 'alles in Ordnung'), el('ul', { className: 'geprueft' }, ...hinweise.map((h) => el('li', {}, symbol(h.ton === 'gut' ? 'haken' : 'achtung', h.ton === 'gut' ? 'ok' : 'warnung'), el('span', {}, el('span', { className: 'nur-vorlesen' }, h.ton === 'gut' ? 'In Ordnung: ' : 'Beachten: '), h.text)))),
     hinweise.some((h) => h.ton === 'achtung') ? el('p', { className: 'hinweis' }, 'Wenn dich etwas davon stört, schreib es als Feedback.') : '');
   if (!p) return;
   const s = p.struktur;
@@ -389,6 +402,7 @@ const eigenerPlan = async () => $('#eigen-dialog').showModal();
 
 function verdrahtePlan() {
   $('#btn-feedback').onclick = () => {
+    $('#feedback').open = true;
     $('#feedback').scrollIntoView({ block: 'start' });
     $('#plan-feedback').focus({ preventScroll: true });
   };
@@ -410,8 +424,10 @@ function verdrahtePlan() {
       ev.target.reset();
       $('#woche-vorlagen').hidden = true;
       await ladePlan();
-      $('#plan-schritt').scrollIntoView({ block: 'center' });
-      melde(veraltet ? 'Gespeichert. Der kopierte Auftrag kennt es noch nicht: Kopiere ihn noch einmal, oder bring es danach in den Plan.' : 'Feedback gespeichert. Darunter steht, wie es in den Plan kommt.');
+      $('#feedback').open = localStorage.getItem('klapp-feedback') === 'auf';
+      window.scrollTo(0, 0);
+      $('#plan-schritt h2')?.focus({ preventScroll: true });
+      melde(veraltet ? 'Gespeichert. Der kopierte Auftrag kennt es noch nicht: Kopiere ihn noch einmal, oder bring es danach in den Plan.' : 'Feedback gespeichert. Hier steht, wie es in den Plan kommt.');
     });
   };
   $('#btn-plan-neu').onclick = (ev) => tue(ev.currentTarget, async () => {
@@ -422,7 +438,7 @@ function verdrahtePlan() {
   });
   $('#btn-plan-umwandeln').onclick = (ev) => tue(ev.currentTarget, async () => {
     await (hatKey() ? direktErstellen('umwandeln') : kopieren('umwandeln'));
-    $('#plan-schritt').scrollIntoView({ block: 'center' });
+    window.scrollTo(0, 0);
   });
   $('#btn-plan-eigen-oeffnen').onclick = eigenerPlan;
   $('#eigen-form').onsubmit = (ev) => {

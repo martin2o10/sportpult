@@ -154,7 +154,8 @@ Dieses Protokoll ist die zentrale Uebergabe-Stelle fuer alle KI-Sessions, die an
 - Bewertung: Lob fuer ruhiges Lauftraining gibt es nur noch, wenn der Puls das belegt (zonen::anteil_locker). Vorher widersprach es der Analyse. FASSUNG 3, gespeicherte Bewertungen werden neu geschrieben.
 
 ### 2026-12-30, 21:45 UTC (Claude Code)
-- "Mein Plan" ersetzt Trainingsplan, Kalender und Ziele & Profil (Martins Wunsch), Branch feature/plan-kalender, Version 0.3.2. #kalender fuehrt in die Monatsansicht, #ziele ist die Unterseite "Ziel und Rahmen".
+- "Mein Plan" ersetzt Trainingsplan und Ziele & Profil (Martins Wunsch), Branch feature/plan-kalender, Version 0.3.2. #ziele ist die Unterseite "Ziel und Rahmen".
+- "Mein Plan" zeigt nur diese und naechste Woche, "Kalender" ist ein eigener Menuepunkt mit allen Wochen und Monat (Martin: "sehr voll"). Bereiche sind `<details class="klapp" data-klapp>`; `verdrahteKlapp` merkt sich je Bereich, ob er offen ist. Der offene naechste Schritt ist nie eingeklappt.
 - Die KI antwortet in einem festen JSON-Format ("sportpult_plan": 1, crates/plan/src/struktur.rs). Unlesbares wird in Saetzen erklaert, der alte Plan bleibt. Je Einheit gibt es Aufbau, Uebungen und Begruendung.
 - Kalender: verschieben, ausfallen lassen, Plan und Ist nebeneinander, Aktivitaet von Hand zuordnen. Ein neuer Plan ersetzt ganze Wochen; eigene Eintraege bleiben.
 - Feedback hat eine eigene Tabelle (Migration 0012) mit Zeitstempel und der Fassung, in der es gelandet ist. Ein offener Auftrag steht in app_meta (plan_auftrag) und ueberlebt den Neustart.
