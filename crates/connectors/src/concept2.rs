@@ -235,7 +235,8 @@ fn result_time_s(v: &Value) -> Option<f64> {
 
 /// Startzeit eines Ergebnisses. Laut Doku ist date das ENDE der Einheit
 /// (Ortszeit des Monitors); date_utc (falls vorhanden) ist dasselbe in UTC.
-/// Start = Ende - Dauer. Ohne date_utc wird die Ortszeit weiter als UTC
+/// Start = Ende - Dauer - Pausen: time ist bei Intervallen nur die Arbeitszeit,
+/// die Pausen stehen in rest_time (Zehntelsekunden). Ohne date_utc wird die Ortszeit weiter als UTC
 /// gelesen, ausser `ortszeit` ist gesetzt: dann gilt die Zeitzone des Rechners.
 fn result_start(v: &Value, duration_s: f64, ortszeit: bool) -> Result<DateTime<Utc>, SyncError> {
     let utc = v["date_utc"].as_str().filter(|s| !s.is_empty());
@@ -254,7 +255,8 @@ fn result_start(v: &Value, duration_s: f64, ortszeit: bool) -> Result<DateTime<U
         src: "concept2".to_string(),
         msg: format!("unlesbares date: '{}'", raw),
     })?;
-    Ok(end - chrono::Duration::milliseconds((duration_s * 1000.0).round() as i64))
+    let pausen_s = v["rest_time"].as_f64().unwrap_or(0.0).max(0.0) / 10.0;
+    Ok(end - chrono::Duration::milliseconds(((duration_s + pausen_s) * 1000.0).round() as i64))
 }
 
 /// Concept2-Geraetetyp auf kanonische Sportart (rower/water = rowing,

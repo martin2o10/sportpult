@@ -6,6 +6,8 @@
 //! - Niemals im Repo, niemals in Commits, niemals in Logs.
 //! - `Secret` ist in Debug/Display redacted, der Wert wird nie ausgegeben.
 
+use std::sync::{Mutex, MutexGuard};
+
 use rusqlite::Connection;
 
 /// Service-Name im OS-Keychain.
@@ -110,7 +112,8 @@ impl KeyringSecretStore {
     /// Fallback auf SQLite. Hintergrund: ohne das Feature windows-native
     /// liefert keyring 3.x auf Windows set ok, aber get NoEntry bei frischem
     /// Entry, auch prozessuebergreifend (lokal geprueft 2026-12-14).
-    pub fn available() -> bool {
+    /// Nur unter der Sperre aufrufen, siehe SCHLUESSELBUND.
+    fn available() -> bool {
         let probe = match keyring::Entry::new(KEYCHAIN_SERVICE, "__sportpult_probe__") {
             Ok(e) => e,
             Err(_) => return false,
@@ -213,24 +216,61 @@ impl<S: SecretStore> SecretStore for GeteilterStore<S> {
     }
 }
 
+/// Schuetzt den Schluesselbund: Abgleich und Oberflaeche greifen aus mehreren
+/// Threads zu. Ohne Sperre loescht der eine den Probe-Eintrag, den der andere
+/// gerade lesen will, und der haelt den Schluesselbund dann fuer nicht
+/// erreichbar. Der Wert merkt sich, dass die Probe schon einmal geklappt hat.
+static SCHLUESSELBUND: Mutex<bool> = Mutex::new(false);
+
+fn sperre() -> MutexGuard<'static, bool> {
+    SCHLUESSELBUND.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// OS-Keychain, jeder Zugriff einzeln unter der Sperre. So liest auch niemand
+/// einen geteilten Wert, der gerade erst zur Haelfte geschrieben ist.
+struct GesperrterSchluesselbund;
+
+const SCHLUESSELBUND_STORE: GeteilterStore<KeyringSecretStore> = GeteilterStore(KeyringSecretStore);
+
+impl SecretStore for GesperrterSchluesselbund {
+    fn set(&self, key: &str, value: &Secret) -> Result<(), SecretError> {
+        let _sperre = sperre();
+        SCHLUESSELBUND_STORE.set(key, value)
+    }
+
+    fn get(&self, key: &str) -> Result<Option<Secret>, SecretError> {
+        let _sperre = sperre();
+        SCHLUESSELBUND_STORE.get(key)
+    }
+
+    fn delete(&self, key: &str) -> Result<(), SecretError> {
+        let _sperre = sperre();
+        SCHLUESSELBUND_STORE.delete(key)
+    }
+}
+
 /// Standard-Store (Issue #3, 3.8): OS-Keychain, sobald verfuegbar, sonst
-/// SQLite-Fallback. Vorhandene Secrets aus der SQLite-Tabelle werden beim
-/// ersten Wechsel in den Keychain uebernommen und dort entfernt, sobald alle
-/// uebernommen wurden (best effort, nie geloggt). Konfiguration: keine Datei,
-/// die Wahl ergibt sich aus der Umgebung (Keychain erreichbar ja/nein); siehe
-/// README Abschnitt "Secret-Handling".
+/// SQLite-Fallback. Vorhandene Secrets aus der SQLite-Tabelle werden in den
+/// Keychain uebernommen und dort entfernt (best effort, nie geloggt).
+/// Konfiguration: keine Datei, die Wahl ergibt sich aus der Umgebung (Keychain
+/// erreichbar ja/nein); siehe README Abschnitt "Secret-Handling".
 pub fn default_store(conn: &Connection) -> Box<dyn SecretStore + '_> {
-    if KeyringSecretStore::available() {
-        migrate_sqlite_secrets_to_keychain(conn);
-        Box::new(GeteilterStore(KeyringSecretStore))
+    let mut erreichbar = sperre();
+    if !*erreichbar {
+        *erreichbar = KeyringSecretStore::available();
+    }
+    if *erreichbar {
+        uebernehmen(conn, &SCHLUESSELBUND_STORE);
+        Box::new(GesperrterSchluesselbund)
     } else {
         Box::new(SqliteSecretStore::new(conn))
     }
 }
 
-/// Uebernimmt alle Secrets aus `secret_store` in den OS-Keychain und entfernt
-/// sie erst aus der Datenbank, wenn jeder einzelne Eintrag uebernommen wurde.
-fn migrate_sqlite_secrets_to_keychain(conn: &Connection) {
+/// Uebernimmt Secrets aus `secret_store` nach `ziel`. Jeder Eintrag verschwindet
+/// aus der Datenbank, sobald er uebernommen ist. Bliebe er liegen, wuerde er
+/// spaeter einen neueren Wert ueberschreiben.
+pub fn uebernehmen(conn: &Connection, ziel: &dyn SecretStore) {
     let rows: Vec<(String, String)> = match conn.prepare("SELECT key, value FROM secret_store") {
         Ok(mut stmt) => match stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?))) {
             Ok(mapped) => mapped.filter_map(|r| r.ok()).collect(),
@@ -238,14 +278,12 @@ fn migrate_sqlite_secrets_to_keychain(conn: &Connection) {
         },
         Err(_) => return,
     };
-    let store = GeteilterStore(KeyringSecretStore);
-    let mut all_ok = true;
-    for (key, value) in &rows {
-        if store.set(key, &Secret::new(value.clone())).is_err() {
-            all_ok = false;
+    for (key, value) in rows {
+        if ziel.set(&key, &Secret::new(value.clone())).is_ok() {
+            let _ = conn.execute(
+                "DELETE FROM secret_store WHERE key = ?1 AND value = ?2",
+                rusqlite::params![key, value],
+            );
         }
-    }
-    if all_ok {
-        let _ = conn.execute("DELETE FROM secret_store", []);
     }
 }
