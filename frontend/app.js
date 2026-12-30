@@ -1001,13 +1001,14 @@ async function verdrahteVersion() {
   const i = await invoke('app_info');
   const k = $('#btn-version');
   k.textContent = `Version ${i.version}`;
-  k.title = i.updates ? 'Nach Updates suchen' : 'Versionen im Browser ansehen';
+  k.title = i.updates ? 'Nach Updates suchen' : 'Zu Version und Updates';
   k.setAttribute('aria-label', `Version ${i.version}, ${k.title.toLowerCase()}`);
   $('#update-stand').textContent = `Du nutzt Version ${i.version}.`;
-  $('#update-hinweis').textContent = i.updates ? 'Sportpult sucht nur nach Updates, wenn du es sagst. Deine Daten bleiben beim Update erhalten.' : 'Neue Versionen lädst du im Browser herunter und installierst sie über die alte. Deine Daten bleiben dabei erhalten.';
-  $('#btn-update').textContent = k.title;
+  $('#update-hinweis').textContent = i.updates ? 'Sportpult sucht nur nach Updates, wenn du es sagst. Deine Daten bleiben beim Update erhalten.' : 'Updates per Klick sind noch nicht eingerichtet. Bis dahin installierst du eine neue Version einfach über die alte. Deine Daten bleiben dabei erhalten.';
+  $('#btn-update').textContent = 'Nach Updates suchen';
+  $('#btn-update').hidden = !i.updates;
   const suchen = (ev) => tue(ev.currentTarget, async () => {
-    if (!i.updates) return invoke('open_link', { ziel: 'versionen' });
+    if (!i.updates) return (location.hash = '#verbindungen');
     const u = await invoke('update_check');
     if (!u) return melde('Sportpult ist aktuell.');
     if (!(await frage(`Version ${u.version} ist da`, 'Sportpult lädt das Update, installiert es und startet neu. Deine Daten bleiben erhalten.', 'Jetzt aktualisieren'))) return;
