@@ -1,24 +1,6 @@
 :root {
   color-scheme: dark;
   accent-color: var(--akzent);
-  --seite: #181818;
-  --flaeche: #232323;
-  --tinte: #f0f0f0;
-  --leise: #a8a8a8;
-  --linie: #3a3a3a;
-  --rand: #767676;
-  --akzent: #c8f04a;
-  --auf-akzent: #181818;
-  --leiste: #111111;
-  --gut: #63c98a;
-  --warnung: #f29a72;
-  --running: #338ced;
-  --cycling: #e76624;
-  --rowing: #00a888;
-  --strength: #d28e05;
-  --yoga: #e24d8b;
-  --sup: #0aac23;
-  --other: #7d8894;
 }
 
 * {

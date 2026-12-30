@@ -113,3 +113,7 @@ Dieses Protokoll ist die zentrale Uebergabe-Stelle fuer alle KI-Sessions, die an
 - Martins Wunsch: Bilder mit Statistiken fuer Instagram und Strava, je Aktivitaet, Woche, Monat und Jahr. Branch feature/bilder-teilen, Version 0.1.2.
 - Neue Ansicht "Bilder teilen" (frontend/teilen.js, zeichnet auf ein Canvas), Zahlen aus crates/analysis/src/teilen.rs. Speichern per Dialog oder Kopieren, kein Hochladen: die App schreibt weiter nie in die Quellen. Puls und Kalorien nur nach Anhaken.
 - Zeit und Tempo auf den Bildern sind ohne Pausen (Garmin `duration`). activity.duration_s ist die Gesamtzeit mit Pausen; Startseite, Aktivitaeten und Analyse rechnen damit weiter.
+
+### 2026-12-30, 16:38 UTC (Claude Code)
+- Neue Farben nach Martins Auswahl, Branch feature/farben-nachtviolett: sehr dunkles Blauviolett als Grund, Gold als Akzent, ersetzt Anthrazit und Limette. Aufbau und Schrift unveraendert.
+- Alle Farben stehen jetzt nur noch in frontend/farben.css (Oberflaeche per var(), Teilen-Bilder per cssFarbe()). Laufen ist gold, Kraft lachsrosa, damit sich beides unterscheidet.
