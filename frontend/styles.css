@@ -1614,6 +1614,34 @@ progress {
   }
 }
 
+@media (max-width: 480px) {
+  .zeilenbalken > div {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .pb,
+  .pb tbody,
+  .pb tr,
+  .pb tbody th,
+  .pb td {
+    display: block;
+  }
+
+  .pb thead {
+    display: none;
+  }
+
+  .pb tr {
+    border-bottom: 1px solid var(--linie);
+  }
+
+  .pb tbody th,
+  .pb td {
+    border: 0;
+    padding: 0.2rem 0;
+  }
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .aktivitaet,
   .leiste > a {

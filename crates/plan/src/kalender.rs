@@ -85,7 +85,11 @@ pub fn lesen(plan: &str, heute: NaiveDate) -> Vec<Eintrag> {
         let rest = rest.trim_start_matches([',', ':', ' ', '.', '(']);
         let erstes = rest.split([' ', ':', ',', ')']).next().unwrap_or("");
         let (d, inhalt) = match datum(erstes, heute) {
-            Some(d) => (Some(d), &rest[erstes.len()..]),
+            Some(d) => {
+                // Folgende Tage ohne Datum gehoeren in dieselbe Woche.
+                woche = Some(montag(d));
+                (Some(d), &rest[erstes.len()..])
+            }
             None => (tag.zip(woche).map(|(t, w)| w + Duration::days(t)), rest),
         };
         let inhalt = inhalt.trim_start_matches([':', ',', ')', ' ', '-', '–', '.']).trim();
@@ -366,5 +370,12 @@ mod tests {
         assert_eq!(minuten("8 x 400 m"), None);
         assert_eq!(datum("03.01.", d("2026-12-30")), Some(d("2027-01-03")));
         assert_eq!(datum("31.02.2026", d("2026-01-01")), None);
+    }
+
+    #[test]
+    fn wochentag_nach_einem_datum_gehoert_in_dieselbe_woche() {
+        // 05.01.2026 ist ein Montag.
+        let e = lesen("05.01.2026: Laufen, 45 min\n- **Freitag:** Krafttraining, 50 min", d("2026-01-01"));
+        assert_eq!(e.iter().map(|e| e.datum).collect::<Vec<_>>(), [d("2026-01-05"), d("2026-01-09")]);
     }
 }

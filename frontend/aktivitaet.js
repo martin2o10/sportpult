@@ -56,7 +56,8 @@ async function ladeAktivitaet(id) {
       el('p', { className: 'art' }, sportzeichen(a.sport_type), a.art, a.eigen.wettkampf ? el('span', { className: 'schild' }, symbol('flagge'), 'Wettkampf') : null),
       el('h1', { tabIndex: -1 }, titel),
       el('p', { className: 'wann' }, `${datumLang(a.start_time)}, aufgezeichnet mit ${quellen.join(' und ')}`),
-      messwerte(hauptwerte(a))]),
+      a.eigen.wettkampf && a.eigen.offiziell_s ? el('p', { className: 'wann' }, `Offiziell: ${[a.eigen.offiziell_m ? km(a.eigen.offiziell_m) : '', uhrzeit(a.eigen.offiziell_s)].filter(Boolean).join(' in ')}`) : null,
+      messwerte(hauptwerte(a))].filter(Boolean)),
     el('div', { className: 'zeile links knopfreihe' }, teilKnopf),
     el('div', { className: 'zweispaltig' }, el('div', {}, ...links.filter(Boolean)), el('div', {}, ...rechts.filter(Boolean))),
   );
@@ -143,7 +144,7 @@ function abschnitteTabelle(a) {
   const rad = ['cycling', 'sup'].includes(a.sport_type);
   const volle = s.filter((x) => x.bis_m - x.von_m > (s[0].bis_m - s[0].von_m) * 0.9);
   const schnell = Math.min(...volle.map(tempo)), langsam = Math.max(...volle.map(tempo));
-  const kopf = ['Bis', rad ? 'km/h' : 'Tempo /km', '', mitEbene ? 'Auf der Ebene' : null, mitPuls ? 'Puls' : null, mitHoehe ? 'Bergauf' : null, mitHoehe ? 'Bergab' : null].filter((k) => k !== null);
+  const kopf = ['Bis', rad ? 'km/h' : 'Tempo /km', el('span', { className: 'nur-vorlesen' }, 'Vergleich als Balken'), mitEbene ? 'Auf der Ebene' : null, mitPuls ? 'Puls' : null, mitHoehe ? 'Bergauf' : null, mitHoehe ? 'Bergab' : null].filter((k) => k !== null);
   const zeilen = s.map((x) => {
     const t = tempo(x);
     const breite = Math.max(6, Math.min(100, 100 - ((t - schnell) / (langsam - schnell || 1)) * 70));

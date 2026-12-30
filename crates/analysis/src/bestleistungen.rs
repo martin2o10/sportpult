@@ -163,7 +163,13 @@ pub(crate) fn laufzeiten(conn: &Connection, ab: &str, bis: &str) -> Result<Vec<L
         for (i, (_, m, _)) in LAUF.iter().enumerate() {
             let garmin: Option<f64> = r.get::<_, Option<f64>>(4 + i)?.filter(|s| *s > 0.0);
             let berechnet = eigene.iter().find(|e| e.0 == *m).map(|e| e.1);
-            let treffer = if offiziell_m.is_some_and(|o| (o - m).abs() <= m * OFFIZIELL_TOLERANZ) {
+            let offiziell = match (offiziell_m, offiziell_s) {
+                (Some(o), _) => (o - m).abs() <= m * OFFIZIELL_TOLERANZ,
+                // Nur die Zeit eingetragen: die Uhr misst die Strecke auf etwa 2 % genau.
+                (None, Some(_)) => wettkampf && (distanz - m).abs() <= m * 0.02,
+                _ => false,
+            };
+            let treffer = if offiziell {
                 Some((offiziell_s.unwrap_or(dauer), if offiziell_s.is_some() { "Wettkampf, offizielle Zeit".to_string() } else { "Wettkampf".to_string() }))
             } else if let Some(s) = garmin.or(berechnet) {
                 Some((s, if distanz > m * LAUF_TOLERANZ { format!("schnellster Abschnitt in {}", km(distanz)) } else { String::new() }))

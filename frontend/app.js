@@ -541,6 +541,7 @@ async function ladePlan(waehle) {
 
 const stundenText = (p) => (p.stunden_von || p.stunden_bis ? `${[p.stunden_von, p.stunden_bis].filter(Boolean).map((h) => zahl(h, h % 1 ? 1 : 0)).join(' bis ')} Stunden pro Woche` : '');
 let auftragKopiert = false;
+let hatZiel = false;
 
 /// Schritt 1: was schon da ist und der direkte Weg zu dem, was fehlt.
 function zeigeGrundlage(ziele, p) {
@@ -556,13 +557,14 @@ function zeigeGrundlage(ziele, p) {
       zeile('Weitere Wünsche', p.sonstiges),
       zeile('Dein Training', 'die letzten acht Wochen aus deinen Aktivitäten')),
     el('a', { href: '#ziele', className: ziele.length ? '' : 'knopf' }, ziele.length ? 'Angaben ändern' : 'Jetzt Ziel eintragen'));
-  $('#btn-plan-kopieren').disabled = $('#btn-plan-claude').disabled = !ziele.length;
+  hatZiel = ziele.length > 0;
+  $('#btn-plan-kopieren').disabled = $('#btn-plan-claude').disabled = !hatZiel;
   zeigePlanSchritt();
 }
 
 /// Hebt nur den Schritt hervor, der als Naechstes dran ist.
 function zeigePlanSchritt() {
-  const dran = $('#btn-plan-kopieren').disabled ? 'plan-schritt-ziel' : auftragKopiert ? 'plan-einfuegen' : 'plan-schritt-auftrag';
+  const dran = !hatZiel ? 'plan-schritt-ziel' : auftragKopiert ? 'plan-einfuegen' : 'plan-schritt-auftrag';
   for (const li of document.querySelectorAll('.planschritte > li')) {
     li.classList.toggle('dran', li.id === dran);
     if (li.id === dran) li.setAttribute('aria-current', 'step');

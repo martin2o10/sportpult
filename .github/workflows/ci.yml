@@ -39,6 +39,8 @@ jobs:
         run: for f in frontend/*.js; do node --check "$f" || exit 1; done
       - name: Zeitraeume der teilbaren Bilder pruefen
         run: TZ=Europe/Berlin node tests/teilen_check.mjs
+      - name: Erklaerungen der Begriffe pruefen
+        run: node tests/begriffe_check.mjs
 
   tauri-check:
     name: Tauri-App kompilieren (cargo check)
@@ -69,12 +71,55 @@ jobs:
       - name: Tauri-CLI installieren
         run: npm install --no-audit --no-fund
       - name: Installer bauen
-        run: npx tauri build --bundles nsis
+        # Der Schluessel fuer signierte Updates liegt nur als Secret auf GitHub.
+        # Ohne ihn entsteht derselbe Installer, nur ohne Update per Klick.
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ github.ref == 'refs/heads/main' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ github.ref == 'refs/heads/main' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+          SPORTPULT_UPDATE_PUBKEY: ${{ vars.SPORTPULT_UPDATE_PUBKEY }}
+        run: |
+          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ] && [ -n "$SPORTPULT_UPDATE_PUBKEY" ]; then
+            node -e 'require("fs").writeFileSync("update.conf.json", JSON.stringify({bundle:{createUpdaterArtifacts:true},plugins:{updater:{pubkey:process.env.SPORTPULT_UPDATE_PUBKEY.trim()}}}))'
+            npx tauri build --bundles nsis --config update.conf.json
+          else
+            unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+            npx tauri build --bundles nsis
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: Sportpult-Windows-Installer
-          path: target/release/bundle/nsis/*-setup.exe
+          path: |
+            target/release/bundle/nsis/*-setup.exe
+            target/release/bundle/nsis/*-setup.exe.sig
           if-no-files-found: error
+
+  update-bereitstellen:
+    name: Update veroeffentlichen (nur mit Signaturschluessel)
+    needs: [core-tests, tauri-check, windows-installer, windows-schluesselbund]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Sportpult-Windows-Installer
+          path: installer
+      - name: Release mit latest.json anlegen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sig=$(ls installer/*.sig 2>/dev/null | head -1)
+          if [ -z "$sig" ]; then echo "Kein Signaturschluessel hinterlegt, kein Update veroeffentlicht."; exit 0; fi
+          version=$(jq -r .version src-tauri/tauri.conf.json)
+          if gh release view "v$version" >/dev/null 2>&1; then echo "Version $version gibt es schon."; exit 0; fi
+          exe="${sig%.sig}"
+          jq -n --arg v "$version" --arg s "$(cat "$sig")" --arg d "$(date -u +%FT%TZ)" \
+            --arg u "https://github.com/$GITHUB_REPOSITORY/releases/download/v$version/$(basename "$exe")" \
+            '{version: $v, pub_date: $d, platforms: {"windows-x86_64": {signature: $s, url: $u}}}' > latest.json
+          gh release create "v$version" "$exe" latest.json --target "$GITHUB_SHA" --title "Sportpult $version" --notes "Sportpult $version"
 
   windows-schluesselbund:
     name: Zugaenge im Windows-Schluesselbund

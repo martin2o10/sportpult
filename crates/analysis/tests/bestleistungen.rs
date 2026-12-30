@@ -143,4 +143,7 @@ fn offizielles_ergebnis_eines_wettkampfs() {
     let b = berechnen(&conn, heute()).unwrap();
     let h = finde(&b, "Laufen", "Halbmarathon");
     assert_eq!((h.immer.wert, h.immer.zusatz.as_str()), (6990.0, "Wettkampf, offizielle Zeit"));
+    // Ohne eingetragene Strecke entscheidet die Aufzeichnung.
+    conn.execute("UPDATE aktivitaet_eigen SET offiziell_m = NULL", []).unwrap();
+    assert_eq!(finde(&berechnen(&conn, heute()).unwrap(), "Laufen", "Halbmarathon").immer.wert, 6990.0);
 }
