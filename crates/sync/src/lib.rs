@@ -5,6 +5,7 @@
 //! Upsert ueber (source, external_id) und Versionshistorie.
 
 pub mod connector;
+pub mod eigene;
 pub mod engine;
 pub mod merge;
 pub mod sport;

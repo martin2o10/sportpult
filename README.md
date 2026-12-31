@@ -22,6 +22,8 @@ documentation are in German for now.*
   offen in [docs/sportwissen.md](docs/sportwissen.md)
 - **Mein Plan und Kalender**: Trainingsplan nach deiner Zeit, deinen Einschränkungen und deiner Ausrüstung,
   mit Feedback anpassbar
+- **Auch ohne Uhr**: Trainings selbst eintragen, geplante Einheiten abhaken und sagen, ob es leicht, passend oder zu
+  hart war, dazu ein Wochenziel
 - **Gesundheit**: Schlaf, Ruhepuls und weitere Werte von der Uhr, dazu eine offen erklärte Tagesform
 - **Bestleistungen**, **Bilder zum Teilen** und eine **Datensicherung** per Knopf
 
@@ -42,7 +44,8 @@ Der Installer hat kein Windows-Zertifikat, deshalb warnt Windows: „Weitere Inf
 
 ## Loslegen
 
-1. Unter **Einstellungen** Garmin oder Concept2 verbinden, eins von beiden genügt.
+1. Unter **Einstellungen** Garmin oder Concept2 verbinden, eins von beiden genügt. Ohne Uhr wählst du beim ersten Start
+   „Ich trainiere ohne Uhr“ und trägst deine Trainings selbst ein.
 2. Unter **Mein Plan** Ziel, Zeit pro Woche, Einschränkungen und Ausrüstung eintragen.
 3. Plan erstellen lassen: Sportpult schreibt den Auftrag, du kopierst ihn zu claude.ai und die Antwort zurück.
    Mit einem eigenen API-Key von Anthropic geht es direkt in der App. Ohne KI trägst du deinen Plan selbst ein.

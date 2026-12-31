@@ -106,6 +106,9 @@ pub enum SyncError {
     Connector { src: String, msg: String },
     #[error("Ungueltige Daten vom Connector ({src}): {msg}")]
     InvalidData { src: String, msg: String },
+    /// Falsche Angabe im Formular, der Text geht so an den Nutzer.
+    #[error("{0}")]
+    Eingabe(String),
 }
 
 impl SyncError {

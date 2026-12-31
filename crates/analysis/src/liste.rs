@@ -104,7 +104,7 @@ pub fn suche(conn: &Connection, f: &Filter) -> Result<Value, Error> {
                 (SELECT COUNT(*) FROM strength_set s WHERE s.activity_id = a.id),
                 (SELECT SUM(s.weight_kg * s.reps) FROM strength_set s WHERE s.activity_id = a.id),
                 (SELECT COUNT(DISTINCT s.exercise_id) FROM strength_set s WHERE s.activity_id = a.id),
-                w.gefuehl, w.anstrengung, w.notiz, COALESCE(w.wettkampf, 0)
+                w.gefuehl, w.anstrengung, w.notiz, COALESCE(w.wettkampf, 0), a.ohne_uhrzeit
          FROM einheit a
          LEFT JOIN erg_detail e ON e.activity_id = a.id
          LEFT JOIN aktivitaet_eigen w ON w.activity_id = a.id
@@ -142,6 +142,7 @@ pub fn suche(conn: &Connection, f: &Filter) -> Result<Value, Error> {
                     "anstrengung": r.get::<_, Option<i64>>(19)?,
                     "notiz": r.get::<_, Option<String>>(20)?,
                     "wettkampf": r.get::<_, bool>(21)?,
+                    "ohne_uhrzeit": r.get::<_, bool>(22)?,
                 }))
             })
         })

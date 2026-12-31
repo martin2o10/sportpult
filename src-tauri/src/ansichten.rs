@@ -5,7 +5,8 @@ use std::path::Path;
 use serde_json::{json, Value};
 use sportpult_analysis::{dateien, eigen, einzel, evaluators, renntag, zustand, AnalysisEngine};
 use sportpult_core::rusqlite::Connection;
-use sportpult_plan::kalender;
+use sportpult_plan::{kalender, profil};
+use sportpult_sync::eigene;
 use sportpult_verlauf::{lesen, Verlauf};
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -125,6 +126,45 @@ pub async fn activity_own_save(app: AppHandle, id: i64, own: eigen::Eigen) -> Re
         Ok(())
     })
     .await
+}
+
+// --- Ohne Uhr: Aktivitaeten selbst eintragen -------------------------------------
+
+#[tauri::command]
+pub fn activity_manual_get(app: AppHandle, id: i64) -> Result<Option<eigene::Eigene>, String> {
+    eigene::laden(&*state_conn(&app)?, id).map_err(e2s)
+}
+
+/// Legt an oder aendert. Mit `plan` ist damit diese geplante Einheit erledigt.
+#[tauri::command]
+pub async fn activity_manual_save(app: AppHandle, entry: eigene::Eigene, plan: Option<i64>) -> Result<i64, String> {
+    im_hintergrund(move || {
+        let conn = eigene_verbindung(&app)?;
+        let tx = conn.unchecked_transaction().map_err(e2s)?;
+        let id = eigene::speichern(&tx, &entry, chrono::Local::now()).map_err(e2s)?;
+        if let Some(plan) = plan {
+            kalender::zuordnen(&tx, plan, Some(id), false).map_err(e2s)?;
+        }
+        tx.commit().map_err(e2s)?;
+        AnalysisEngine::new(&conn).analyze_still(&[id], chrono::Utc::now()).map_err(e2s)?;
+        Ok(id)
+    })
+    .await
+}
+
+#[tauri::command]
+pub fn activity_manual_delete(app: AppHandle, id: i64) -> Result<(), String> {
+    eigene::loeschen(&*state_conn(&app)?, id).map_err(e2s)
+}
+
+#[tauri::command]
+pub fn watchless_get(app: AppHandle) -> Result<bool, String> {
+    profil::ohne_uhr(&*state_conn(&app)?).map_err(e2s)
+}
+
+#[tauri::command]
+pub fn watchless_set(app: AppHandle, on: bool) -> Result<(), String> {
+    profil::ohne_uhr_setzen(&*state_conn(&app)?, on).map_err(e2s)
 }
 
 #[tauri::command]

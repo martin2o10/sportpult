@@ -23,6 +23,7 @@ So arbeitest du:
 - Beginne beim tatsächlichen Umfang der letzten Wochen, nicht bei einem Wunschwert. Steigere den Laufumfang um höchstens 30 % innerhalb von zwei Wochen und plane regelmäßig leichtere Wochen ein.
 - Maßstab ist die aktuelle Form aus den letzten Wochen. Frühere Rekorde sind nicht aufgeführt. Nennt sie der Nutzer selbst, leite daraus keine Tempovorgaben ab.
 - Beachte die Angaben zu Gefühl und Anstrengung bei den letzten Einheiten. Wirkten mehrere davon ungewöhnlich schwer, plane vorsichtiger.
+- „war leicht“, „war passend“ und „war zu hart“ sagen, wie sich eine Einheit gemessen am Vorhaben angefühlt hat. Waren zuletzt mehrere zu hart, plane die nächsten kürzer oder ruhiger. Waren mehrere leicht, darfst du behutsam steigern. Eine einzelne Angabe ändert den Plan nicht.
 - Ist zu einem Ziel ein Höhenprofil angegeben, bereite gezielt darauf vor, etwa mit Bergläufen, Bergab-Läufen und langen Läufen in ähnlichem Gelände.
 - Lass keinen Lauf mehr als etwa 10 % länger werden als den längsten der 30 Tage davor. Gibt es keinen aktuellen Lauf, beginne mit kurzen, lockeren Läufen, bei Bedarf mit Gehpausen.
 - Verringere vor einem Wettkampf über zwei bis drei Wochen den Umfang schrittweise um etwa 40 bis 60 %, behalte Intensität und Zahl der Einheiten aber weitgehend bei.
@@ -97,6 +98,11 @@ fn text(v: &Value, k: &str) -> Option<String> {
     v[k].as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
 }
 
+/// So steht das Empfinden in der App und im Auftrag.
+fn empfunden(wert: &str) -> &str {
+    if wert == "hart" { "zu hart" } else { wert }
+}
+
 fn hms(s: f64) -> String {
     let s = s.round() as i64;
     format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
@@ -148,7 +154,8 @@ fn daten(conn: &Connection, heute: NaiveDate) -> Result<String, PlanFehler> {
     t += "\nLETZTE EINHEITEN\n";
     let mut stmt = conn.prepare(
         "SELECT a.start_time, a.sport_type, a.zeit_s, a.distance_m, a.avg_heart_rate, e.avg_power_w, e.stroke_rate_avg, a.source_sport,
-                w.gefuehl, w.anstrengung, w.notiz, COALESCE(w.wettkampf, 0)
+                w.gefuehl, w.anstrengung, w.notiz, COALESCE(w.wettkampf, 0),
+                a.source_master = 'manual', w.empfinden
          FROM einheit a LEFT JOIN erg_detail e ON e.activity_id = a.id LEFT JOIN aktivitaet_eigen w ON w.activity_id = a.id
          WHERE a.source_master <> 'strava' ORDER BY a.start_time DESC LIMIT 12",
     )?;
@@ -163,10 +170,11 @@ fn daten(conn: &Connection, heute: NaiveDate) -> Result<String, PlanFehler> {
             r.get::<_, Option<f64>>(6)?,
             r.get::<_, Option<String>>(7)?,
             (r.get::<_, Option<usize>>(8)?, r.get::<_, Option<i64>>(9)?, r.get::<_, Option<String>>(10)?, r.get::<_, bool>(11)?),
+            (r.get::<_, bool>(12)?, r.get::<_, Option<String>>(13)?),
         ))
     })?;
     for z in zeilen {
-        let (start, sport, dauer, distanz, puls, watt, spm, genau, (gefuehl, anstrengung, notiz, wettkampf)) = z?;
+        let (start, sport, dauer, distanz, puls, watt, spm, genau, (gefuehl, anstrengung, notiz, wettkampf), (selbst, empfinden)) = z?;
         let tag = DateTime::parse_from_rfc3339(&start)
             .map(|d| d.with_timezone(&Local).format("%Y-%m-%d").to_string())
             .unwrap_or(start);
@@ -182,6 +190,12 @@ fn daten(conn: &Connection, heute: NaiveDate) -> Result<String, PlanFehler> {
         }
         if let Some(s) = spm {
             t += &format!(", {s:.0} Schläge/min");
+        }
+        if selbst {
+            t += ", selbst eingetragen";
+        }
+        if let Some(e) = empfinden.as_deref() {
+            t += &format!(", war {}", empfunden(e));
         }
         if wettkampf {
             t += ", Wettkampf";
@@ -308,6 +322,10 @@ fn eintrag_zeile(e: &Eintrag) -> String {
 fn geplant_und_gemacht(conn: &Connection, heute: NaiveDate) -> Result<String, PlanFehler> {
     let (geplant, erledigt) = kalender::zeitraum(conn, wochen::montag(heute) - Duration::weeks(3), heute)?;
     let strava: Vec<i64> = conn.prepare("SELECT id FROM activity WHERE source_master = 'strava'")?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
+    let gefuehlt: std::collections::HashMap<i64, String> = conn
+        .prepare("SELECT activity_id, empfinden FROM aktivitaet_eigen WHERE empfinden IS NOT NULL")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?;
     let mut t = String::new();
     for g in &geplant {
         let ist = match (&g.activity_id, g.status.as_str()) {
@@ -318,7 +336,8 @@ fn geplant_und_gemacht(conn: &Connection, heute: NaiveDate) -> Result<String, Pl
             (None, _) if g.datum == heute => "heute, noch offen".into(),
             _ => "nicht gemacht".into(),
         };
-        t += &format!("- {} -> {ist}\n", eintrag_zeile(g));
+        let war = g.activity_id.and_then(|id| gefuehlt.get(&id)).map(|e| format!(", war {}", empfunden(e))).unwrap_or_default();
+        t += &format!("- {} -> {ist}{war}\n", eintrag_zeile(g));
     }
     Ok(if t.is_empty() { t } else { format!("\nGEPLANT UND GEMACHT (letzte Wochen)\n{t}") })
 }
@@ -408,6 +427,10 @@ pub fn bauen(conn: &Connection, heute: NaiveDate, art: Art) -> Result<Auftrag, P
     for (name, wert) in [("Einschränkungen", &p.einschraenkungen), ("Ausrüstung", &p.ausruestung), ("Weitere Wünsche", &p.sonstiges)] {
         let wert = wert.trim();
         t += &format!("- {name}: {}\n", if wert.is_empty() { "nicht angegeben" } else { wert });
+    }
+
+    if profil::ohne_uhr(conn)? {
+        t += "- Aufzeichnung: keine. Der Nutzer trainiert ohne Uhr und Pulsmesser und trägt danach selbst ein, was er gemacht hat. Plane nach Dauer. Beschreibe die Anstrengung über das Sprechen und das Körpergefühl. Gib keine Vorgaben zu Puls, Tempo oder Strecke und lass „strecke_km“ weg.\n";
     }
 
     t.push('\n');

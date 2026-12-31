@@ -538,8 +538,8 @@ fn write_raw_payload(
 
 /// Uebung ueber exercise_alias normalisieren: canonical_name ist der deutsche
 /// Name in richtiger Schreibweise. Legt exercise und Alias bei Bedarf an.
-fn resolve_exercise(
-    tx: &sportpult_core::rusqlite::Transaction,
+pub(crate) fn resolve_exercise(
+    tx: &Connection,
     source: &str,
     raw_name: &str,
 ) -> Result<i64, SyncError> {

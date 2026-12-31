@@ -4,6 +4,7 @@
 //! Toleranz). Master-Regel: urspruengliche Quelle gewinnt ueber source_priority.
 //! Automatischer Master-Wechsel, wenn die primaere Quelle spaeter auftaucht.
 //! Rudern (und alles mit Concept2) hat eigene Regeln, siehe `erg_zusammenfuehren`.
+//! Selbst Eingetragenes geht erst danach auf, siehe `eigene_abgleichen`.
 //! Mehrdeutige Matches landen in merge_review (UNIQUE, idempotent), nie blind gemergt.
 
 use chrono::{DateTime, Utc};
@@ -79,6 +80,12 @@ impl ActRow {
     }
 }
 
+/// Quelle von Aktivitaeten, die der Nutzer selbst eingetragen hat.
+pub const EIGEN: &str = "manual";
+
+/// Wer eine Uhrzeit eintraegt, schaetzt sie oft nur.
+const EIGEN_UHRZEIT_SECS: i64 = 3 * 3600;
+
 /// Groesster Abstand, bei dem eine falsch gestellte Uhr noch vermutet wird.
 const UHR_FALSCH_SECS: i64 = 14 * 3600;
 
@@ -113,7 +120,8 @@ impl<'a> MergeEngine<'a> {
     pub fn run(&self) -> Result<MergeReport, SyncError> {
         let mut report = MergeReport::default();
         let mut stmt = self.conn.prepare(
-            "SELECT id, start_time, sport_type, duration_s, source_master, source_sport, distance_m FROM activity ORDER BY start_time",
+            "SELECT id, start_time, sport_type, duration_s, source_master, source_sport, distance_m FROM activity
+             WHERE source_master <> 'manual' ORDER BY start_time",
         )?;
         let raw_rows = stmt.query_map([], |r| {
             Ok((
@@ -197,6 +205,7 @@ impl<'a> MergeEngine<'a> {
             let rows_group: Vec<ActRow> = group.iter().map(|&i| rows[i].clone()).collect();
             self.merge_group(&rows_group, &mut report)?;
         }
+        self.eigene_abgleichen(&mut report)?;
         Ok(report)
     }
 
@@ -382,6 +391,92 @@ impl<'a> MergeEngine<'a> {
         )?.exists([activity_id, kandidat])?)
     }
 
+    /// Selbst eingetragen und danach doch noch von Uhr oder Logbook gekommen: die
+    /// gemessene Einheit bleibt und uebernimmt Empfinden, Notiz und Plan-Bezug.
+    /// Eine genaue Startzeit fehlt meist, darum zaehlen Tag, Sportart und Dauer.
+    /// Was beim Eintragen schon da war, bleibt getrennt: danach fragt die App dort.
+    fn eigene_abgleichen(&self, report: &mut MergeReport) -> Result<(), SyncError> {
+        struct Paar {
+            abstand: f64,
+            eigene: i64,
+            geraet: i64,
+            sicher: bool,
+        }
+        let mut stmt = self.conn.prepare(
+            "SELECT m.id, m.start_time, m.duration_s, m.sport_type, m.distance_m, m.ohne_uhrzeit,
+                    a.id, a.start_time, a.duration_s, a.zeit_s, a.sport_type, a.source_sport, a.distance_m
+             FROM activity m JOIN einheit a
+               ON a.source_master <> 'manual' AND a.created_at >= m.updated_at
+              AND a.start_time > strftime('%Y-%m-%dT%H:%M:%SZ', m.start_time, '-1 day')
+              AND a.start_time < strftime('%Y-%m-%dT%H:%M:%SZ', m.start_time, '+1 day')
+             WHERE m.source_master = 'manual'",
+        )?;
+        let mut rows = stmt.query([])?;
+        let mut paare = Vec::new();
+        while let Some(r) = rows.next()? {
+            let (Some(ms), Some(as_)) = (parse_iso(&r.get::<_, String>(1)?), parse_iso(&r.get::<_, String>(7)?)) else { continue };
+            let tag = |t: DateTime<Utc>| t.with_timezone(&chrono::Local).date_naive();
+            let (soll, sport): (f64, String) = (r.get(2)?, r.get(3)?);
+            // Eingetragen wird mal mit, mal ohne Pausen: die passendere Zeit zaehlt.
+            let (mit, ohne): (f64, f64) = (r.get(8)?, r.get(9)?);
+            let ist = if (mit - soll).abs() < (ohne - soll).abs() { mit } else { ohne };
+            let geraet = ActRow {
+                id: r.get(6)?,
+                start: as_,
+                sport: r.get(10)?,
+                duration: ist,
+                master: String::new(),
+                genau: sportpult_core::sportart::normiert(&r.get::<_, Option<String>>(11)?.unwrap_or_default()),
+                distanz: r.get::<_, Option<f64>>(12)?.filter(|d| *d > 0.0),
+                pause: (0.0, 0.0),
+            };
+            let eigene: i64 = r.get(0)?;
+            let zu_fuss = |s: &str| matches!(s, "walking" | "hiking");
+            let gleich = geraet.sport == sport;
+            let verhaeltnis = soll.max(ist) / soll.min(ist).max(1.0);
+            if tag(ms) != tag(as_)
+                || !(gleich || geraet.unspezifisch() || (zu_fuss(&geraet.sport) && zu_fuss(&sport)))
+                || verhaeltnis > 2.0
+                || self.verworfen(geraet.id, eigene)?
+            {
+                continue;
+            }
+            let abstand = (soll - ist).abs();
+            let zeit_ok = r.get::<_, bool>(5)? || (ms - as_).num_seconds().abs() <= EIGEN_UHRZEIT_SECS;
+            let strecke_ok = match (r.get::<_, Option<f64>>(4)?.filter(|d| *d > 0.0), geraet.distanz) {
+                (Some(x), Some(y)) => (x - y).abs() <= 0.3 * x.max(y),
+                _ => true,
+            };
+            let sicher = gleich && zeit_ok && strecke_ok && abstand <= (0.25 * soll.max(ist)).max(600.0);
+            paare.push(Paar { abstand, eigene, geraet: geraet.id, sicher });
+        }
+        drop(rows);
+        paare.sort_by(|a, b| b.sicher.cmp(&a.sicher).then(a.abstand.total_cmp(&b.abstand)).then(a.geraet.cmp(&b.geraet)));
+        let mut vergeben = std::collections::HashSet::new();
+        for p in paare {
+            if vergeben.contains(&(true, p.eigene)) || vergeben.contains(&(false, p.geraet)) {
+                continue;
+            }
+            vergeben.insert((true, p.eigene));
+            vergeben.insert((false, p.geraet));
+            if p.sicher {
+                let tx = self.conn.unchecked_transaction()?;
+                aufgehen(&tx, p.geraet, p.eigene)?;
+                tx.commit()?;
+                report.groups += 1;
+                report.merged += 1;
+            } else {
+                report.reviews += self.conn.execute(
+                    "INSERT OR IGNORE INTO merge_review (activity_id, candidate_source, candidate_external_id, reason)
+                     SELECT ?1, source, external_id, 'selbst eingetragen und aufgezeichnet?'
+                     FROM activity_source_link WHERE activity_id = ?2 AND source = 'manual' LIMIT 1",
+                    params![p.geraet, p.eigene],
+                )?;
+            }
+        }
+        Ok(())
+    }
+
     fn sources_of(&self, activity_id: i64) -> Result<Vec<String>, SyncError> {
         let mut stmt = self
             .conn
@@ -521,14 +616,29 @@ fn aufgehen(tx: &Connection, master_id: i64, dublette: i64) -> Result<(), SyncEr
          VALUES (?1, ?2, ?3, ?4, 'merged')",
         params![master_id, version, snap.to_string(), quelle],
     )?;
+    if quelle == EIGEN {
+        // Das Geraet hat gemessen; Eingetragenes fuellt nur, was ihm fehlt. Der
+        // Verweis entfaellt, denn eine echte zweite Quelle ist das nicht.
+        tx.execute(
+            "UPDATE activity SET
+               distance_m = COALESCE(NULLIF(distance_m, 0), (SELECT distance_m FROM activity WHERE id = ?2)),
+               elevation_gain_m = COALESCE(elevation_gain_m, (SELECT elevation_gain_m FROM activity WHERE id = ?2)),
+               name = COALESCE(name, (SELECT name FROM activity WHERE id = ?2))
+             WHERE id = ?1",
+            params![master_id, dublette],
+        )?;
+        tx.execute("DELETE FROM activity_source_link WHERE activity_id = ?1 AND source = 'manual'", [dublette])?;
+        tx.execute("DELETE FROM strength_set WHERE activity_id = ?2 AND EXISTS (SELECT 1 FROM strength_set WHERE activity_id = ?1)", [master_id, dublette])?;
+    }
     // Hat der Nutzer zu beiden etwas eingetragen, bleibt nichts liegen.
     tx.execute(
         "UPDATE aktivitaet_eigen AS e SET
            gefuehl = COALESCE(e.gefuehl, d.gefuehl), anstrengung = COALESCE(e.anstrengung, d.anstrengung),
            notiz = NULLIF(TRIM(COALESCE(e.notiz, '') || char(10) || COALESCE(d.notiz, ''), char(10)), ''),
            wettkampf = MAX(e.wettkampf, d.wettkampf), offiziell_m = COALESCE(e.offiziell_m, d.offiziell_m),
-           offiziell_s = COALESCE(e.offiziell_s, d.offiziell_s), goal_id = COALESCE(e.goal_id, d.goal_id)
-         FROM (SELECT gefuehl, anstrengung, notiz, wettkampf, offiziell_m, offiziell_s, goal_id
+           offiziell_s = COALESCE(e.offiziell_s, d.offiziell_s), goal_id = COALESCE(e.goal_id, d.goal_id),
+           empfinden = COALESCE(e.empfinden, d.empfinden)
+         FROM (SELECT gefuehl, anstrengung, notiz, wettkampf, offiziell_m, offiziell_s, goal_id, empfinden
                  FROM aktivitaet_eigen WHERE activity_id = ?2) d
          WHERE e.activity_id = ?1",
         params![master_id, dublette],

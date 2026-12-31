@@ -9,7 +9,7 @@ const fest = (s) => dauer(s).replace(' ', '\u00a0');
 
 function standBild(d) {
   const da = [], fehlt = [];
-  for (const t of [ausdauerTeil(d.ausdauer), mischungTeil(d.verteilung), kraftTeil(d.kraft)]) if (t) (t.fehlt ? fehlt : da).push(t.knoten);
+  for (const t of [ausdauerTeil(d.ausdauer), mischungTeil(d.verteilung), kraftTeil(d.kraft)]) if (t && !(t.uhr && ohneUhrAktiv())) (t.fehlt ? fehlt : da).push(t.knoten);
   const bild = el('section', { className: 'standbild bewegt', 'aria-label': 'Wo du heute stehst' },
     wegBild(d), el('div', { className: 'stand-jetzt' }, tageTeil(d.tage), belastungTeil(d.belastung)),
     da.length ? el('div', { className: 'stand-form' }, ...da, ...fehlt)
@@ -122,9 +122,12 @@ function belastungTeil(b) {
 const platzreihe = (text, da, soll) => el('div', { className: 'plaetze' }, el('span', {}, text), el('span', { className: 'punkte', role: 'img', 'aria-label': `${Math.min(da, soll)} von ${soll}` }, ...Array.from({ length: soll }, (_, i) => el('i', { className: i < da ? 'voll' : '' }))), el('b', {}, `${Math.min(da, soll)} von ${soll}`));
 const luecke = (titel, satz, begriff, ...reihen) => ({ fehlt: true, knoten: el('div', { className: 'luecke' }, el('h4', {}, titel), el('p', { className: 'urteil' }, 'Noch zu wenig Daten'), el('p', {}, satz), el('div', {}, ...reihen), begriffe(begriff)) });
 
+/// Ausdauer und Mischung brauchen Puls: ohne Uhr entfallen sie, statt zu fehlen.
+const nurMitUhr = (l) => ({ ...l, uhr: true });
+
 function ausdauerTeil(a) {
-  if (!a) return luecke('Ausdauer', 'Dafür fehlt deine maximale Herzfrequenz. Trag sie unter „Mein Plan“ ein, oder warte, bis zehn Einheiten mit Puls da sind.', ['hfmax']);
-  if (!a.vergleich) return luecke('Ausdauer', 'Ob du bei gleichem Puls schneller wirst. Gezählt werden ruhige Läufe mit Puls.', ['tempo_bei_puls'], platzreihe('Letzte sechs Wochen', a.laeufe_neu, 4), platzreihe('Drei Monate davor', a.laeufe_alt, 4));
+  if (!a) return nurMitUhr(luecke('Ausdauer', 'Dafür fehlt deine maximale Herzfrequenz. Trag sie unter „Mein Plan“ ein, oder warte, bis zehn Einheiten mit Puls da sind.', ['hfmax']));
+  if (!a.vergleich) return nurMitUhr(luecke('Ausdauer', 'Ob du bei gleichem Puls schneller wirst. Gezählt werden ruhige Läufe mit Puls.', ['tempo_bei_puls'], platzreihe('Letzte sechs Wochen', a.laeufe_neu, 4), platzreihe('Drei Monate davor', a.laeufe_alt, 4)));
   const { tendenz, neu, alt } = a.vergleich, x = a.punkte.map((p) => +new Date(p[0]));
   const s = Math.abs(Math.round(alt - neu));
   const bild = breitbild((B) => {
@@ -147,8 +150,8 @@ function ausdauerTeil(a) {
 
 function mischungTeil(v) {
   if (!v.ausdauer_s) return null;
-  if (!v.zonen) return luecke('Locker und hart', 'Wie sich ruhiges und anstrengendes Training verteilen. Gezählt werden Laufen, Rad und Rudern mit Puls.', ['pulszonen'],
-    el('div', { className: 'plaetze' }, el('span', {}, 'Letzte vier Wochen'), el('span', { className: 'fuell' }, el('i', { style: `width:${Math.min(100, (v.gemessen_s / v.noetig_s) * 100)}%` })), el('b', {}, `${dauer(v.gemessen_s)} von ${stunden(v.noetig_s / 3600)}`)));
+  if (!v.zonen) return nurMitUhr(luecke('Locker und hart', 'Wie sich ruhiges und anstrengendes Training verteilen. Gezählt werden Laufen, Rad und Rudern mit Puls.', ['pulszonen'],
+    el('div', { className: 'plaetze' }, el('span', {}, 'Letzte vier Wochen'), el('span', { className: 'fuell' }, el('i', { style: `width:${Math.min(100, (v.gemessen_s / v.noetig_s) * 100)}%` })), el('b', {}, `${dauer(v.gemessen_s)} von ${stunden(v.noetig_s / 3600)}`))));
   const summe = v.zonen.reduce((a, b) => a + b, 0), l = Math.round(((v.zonen[0] + v.zonen[1]) / summe) * 100);
   return { knoten: el('div', {}, el('h3', {}, 'Locker und hart'), el('p', { className: `urteil ${l < 70 ? 'mahnung' : ''}` }, l < 70 ? symbol('achtung') : null, l < 70 ? 'Zu selten locker' : l <= 90 ? 'Die Mischung stimmt' : 'Fast alles war locker'),
     el('p', {}, `${l} % deines Ausdauertrainings der letzten vier Wochen waren locker, üblich sind 70 bis 90 %.${l < 70 ? ' Bleib in den meisten Einheiten so ruhig, dass du dich unterhalten kannst.' : l > 90 ? ' Eine zügige Einheit pro Woche hat also Platz.' : ''}`),

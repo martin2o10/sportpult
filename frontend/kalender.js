@@ -70,8 +70,8 @@ function wochenzeile(montag, d, heute, monat, planInfo) {
     const p = d.planned.filter((e) => e.datum === k);
     // Erledigtes steht beim geplanten Tag, Ungeplantes dort, wo es war.
     const e = fertig.filter((x) => x.datum === k && !x.geplant);
-    const neu = el('button', { type: 'button', className: 'kal-neu', 'aria-label': `Einheit am ${tagMonat(tag)} planen` }, '+');
-    neu.onclick = () => oeffneEintrag({ datum: k });
+    const neu = el('button', { type: 'button', className: 'kal-neu', 'aria-label': vorbei ? `Aktivität am ${tagMonat(tag)} eintragen` : `Einheit am ${tagMonat(tag)} planen` }, '+');
+    neu.onclick = () => (vorbei ? oeffneAktivitaet({ datum: k }) : oeffneEintrag({ datum: k }));
     const td = el('td', { className: [monat !== null && tag.getMonth() !== monat ? 'fremd' : '', k === heuteText ? 'heute' : ''].join(' ').trim() },
       el('div', { className: 'kal-tag' }, el('span', {}, k === heuteText ? 'Heute, ' : el('span', { className: 'wochentag' }, tagName(k) + ', '), tag.getDate() === 1 || (monat === null && tag.getDay() === 1) ? tagMonat(tag) : `${tag.getDate()}.`), neu),
       ...p.map((x) => einheitKarte(x, d.done.find((y) => y.id === x.activity_id), vorbei)), ...e.map((x) => erledigtLink(x, geplant.length > 0)));
@@ -105,7 +105,7 @@ function stufe(name) {
 
 function einheitKarte(x, ist, vorbei) {
   const fertig = x.status === 'done', aus = x.status === 'skipped';
-  const stand = fertig ? 'erledigt' : aus ? 'fällt aus' : vorbei ? 'nicht aufgezeichnet' : '';
+  const stand = fertig ? 'erledigt' : aus ? 'fällt aus' : vorbei ? (ohneUhrAktiv() ? 'noch nicht abgehakt' : 'nicht aufgezeichnet') : '';
   const b = el('button', { type: 'button', className: `einheit r-${farbgruppe(x.sport)}${fertig ? ' fertig' : ''}${aus ? ' aus' : ''}`, draggable: !fertig },
     el('span', { className: 'oben' }, sportzeichen(x.sport), fertig ? symbol('haken', 'ok') : null),
     el('b', {}, x.titel), el('span', { className: 'nur-vorlesen' }, `, ${SPORTNAME[x.sport] || 'Andere'}, `),
@@ -210,13 +210,15 @@ async function zeigeEinheit(x, ist) {
       knopf('Verschieben', zu(async () => { if (!frei.value) throw 'Bitte ein Datum wählen.'; await verschiebe(x, frei.value); }))));
   }
   const aktionen = el('div', { className: 'zeile links aktionen' });
+  const abhaken = x.status === 'planned' && x.datum <= heute;
+  if (abhaken) aktionen.append(knopf('Erledigt', () => { dialog.close(); hakeAb(x); }, ohneUhrAktiv() ? '' : 'leise'));
   if (x.status !== 'done') {
     const aus = x.status === 'skipped';
     aktionen.append(knopf(aus ? 'Findet doch statt' : 'Fällt aus', zu(async () => { await invoke('calendar_skip', { id: x.id, skip: !aus }); await kalenderNeu(aus ? 'Die Einheit steht wieder im Plan.' : 'Die Einheit fällt aus. Der übrige Plan bleibt, wie er ist.'); })));
     aktionen.append(knopf('Bearbeiten', () => { dialog.close(); oeffneEintrag(x); }));
   }
   aktionen.append(knopf('Feedback dazu geben', () => { dialog.close(); feedbackZu(x); }));
-  aktionen.append(knopf('Schließen', () => dialog.close(), ''));
+  aktionen.append(knopf('Schließen', () => dialog.close(), abhaken && ohneUhrAktiv() ? 'leise' : ''));
   teile.push(aktionen);
   box.replaceChildren(...teile);
   if (!dialog.open) dialog.showModal();
@@ -235,6 +237,7 @@ async function zeigeIst(x, ist, box, zu) {
     const zeilen = [['Dauer', x.dauer_s ? dauer(x.dauer_s) : '–', dauer(ist.zeit_s)]];
     if (x.distanz_m || ist.distanz_m) zeilen.push(['Strecke', km(x.distanz_m) || '–', km(ist.distanz_m) || '–']);
     if (ist.distanz_m && ist.sport === 'running') zeilen.push(['Tempo', '–', tempoKm(ist.zeit_s / (ist.distanz_m / 1000))]);
+    if (a?.eigen.empfinden) zeilen.push(['Wie es war', '–', empfundenText(a.eigen.empfinden)]);
     if (ist.puls) zeilen.push(['Puls im Schnitt', '–', String(ist.puls)]);
     if (x.einheit?.uebungen.length && a?.uebungen) zeilen.push(['Übungen', String(x.einheit.uebungen.length), String(a.uebungen.length)], ['Sätze', String(x.einheit.uebungen.reduce((s, u) => s + (u.saetze || 0), 0) || '–'), String(a.uebungen.reduce((s, u) => s + u.saetze.length, 0))]);
     box.append(el('h3', {}, 'Geplant und gemacht'), el('p', {}, symbol('haken', 'ok'), ` ${abweichung(x, ist)}`), tabelleAus(['', 'Plan', 'Gemacht'], zeilen), el('p', {}, el('a', { href: '#aktivitaet/' + x.activity_id }, 'Ganze Auswertung ansehen')));
@@ -253,7 +256,7 @@ async function zeigeIst(x, ist, box, zu) {
 function oeffneEintrag(x) {
   const f = $('#kal-form');
   f.eintrag = x;
-  $('#kal-dialog-titel').textContent = x.id ? 'Einheit bearbeiten' : 'Einheit selbst eintragen';
+  $('#kal-dialog-titel').textContent = x.id ? 'Einheit bearbeiten' : 'Einheit planen';
   $('#k-datum').value = x.datum;
   $('#k-sport').value = PLANBAR.some(([s]) => s === x.sport) ? x.sport : 'running';
   $('#k-titel').value = x.titel || '';
