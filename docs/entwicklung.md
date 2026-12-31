@@ -79,6 +79,16 @@ Die wichtigsten Tabellen:
 Konventionen: Zeitfelder sind ISO 8601 UTC als Text, Datumfelder `YYYY-MM-DD`, JSON-Spalten
 speichern JSON als Text.
 
+## Mehrere Benutzer
+
+- `benutzer.json` im Datenordner der App nennt alle Benutzer und den aktiven (`src-tauri/src/benutzer.rs`).
+- Benutzer 1 liegt direkt im Datenordner, so wie vor dieser Funktion. Weitere liegen unter `benutzer/<id>`, jeder mit
+  eigener Datenbank, `originale` und `kopien`. Nummern werden nie wieder vergeben.
+- Zugaenge im Keychain: Benutzer 1 unter `app.sportpult`, weitere unter `app.sportpult.benutzer.<id>`.
+- Ein Prozess gehoert genau einem Benutzer. Der Wechsel startet die App neu, damit kein Hintergrundlauf in die falsche
+  Datenbank schreibt. Wer einen Pfad braucht, nimmt `daten_ordner(app)`, nie `app_data_dir()`.
+- Die Oberflaeche merkt sich Einstellungen ueber `merker` in `frontend/design.js`, nicht direkt ueber `localStorage`.
+
 ## Secret-Handling
 
 - API-Keys und Tokens liegen nur lokal: primaer im OS-Keychain (Windows Credential Manager,

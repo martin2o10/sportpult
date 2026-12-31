@@ -273,10 +273,14 @@ fn abgelaufenes_token_wird_erneuert_und_zum_sichern_gemeldet() {
             ..tokens()
         },
     );
+    let sofort = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let merken = sofort.clone();
+    let c = c.bei_erneuerung(move |t| *merken.borrow_mut() = t.refresh_token.clone());
     let w = Window { from: "2026-02-01T00:00:00Z".into(), to: "2026-03-01T00:00:00Z".into() };
     c.list(w).unwrap();
     let r = c.rotated_tokens().expect("neue Tokens muessen gesichert werden");
     assert_eq!((r.access_token.as_str(), r.refresh_token.as_str()), ("neu", "r2"));
+    assert_eq!(sofort.borrow().as_deref(), Some("r2"), "sofort gemeldet, nicht erst nach dem Lauf");
 }
 
 #[test]

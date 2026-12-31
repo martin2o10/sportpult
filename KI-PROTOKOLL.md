@@ -176,3 +176,10 @@ Dieses Protokoll ist die zentrale Uebergabe-Stelle fuer alle KI-Sessions, die an
 - Entfernt: docs/prompt-vibe-sportpult.md (erledigter Arbeitsauftrag vom November). Im Eintrag vom 20.12., 17:30 ist ein Satz zu Martins persoenlichen Zielen verallgemeinert.
 - Geprueft: keine Zugaenge und keine Gesundheitsdaten im Repo oder in der Historie.
 - Nicht gemacht, braucht Martins Entscheidung: erstes oeffentliches Release, Lizenz oder Historie aendern. Achtung: Sobald der Signaturschluessel hinterlegt ist, veroeffentlicht die CI bei jeder neuen Version selbst.
+
+### 2026-12-31, 12:15 UTC (Claude Code)
+- Mehrere Benutzer (Martins Wunsch), Branch feature/benutzer, Version 0.6.0. Oben im Menue steht, wer gerade dran ist; ein Klick darauf wechselt oder legt an. Umbenennen und Loeschen unter Einstellungen.
+- Jeder Benutzer hat eigenen Datenordner, eigene Zugaenge im Schluesselbund und eigene Garmin-Anmeldesitzung. Vorhandene Daten und Zugaenge gehoeren unveraendert Benutzer 1. Aufbau: docs/entwicklung.md, Abschnitt "Mehrere Benutzer". Keine Migration.
+- Der Wechsel startet die App neu. Damit dabei keine Garmin-Anmeldung verloren geht, werden erneuerte Tokens jetzt sofort gespeichert (GarminConnector::bei_erneuerung), nicht erst am Ende des Laufs. Ein abgebrochener erster Abgleich geht beim naechsten Start weiter.
+- Es gibt keinen Schutz zwischen den Benutzern (kein Passwort). Abgeglichen wird nur fuer den aktiven Benutzer.
+- Unter Linux in der laufenden App geprueft. Offen: Garmin-Anmeldung eines zweiten Kontos unter Windows.

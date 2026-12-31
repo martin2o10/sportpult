@@ -18,13 +18,20 @@ Zugaenge sind nicht enthalten, Garmin und Concept2 musst du neu verbinden.\r\n\r
 Zurueckspielen: in Sportpult unter Einstellungen auf Sicherung einspielen klicken.\r\n\r\n\
 Von Hand geht es auch:\r\n\
 1. Sportpult beenden.\r\n\
-2. In Sportpult unter Einstellungen steht der Datenordner, unter Windows ist es %APPDATA%\\app.sportpult\r\n\
+2. Datenordner oeffnen, unter Windows %APPDATA%\\app.sportpult, bei weiteren Benutzern darin benutzer\\2 und so weiter.\r\n\
 3. Dort sportpult.db-wal und sportpult.db-shm loeschen, falls vorhanden.\r\n\
 4. sportpult.db und den Ordner originale aus dieser Datei dorthin kopieren.\r\n\
 5. Sportpult starten.\r\n";
 
 fn e2s(e: impl std::fmt::Display) -> String {
     e.to_string()
+}
+
+/// Vorgeschlagener Dateiname, mit dem Namen des Benutzers, falls er einen hat.
+pub fn dateiname(wer: &str, tag: chrono::NaiveDate) -> String {
+    let wer: String = wer.chars().map(|c| if c.is_alphanumeric() { c } else { '-' }).collect();
+    let teil = if wer.is_empty() { String::new() } else { format!("{wer}-") };
+    format!("Sportpult-Sicherung-{teil}{}.zip", tag.format("%Y-%m-%d"))
 }
 
 /// Schreibt die Sicherung nach `ziel`. Erst unter einem Zwischennamen, damit
@@ -178,6 +185,13 @@ pub fn einsetzen(daten: &Path) -> Result<bool, String> {
 mod tests {
     use super::*;
     use std::io::Read;
+
+    #[test]
+    fn dateiname_nennt_den_benutzer() {
+        let tag = chrono::NaiveDate::from_ymd_opt(2026, 1, 2).unwrap();
+        assert_eq!(dateiname("", tag), "Sportpult-Sicherung-2026-01-02.zip");
+        assert_eq!(dateiname("Zoë/M: x", tag), "Sportpult-Sicherung-Zoë-M--x-2026-01-02.zip");
+    }
 
     #[test]
     fn sicherung_enthaelt_daten_und_originale_aber_keine_zugaenge() {

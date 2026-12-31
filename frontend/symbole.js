@@ -31,6 +31,7 @@ const SYMBOLE = {
   gleich: '<path d="M5 12h14M13 6l6 6-6 6"/>',
   achtung: '<path d="M12 4L2.800 20h18.400zM12 10v4.600M12 17.200v.1"/>',
   neutral: '<circle cx="12" cy="12" r="8.500"/><path d="M12 11v5.400M12 7.800v.1"/>',
+  benutzer: '<circle cx="12" cy="8" r="3.600"/><path d="M4.800 20c.6-4 3.400-6 7.200-6s6.600 2 7.200 6"/>',
   flagge: '<path d="M6 21V4M6 4.600c4-2 7 2 12 0v8.800c-5 2-8-2-12 0"/>',
 };
 

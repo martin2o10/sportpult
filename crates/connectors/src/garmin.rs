@@ -141,6 +141,7 @@ pub struct GarminConnector {
     eintraege: RefCell<HashMap<String, Value>>,
     name: RefCell<Option<String>>,
     max_retries: u32,
+    bei_erneuerung: Option<Box<dyn Fn(&GarminTokens)>>,
 }
 
 /// Debug zeigt niemals Secrets (Review P7).
@@ -171,7 +172,15 @@ impl GarminConnector {
             eintraege: RefCell::new(HashMap::new()),
             name: RefCell::new(None),
             max_retries: 3,
+            bei_erneuerung: None,
         }
+    }
+
+    /// `f` bekommt neue Tokens sofort. Das alte Refresh-Token ist dann schon
+    /// ungueltig: Endet die App mitten im Lauf, waere die Anmeldung sonst weg.
+    pub fn bei_erneuerung(mut self, f: impl Fn(&GarminTokens) + 'static) -> Self {
+        self.bei_erneuerung = Some(Box::new(f));
+        self
     }
 
     /// Gueltiges Access-Token; laeuft es in den naechsten 5 Minuten ab, wird
@@ -211,6 +220,9 @@ impl GarminConnector {
         })?;
         let refresh_neu = neu.refresh_token.take().unwrap_or(refresh);
         neu.refresh_token = Some(refresh_neu.clone());
+        if let Some(f) = &self.bei_erneuerung {
+            f(&neu);
+        }
         *self.rotated.borrow_mut() = Some(RotatedTokens {
             access_token: neu.access_token.clone(),
             refresh_token: refresh_neu,

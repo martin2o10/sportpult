@@ -12,6 +12,7 @@ use sportpult_connectors::zugang;
 use tauri::{AppHandle, Emitter, Manager};
 
 mod ansichten;
+mod benutzer;
 mod gesundheit;
 mod scheduler;
 mod sicherung;
@@ -20,6 +21,9 @@ mod sicherung;
 struct AppState {
     conn: Mutex<rusqlite::Connection>,
     db_path: String,
+    /// Wem dieses laufende Sportpult gehoert, und sein Datenordner.
+    benutzer: u32,
+    ordner: std::path::PathBuf,
     scheduler_stop: Mutex<Option<Arc<AtomicBool>>>,
     telegram_stop: Mutex<Option<Arc<AtomicBool>>>,
     /// Nur ein Abgleich zur Zeit. Er nutzt eine eigene Datenbankverbindung,
@@ -146,7 +150,7 @@ fn sync_pipeline(
         .ok()
         .flatten()
         .is_none();
-    let connector = build_connector(conn, src)?;
+    let connector = build_connector(app, conn, src)?;
     let engine = sportpult_sync::SyncEngine::new(conn);
     let opts = sportpult_sync::SyncOptions::default();
     let zeitraum = if first_sync { Zeitraum::Alles } else { zeitraum };
@@ -261,20 +265,27 @@ fn push_analyses(conn: &rusqlite::Connection, analysis: &sportpult_analysis::Ana
     pushed
 }
 
-fn garmin_connector(conn: &rusqlite::Connection) -> Result<sportpult_connectors::garmin::GarminConnector, String> {
+fn garmin_connector(app: &AppHandle, conn: &rusqlite::Connection) -> Result<sportpult_connectors::garmin::GarminConnector, String> {
+    let app = app.clone();
     Ok(sportpult_connectors::garmin::GarminConnector::new(
         Box::new(sportpult_connectors::http::UreqClient::new()),
         zugang::garmin_laden(conn)?,
-    ))
+    )
+    .bei_erneuerung(move |t| {
+        // Scheitert das, sichert rotierte_sichern sie am Ende des Laufs.
+        if let Ok(conn) = eigene_verbindung(&app) {
+            let _ = zugang::garmin_speichern(&conn, t.clone());
+        }
+    }))
 }
 
 /// Baut den Connector zur Quelle inkl. Credentials aus dem SecretStore.
-fn build_connector(conn: &rusqlite::Connection, source: &str) -> Result<Box<dyn sportpult_sync::Connector>, String> {
+fn build_connector(app: &AppHandle, conn: &rusqlite::Connection, source: &str) -> Result<Box<dyn sportpult_sync::Connector>, String> {
     use sportpult_connectors::concept2::Concept2Connector;
     use sportpult_connectors::http::UreqClient;
     use sportpult_connectors::strava::StravaConnector;
     match source {
-        "garmin" => Ok(Box::new(garmin_connector(conn)?)),
+        "garmin" => Ok(Box::new(garmin_connector(app, conn)?)),
         "strava" => Ok(Box::new(StravaConnector::new(
             Box::new(UreqClient::new()),
             secret_in(conn, "strava_client_id")?,
@@ -569,16 +580,27 @@ fn run_scheduler_tick(app: &AppHandle) {
         )
     };
     let jobs = scheduler::plan(now, last_daily, last_weekly);
-    if jobs.is_empty() {
+    // Eine Quelle, deren erster Abgleich nie zu Ende kam, z. B. weil jemand den
+    // Benutzer gewechselt hat, ist sofort wieder dran und nicht erst morgen.
+    let nie_geladen = |source: &str| {
+        source_configured(app, source)
+            && state_conn(app).is_ok_and(|c| {
+                !c.prepare("SELECT 1 FROM sync_state WHERE source = ?1 AND last_success_at IS NOT NULL")
+                    .and_then(|mut s| s.exists([source]))
+                    .unwrap_or(true)
+            })
+    };
+    let quellen: Vec<&str> = ["garmin", "strava", "concept2"].into_iter().filter(|s| nie_geladen(s)).collect();
+    if jobs.is_empty() && quellen.is_empty() {
         return;
     }
     let _ = app.emit("scheduler", serde_json::json!({"jobs": format!("{:?}", jobs)}));
     let daily = jobs.contains(&scheduler::Job::DailySync);
     let weekly = jobs.contains(&scheduler::Job::WeeklyExtended);
     let mut fehler = false;
-    if daily || weekly {
+    if daily || weekly || !quellen.is_empty() {
         for source in ["garmin", "strava", "concept2"] {
-            if source_configured(app, source) {
+            if quellen.contains(&source) || ((daily || weekly) && source_configured(app, source)) {
                 let app2 = app.clone();
                 let src = source.to_string();
                 let ok = std::thread::spawn(move || {
@@ -602,7 +624,7 @@ fn run_scheduler_tick(app: &AppHandle) {
             let week_start = monday.and_hms_opt(0, 0, 0).unwrap().and_utc();
             if let Ok(digest) = sportpult_digest::render_week(&conn, week_start) {
                 use sportpult_digest::DigestSink;
-                let dir = app.path().app_data_dir().map(|d| d.join("outbox")).ok();
+                let dir = daten_ordner(app).map(|d| d.join("outbox")).ok();
                 if let Some(dir) = dir {
                     let _ = sportpult_digest::FileSink::new(dir).send(&digest);
                 }
@@ -663,8 +685,52 @@ fn run_sync(app: &AppHandle, source: &str, zeitraum: Zeitraum) -> Result<serde_j
     ergebnis
 }
 
+/// Datenordner des laufenden Benutzers.
 fn daten_ordner(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    Ok(app.state::<AppState>().ordner.clone())
+}
+
+/// Gemeinsamer Ordner der App. Hier steht nur, welche Benutzer es gibt.
+fn basis_ordner(app: &AppHandle) -> Result<std::path::PathBuf, String> {
     app.path().app_data_dir().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn users_list(app: AppHandle) -> Result<serde_json::Value, String> {
+    let l = benutzer::Liste::laden(&basis_ordner(&app)?);
+    Ok(serde_json::json!({"active": app.state::<AppState>().benutzer, "users": l.benutzer}))
+}
+
+/// Legt einen Benutzer an und liefert seine Nummer. `own_name` ist noetig,
+/// solange der erste Benutzer keinen Namen hat.
+#[tauri::command]
+fn user_add(app: AppHandle, name: String, own_name: Option<String>) -> Result<u32, String> {
+    benutzer::anlegen(&basis_ordner(&app)?, &name, own_name.as_deref())
+}
+
+#[tauri::command]
+fn user_rename(app: AppHandle, id: u32, name: String) -> Result<(), String> {
+    benutzer::umbenennen(&basis_ordner(&app)?, id, &name)
+}
+
+/// Startet Sportpult fuer einen anderen Benutzer neu.
+#[tauri::command]
+fn user_switch(app: AppHandle, id: u32) -> Result<(), String> {
+    benutzer::waehlen(&basis_ordner(&app)?, id)?;
+    app.restart()
+}
+
+/// Loescht einen anderen Benutzer mit allen Daten und Zugaengen.
+#[tauri::command]
+async fn user_delete(app: AppHandle, id: u32) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        benutzer::loeschen(&basis_ordner(&app)?, id, app.state::<AppState>().benutzer, || {
+            let keys = [ALLOWED_SECRET_KEYS, GARMIN_KEYS].concat();
+            secrets::zugaenge_loeschen(&id.to_string(), &keys).map_err(|e| format!("Die Zugänge ließen sich nicht löschen: {e}"))
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Sichert fehlende Garmin-Originaldateien im Hintergrund, neueste zuerst.
@@ -704,7 +770,7 @@ fn originale_paket(app: &AppHandle, n: usize) -> Result<usize, String> {
     let state = app.state::<AppState>();
     let _nur_einer = state.sync_lock.lock().unwrap_or_else(|e| e.into_inner());
     let conn = eigene_verbindung(app)?;
-    let garmin = garmin_connector(&conn)?;
+    let garmin = garmin_connector(app, &conn)?;
     let basis = daten_ordner(app)?.join(sicherung::ORIGINALE);
     let pause = std::time::Duration::from_millis(700);
     let ergebnis = sportpult_connectors::originale::paket(&conn, &garmin, &basis, n, pause);
@@ -749,7 +815,8 @@ fn open_data_folder(app: AppHandle) -> Result<(), String> {
 async fn backup_create(app: AppHandle) -> Result<Option<serde_json::Value>, String> {
     use tauri_plugin_dialog::DialogExt;
     tauri::async_runtime::spawn_blocking(move || {
-        let name = format!("Sportpult-Sicherung-{}.zip", chrono::Local::now().format("%Y-%m-%d"));
+        let wer = benutzer::Liste::laden(&basis_ordner(&app)?).name(app.state::<AppState>().benutzer).to_string();
+        let name = sicherung::dateiname(&wer, chrono::Local::now().date_naive());
         let Some(ziel) = app
             .dialog()
             .file()
@@ -863,6 +930,8 @@ async fn activity_remove(app: AppHandle, id: i64) -> Result<(), String> {
     .map_err(|e| e.to_string())?
 }
 
+const GARMIN_KEYS: &[&str] = &["garmin_access_token", "garmin_refresh_token", "garmin_token_expires_at", "garmin_client_id"];
+
 const GARMIN_FENSTER: &str = "garmin-login";
 
 /// Oeffnet Garmins eigene Anmeldeseite in einem Fenster. Die App sieht weder
@@ -877,7 +946,13 @@ async fn garmin_connect(app: AppHandle) -> Result<(), String> {
     let url: tauri::Url = garmin::login_url().parse().map_err(|_| "Adresse ungueltig".to_string())?;
     let app2 = app.clone();
     let erledigt = AtomicBool::new(false);
-    tauri::WebviewWindowBuilder::new(&app, GARMIN_FENSTER, tauri::WebviewUrl::External(url))
+    let mut fenster = tauri::WebviewWindowBuilder::new(&app, GARMIN_FENSTER, tauri::WebviewUrl::External(url));
+    if app.state::<AppState>().benutzer != benutzer::ERSTER {
+        // Eigene Cookies je Benutzer, sonst meldet Garmin still das Konto an,
+        // das zuletzt benutzt wurde. macOS kennt keinen eigenen Ordner dafuer.
+        fenster = fenster.data_directory(daten_ordner(&app)?.join("garmin-anmeldung")).incognito(cfg!(target_os = "macos"));
+    }
+    fenster
         .title("Bei Garmin anmelden")
         .inner_size(560.0, 780.0)
         .on_navigation(move |url| {
@@ -935,12 +1010,7 @@ async fn concept2_connect(app: AppHandle, token: String) -> Result<(), String> {
 #[tauri::command]
 async fn disconnect(app: AppHandle, source: String) -> Result<(), String> {
     let keys: &[&str] = match source.as_str() {
-        "garmin" => &[
-            "garmin_access_token",
-            "garmin_refresh_token",
-            "garmin_token_expires_at",
-            "garmin_client_id",
-        ],
+        "garmin" => GARMIN_KEYS,
         "concept2" => &["concept2_personal_token"],
         "claude" => &["anthropic_api_key"],
         _ => return Err("unbekannte Verbindung".into()),
@@ -1258,7 +1328,11 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
-            let dir = app.path().app_data_dir()?;
+            let basis = app.path().app_data_dir()?;
+            benutzer::aufraeumen(&basis);
+            let wer = benutzer::Liste::laden(&basis).aktiv;
+            secrets::benutzer_festlegen(benutzer::kennung(wer).as_deref());
+            let dir = benutzer::ordner(&basis, wer);
             let path = db::default_db_path(&dir);
             // Scheitert das Einsetzen, bleibt der bisherige Stand.
             if let Err(e) = sicherung::einsetzen(&dir) {
@@ -1272,6 +1346,8 @@ pub fn run() {
             app.manage(AppState {
                 conn: Mutex::new(conn),
                 db_path: path.display().to_string(),
+                benutzer: wer,
+                ordner: dir,
                 scheduler_stop: Mutex::new(None),
                 telegram_stop: Mutex::new(None),
                 sync_lock: Mutex::new(()),
@@ -1282,6 +1358,11 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             db_init,
+            users_list,
+            user_add,
+            user_rename,
+            user_switch,
+            user_delete,
             secret_set,
             secret_is_set,
             sync_run,

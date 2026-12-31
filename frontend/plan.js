@@ -339,14 +339,14 @@ function zeigeAenderungen() {
   const p = planStand.plan, box = $('#plan-geaendert');
   const liste = p?.aenderungen || [], ki = p?.struktur?.aenderungen || [];
   // Beim ersten Plan ist alles neu, das sagt nichts.
-  const gelesen = localStorage.getItem('plan-gelesen') === String(p?.id);
+  const gelesen = merker.lesen('plan-gelesen') === String(p?.id);
   box.hidden = !p || gelesen || planStand.fassungen.length < 2 || !(liste.some((a) => a.art !== 'neu') || ki.length);
   if (box.hidden) return;
   const WORT = { neu: 'Neu', entfallen: 'Entfällt', verschoben: 'Verschoben', geaendert: 'Geändert' };
   const zeile = (a) => el('li', {}, sportzeichen(a.sport), el('span', {}, el('b', {}, `${WORT[a.art]}: `), `${tagLang(a.datum)}, ${a.titel}`, a.text ? el('small', {}, a.text) : null));
   const n = liste.length;
   box.open = false;
-  box.ontoggle = () => { if (box.open) localStorage.setItem('plan-gelesen', p.id); };
+  box.ontoggle = () => { if (box.open) merker.merken('plan-gelesen', p.id); };
   box.replaceChildren(klappKopf('Dein Plan wurde angepasst', n ? `${n} ${n === 1 ? 'Einheit hat' : 'Einheiten haben'} sich geändert` : 'im Kalender ist alles gleich geblieben'),
     ki.length ? el('ul', {}, ...ki.map((t) => el('li', {}, t))) : '', n ? el('ul', { className: 'termine' }, ...liste.map(zeile)) : '');
 }
@@ -424,7 +424,7 @@ function verdrahtePlan() {
       ev.target.reset();
       $('#woche-vorlagen').hidden = true;
       await ladePlan();
-      $('#feedback').open = localStorage.getItem('klapp-feedback') === 'auf';
+      $('#feedback').open = merker.lesen('klapp-feedback') === 'auf';
       window.scrollTo(0, 0);
       $('#plan-schritt h2')?.focus({ preventScroll: true });
       melde(veraltet ? 'Gespeichert. Der kopierte Auftrag kennt es noch nicht: Kopiere ihn noch einmal, oder bring es danach in den Plan.' : 'Feedback gespeichert. Hier steht, wie es in den Plan kommt.');

@@ -228,7 +228,7 @@ function zeichne(canvas, d, an, format, foto) {
 function teileAn() {
   let gemerkt = {};
   try {
-    gemerkt = JSON.parse(localStorage.getItem('teilen')) || {};
+    gemerkt = JSON.parse(merker.lesen('teilen')) || {};
   } catch { /* Unlesbares verwerfen, es gelten die Vorgaben. */ }
   return new Map(TEILE.map(([k, , vorgabe]) => [k, gemerkt[k] ?? vorgabe]));
 }
@@ -296,7 +296,7 @@ function zeigeBild() {
   $('#t-teile').replaceChildren(...TEILE.filter(([k]) => da[k]).map(([k, name]) => {
     const haken = el('input', { type: 'checkbox', id: 't-teil-' + k, checked: an.get(k) });
     haken.onchange = () => {
-      localStorage.setItem('teilen', JSON.stringify({ ...Object.fromEntries(teileAn()), [k]: haken.checked }));
+      merker.merken('teilen', JSON.stringify({ ...Object.fromEntries(teileAn()), [k]: haken.checked }));
       male();
     };
     return el('label', {}, haken, ' ' + name);

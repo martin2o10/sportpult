@@ -112,10 +112,10 @@ const klappKopf = (titel, kurz) => el('summary', {}, el('h2', {}, titel), kurz ?
 /// zaehlt, nicht was die App zum Anspringen oeffnet.
 function verdrahteKlapp() {
   for (const d of document.querySelectorAll('[data-klapp]')) {
-    const merk = localStorage.getItem('klapp-' + d.id);
+    const merk = merker.lesen('klapp-' + d.id);
     if (merk) d.open = merk === 'auf';
     d.addEventListener('click', (ev) => {
-      if (ev.target.closest('summary')?.parentElement === d) setTimeout(() => localStorage.setItem('klapp-' + d.id, d.open ? 'auf' : 'zu'));
+      if (ev.target.closest('summary')?.parentElement === d) setTimeout(() => merker.merken('klapp-' + d.id, d.open ? 'auf' : 'zu'));
     });
   }
 }
@@ -532,7 +532,7 @@ function verdrahteVerbindungen() {
   $('#btn-zurueckspielen').onclick = (ev) => tue(ev.currentTarget, async () => {
     const r = await invoke('backup_choose');
     if (!r) return;
-    const inhalt = `Die Sicherung enthält ${zahl(r.activities)} Aktivitäten, ${zahl(r.goals)} Ziele und ${zahl(r.plans)} Planfassungen${r.newest ? `, zuletzt vom ${datum(r.newest)}` : ''}. Sie ersetzt alles, was jetzt in Sportpult steht. Vorher legt Sportpult eine Kopie des jetzigen Stands im Datenordner ab. Garmin und Concept2 bleiben verbunden.`;
+    const inhalt = `Die Sicherung enthält ${zahl(r.activities)} Aktivitäten, ${zahl(r.goals)} Ziele und ${zahl(r.plans)} Planfassungen${r.newest ? `, zuletzt vom ${datum(r.newest)}` : ''}. Sie ersetzt alles, was jetzt ${nutzer.users.length > 1 ? `bei ${aktiverNutzer().name}` : 'in Sportpult'} steht. Vorher legt Sportpult eine Kopie des jetzigen Stands im Datenordner ab. Garmin und Concept2 bleiben verbunden.`;
     if (!(await frage('Sicherung einspielen?', inhalt, 'Einspielen und neu starten'))) return;
     await invoke('backup_restore');
   });
@@ -587,6 +587,8 @@ async function auffrischen() {
 }
 
 window.addEventListener('DOMContentLoaded', async () => {
+  if ((await tue(null, ladeBenutzer)) === false) return;
+  verdrahteBenutzer();
   verdrahteTeilen();
   verdrahtePlan();
   verdrahteZiele();

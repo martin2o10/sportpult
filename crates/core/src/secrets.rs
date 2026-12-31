@@ -6,12 +6,29 @@
 //! - Niemals im Repo, niemals in Commits, niemals in Logs.
 //! - `Secret` ist in Debug/Display redacted, der Wert wird nie ausgegeben.
 
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use rusqlite::Connection;
 
 /// Service-Name im OS-Keychain.
 pub const KEYCHAIN_SERVICE: &str = "app.sportpult";
+
+/// Service-Name fuer die Zugaenge eines Benutzers. Ohne Kennung ist es der erste
+/// Benutzer, seine Eintraege heissen wie vor der Benutzerverwaltung.
+fn dienst_fuer(kennung: Option<&str>) -> String {
+    match kennung {
+        Some(k) => format!("{KEYCHAIN_SERVICE}.benutzer.{k}"),
+        None => KEYCHAIN_SERVICE.to_string(),
+    }
+}
+
+static DIENST: OnceLock<String> = OnceLock::new();
+
+/// Legt einmal beim Start fest, wessen Zugaenge dieser Prozess benutzt.
+pub fn benutzer_festlegen(kennung: Option<&str>) {
+    let dienst = dienst_fuer(kennung);
+    assert_eq!(DIENST.get_or_init(|| dienst.clone()), &dienst, "Benutzer steht schon fest");
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum SecretError {
@@ -99,11 +116,13 @@ impl SecretStore for SqliteSecretStore<'_> {
 }
 
 /// Primaer: OS-Keychain (Windows Credential Manager, macOS Keychain, Linux Secret Service).
-pub struct KeyringSecretStore;
+pub struct KeyringSecretStore {
+    dienst: String,
+}
 
 impl KeyringSecretStore {
-    fn entry(key: &str) -> Result<keyring::Entry, SecretError> {
-        Ok(keyring::Entry::new(KEYCHAIN_SERVICE, key)?)
+    fn entry(&self, key: &str) -> Result<keyring::Entry, SecretError> {
+        Ok(keyring::Entry::new(&self.dienst, key)?)
     }
 
     /// Prueft per Set/Get/Delete-Roundtrip, ob der OS-Keychain in dieser
@@ -132,12 +151,12 @@ impl KeyringSecretStore {
 
 impl SecretStore for KeyringSecretStore {
     fn set(&self, key: &str, value: &Secret) -> Result<(), SecretError> {
-        Self::entry(key)?.set_password(value.expose())?;
+        self.entry(key)?.set_password(value.expose())?;
         Ok(())
     }
 
     fn get(&self, key: &str) -> Result<Option<Secret>, SecretError> {
-        match Self::entry(key)?.get_password() {
+        match self.entry(key)?.get_password() {
             Ok(v) => Ok(Some(Secret::new(v))),
             Err(keyring::Error::NoEntry) => Ok(None),
             Err(e) => Err(e.into()),
@@ -145,7 +164,7 @@ impl SecretStore for KeyringSecretStore {
     }
 
     fn delete(&self, key: &str) -> Result<(), SecretError> {
-        match Self::entry(key)?.delete_credential() {
+        match self.entry(key)?.delete_credential() {
             Ok(()) => Ok(()),
             Err(keyring::Error::NoEntry) => Ok(()),
             Err(e) => Err(e.into()),
@@ -230,22 +249,39 @@ fn sperre() -> MutexGuard<'static, bool> {
 /// einen geteilten Wert, der gerade erst zur Haelfte geschrieben ist.
 struct GesperrterSchluesselbund;
 
-const SCHLUESSELBUND_STORE: GeteilterStore<KeyringSecretStore> = GeteilterStore(KeyringSecretStore);
+/// Schluesselbund des laufenden Benutzers.
+fn schluesselbund() -> GeteilterStore<KeyringSecretStore> {
+    GeteilterStore(KeyringSecretStore { dienst: DIENST.get().cloned().unwrap_or_else(|| dienst_fuer(None)) })
+}
+
+/// Entfernt die Zugaenge eines anderen Benutzers aus dem Schluesselbund.
+pub fn zugaenge_loeschen(kennung: &str, keys: &[&str]) -> Result<(), SecretError> {
+    let mut erreichbar = sperre();
+    if !*erreichbar {
+        *erreichbar = KeyringSecretStore::available();
+    }
+    if !*erreichbar {
+        // Dann lagen sie in seiner Datenbank.
+        return Ok(());
+    }
+    let store = GeteilterStore(KeyringSecretStore { dienst: dienst_fuer(Some(kennung)) });
+    keys.iter().try_for_each(|k| store.delete(k))
+}
 
 impl SecretStore for GesperrterSchluesselbund {
     fn set(&self, key: &str, value: &Secret) -> Result<(), SecretError> {
         let _sperre = sperre();
-        SCHLUESSELBUND_STORE.set(key, value)
+        schluesselbund().set(key, value)
     }
 
     fn get(&self, key: &str) -> Result<Option<Secret>, SecretError> {
         let _sperre = sperre();
-        SCHLUESSELBUND_STORE.get(key)
+        schluesselbund().get(key)
     }
 
     fn delete(&self, key: &str) -> Result<(), SecretError> {
         let _sperre = sperre();
-        SCHLUESSELBUND_STORE.delete(key)
+        schluesselbund().delete(key)
     }
 }
 
@@ -260,7 +296,7 @@ pub fn default_store(conn: &Connection) -> Box<dyn SecretStore + '_> {
         *erreichbar = KeyringSecretStore::available();
     }
     if *erreichbar {
-        uebernehmen(conn, &SCHLUESSELBUND_STORE);
+        uebernehmen(conn, &schluesselbund());
         Box::new(GesperrterSchluesselbund)
     } else {
         Box::new(SqliteSecretStore::new(conn))
@@ -285,5 +321,16 @@ pub fn uebernehmen(conn: &Connection, ziel: &dyn SecretStore) {
                 rusqlite::params![key, value],
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn jeder_benutzer_hat_eigene_eintraege() {
+        assert_eq!(dienst_fuer(None), "app.sportpult", "vorhandene Zugaenge bleiben auffindbar");
+        assert_eq!(dienst_fuer(Some("2")), "app.sportpult.benutzer.2");
     }
 }
