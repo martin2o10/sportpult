@@ -3,6 +3,8 @@ name: CI
 on:
   push:
   pull_request:
+  # Von Hand, etwa um eine Version nach dem Hinterlegen des Schluessels zu veroeffentlichen.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -112,8 +114,12 @@ jobs:
         with:
           name: Sportpult-Windows-Installer
           path: installer
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
       - name: Release mit latest.json anlegen
         env:
+          SPORTPULT_UPDATE_PUBKEY: ${{ vars.SPORTPULT_UPDATE_PUBKEY }}
           GH_TOKEN: ${{ github.token }}
         run: |
           sig=$(ls installer/*.sig 2>/dev/null | head -1)
@@ -121,6 +127,7 @@ jobs:
           version=$(jq -r .version src-tauri/tauri.conf.json)
           if gh release view "v$version" >/dev/null 2>&1; then echo "Version $version gibt es schon."; exit 0; fi
           exe="${sig%.sig}"
+          node werkzeuge/signatur_pruefen.mjs "$exe" "$sig"
           jq -n --arg v "$version" --arg s "$(cat "$sig")" --arg d "$(date -u +%FT%TZ)" \
             --arg u "https://github.com/$GITHUB_REPOSITORY/releases/download/v$version/$(basename "$exe")" \
             '{version: $v, pub_date: $d, platforms: {"windows-x86_64": {signature: $s, url: $u}}}' > latest.json

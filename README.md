@@ -33,12 +33,10 @@ Alle Bilder zeigen erfundene Daten.
 
 ## Installieren (Windows)
 
-**Fertige App:** Unter [Releases](https://github.com/martin2o10/sportpult/releases), sobald dort die erste
-Version steht. Bis dahin gibt es nur Testversionen: Mit einem GitHub-Konto öffnest du unter
-[Actions](https://github.com/martin2o10/sportpult/actions/workflows/ci.yml?query=branch%3Amain+is%3Asuccess)
-den neuesten Lauf und lädst ganz unten `Sportpult-Windows-Installer`.
+**Fertige App:** Unter [Releases](https://github.com/martin2o10/sportpult/releases/latest) die Datei mit der Endung
+`-setup.exe` laden und öffnen. Neue Versionen holst du danach in der App unter **Einstellungen**, „Version und Updates“.
 
-Der Installer ist nicht signiert, deshalb warnt Windows: „Weitere Informationen“, dann „Trotzdem ausführen“.
+Der Installer hat kein Windows-Zertifikat, deshalb warnt Windows: „Weitere Informationen“, dann „Trotzdem ausführen“.
 
 **Selbst bauen**, auch für macOS und Linux (dort noch nicht getestet): siehe [docs/entwicklung.md](docs/entwicklung.md).
 
