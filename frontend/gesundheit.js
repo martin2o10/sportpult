@@ -17,6 +17,13 @@ const VITALWERTE = [
   ['Bewegung', [['schritte', 'Schritte am Tag', '', rund, 'watt'], ['intensiv_min', 'Intensive Minuten am Tag', 'min', rund, 'puls'], ['etagen', 'Etagen am Tag', '', rund, 'hoehe'], ['kcal_aktiv', 'Kalorien durch Bewegung', 'kcal', rund, 'watt']]],
   ['Atmung und Sauerstoff', [['atmung_schlaf', 'Atemzüge im Schlaf', 'pro min', eins, 'takt'], ['atmung', 'Atemzüge am Tag', 'pro min', eins, 'takt'], ['spo2_schlaf', 'Sauerstoffsättigung im Schlaf', '%', rund, 'puls'], ['spo2', 'Sauerstoffsättigung am Tag', '%', rund, 'puls']]],
 ];
+/// Der Fehler in Worten, dazu die technische Angabe zum Nachfragen.
+function abrufFehler(fehler) {
+  const satz = verstaendlich(fehler).replace(/\.?$/, '.');
+  const genau = String(fehler).match(/(\/[\w/-]+) -> HTTP \d{3}/)?.[0];
+  return `Ein Teil lässt sich gerade nicht laden. ${satz} Sportpult versucht es spätestens in einer Stunde von selbst wieder.${genau && !satz.includes(genau) ? ` Technische Angabe: ${genau}` : ''}`;
+}
+
 const VITAL_BEGRIFF = { ruhepuls: 'ruhepuls', hrv: 'hrv', stress: 'stress', akku_hoch: 'body_battery', bereitschaft: 'bereitschaft', vo2max: 'vo2max', vo2max_rad: 'vo2max', spo2_schlaf: 'spo2', fett_prozent: 'koerperwaage', schlafwert: 'schlafphasen' };
 
 let vitalTage = 90;
@@ -78,7 +85,7 @@ function zeigeAbruf(a, da) {
   box.replaceChildren(el('h2', {}, a.laeuft ? 'Deine Werte werden geladen' : 'Noch nicht alles geladen'),
     el('progress', { max: a.gesamt, value: a.geholt, 'aria-label': 'Geladene Gesundheitswerte' }),
     el('p', { className: 'hinweis' }, 'Sportpult holt bis zu zehn Jahre, das Neueste zuerst und mit Pausen, um Garmin nicht zu überlasten. Das kann beim ersten Mal mehrere Stunden dauern. Du kannst die App dabei normal benutzen und jederzeit schließen, danach geht es weiter.'));
-  if (a.fehler && !a.laeuft) box.append(el('p', { className: 'vermerk' }, `Das Laden wurde unterbrochen. ${verstaendlich(a.fehler).replace(/\.?$/, '.')} Sportpult macht spätestens in einer Stunde von selbst weiter.`));
+  if (a.fehler && !a.laeuft) box.append(el('p', { className: 'vermerk' }, abrufFehler(a.fehler)));
 }
 
 function formVerlauf(d) {

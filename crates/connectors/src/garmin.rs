@@ -317,16 +317,25 @@ impl GarminConnector {
         }
     }
 
-    /// Garmins Anzeigename, Teil der Adresse vieler Gesundheitswerte.
+    /// Garmins Anzeigename, Teil der Adresse vieler Gesundheitswerte. Das Profil
+    /// ist zeitweise gestoert (HTTP 5xx), waehrend die Aktivitaeten laden. Dann
+    /// kommt der Name aus der Aktivitaetsliste.
     pub(crate) fn anzeigename(&self) -> Result<String, SyncError> {
         if let Some(n) = self.name.borrow().clone() {
             return Ok(n);
         }
-        let v = self.api_get(SOCIAL_PROFILE)?;
-        let n = v["displayName"]
-            .as_str()
-            .map(urlencode)
-            .ok_or_else(|| SyncError::connector("garmin", "Im Garmin-Profil fehlt der Anzeigename"))?;
+        let name = |v: &Value, feld: &str| v[feld].as_str().filter(|n| !n.trim().is_empty()).map(urlencode);
+        let profil = self.api_get(SOCIAL_PROFILE).and_then(|v| {
+            name(&v, "displayName").ok_or_else(|| SyncError::connector("garmin", "Im Garmin-Profil fehlt der Anzeigename"))
+        });
+        let n = match profil {
+            Ok(n) => n,
+            Err(e) => self
+                .api_get(&format!("{LIST_ACTIVITIES}?start=0&limit=1"))
+                .ok()
+                .and_then(|v| name(&v[0], "ownerDisplayName"))
+                .ok_or(e)?,
+        };
         *self.name.borrow_mut() = Some(n.clone());
         Ok(n)
     }
