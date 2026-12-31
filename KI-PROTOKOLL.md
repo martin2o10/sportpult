@@ -183,3 +183,7 @@ Dieses Protokoll ist die zentrale Uebergabe-Stelle fuer alle KI-Sessions, die an
 - Der Wechsel startet die App neu. Damit dabei keine Garmin-Anmeldung verloren geht, werden erneuerte Tokens jetzt sofort gespeichert (GarminConnector::bei_erneuerung), nicht erst am Ende des Laufs. Ein abgebrochener erster Abgleich geht beim naechsten Start weiter.
 - Es gibt keinen Schutz zwischen den Benutzern (kein Passwort). Abgeglichen wird nur fuer den aktiven Benutzer.
 - Unter Linux in der laufenden App geprueft. Offen: Garmin-Anmeldung eines zweiten Kontos unter Windows.
+
+### 2026-12-31, 12:30 UTC (Claude Code)
+- "Gesundheit" blieb haengen, Branch fix/gesundheit-abruf, Version 0.5.2, keine Migration. Garmins Profil-Abruf (socialProfile) antwortete mit einem Serverfehler, und ohne den Anzeigenamen daraus begann gar kein Abruf.
+- Jetzt kommt der Name notfalls aus der Aktivitaetsliste. Fehlt er ganz, laeuft alles weiter, was ihn nicht braucht. Eine Stoerung aller Abrufe sperrt nichts mehr fuer 20 Stunden, und die Meldung nennt den betroffenen Abruf.

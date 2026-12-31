@@ -479,3 +479,52 @@ fn gesundheit_haelt_bei_ratenlimit_an() {
     let e = sportpult_connectors::gesundheit::paket(&conn, &c, &std::env::temp_dir(), jetzt.date_naive(), jetzt, 5, std::time::Duration::ZERO).unwrap_err();
     assert!(e.contains("429"), "{e}");
 }
+
+#[test]
+fn gesundheit_kommt_auch_bei_gestoertem_profil() {
+    use sportpult_connectors::gesundheit::paket;
+    const API: &str = "https://connectapi.garmin.com";
+    let jetzt = Utc.with_ymd_and_hms(2026, 2, 25, 8, 0, 0).unwrap();
+    let lauf = |liste: Vec<(u16, &str)>, n| {
+        let mock = MockHttp::new();
+        let calls = mock.calls_handle();
+        mock.route(&format!("{API}/userprofile-service"), vec![(503, ""); 99]);
+        mock.route(&format!("{API}/activitylist-service"), liste);
+        mock.route(API, vec![]);
+        let c = GarminConnector::new(Box::new(mock), tokens());
+        let conn = db::open_in_memory().unwrap();
+        let mut ende = paket(&conn, &c, &std::env::temp_dir(), jetzt.date_naive(), jetzt, n, std::time::Duration::ZERO);
+        while n > 50 && matches!(ende, Ok(x) if x > 0) {
+            ende = paket(&conn, &c, &std::env::temp_dir(), jetzt.date_naive(), jetzt, n, std::time::Duration::ZERO);
+        }
+        let urls = calls.lock().unwrap().clone();
+        (ende, urls)
+    };
+    // Der Name steht auch in der Aktivitaetsliste.
+    let (ende, urls) = lauf(vec![(200, r#"[{"activityId": 1, "ownerDisplayName": "fixture"}]"#)], 12);
+    assert_eq!(ende, Ok(12));
+    assert!(urls.iter().any(|u| u.contains("dailySleepData/fixture")));
+    // Fehlt er ganz, kommt alles, was ihn nicht braucht, und danach die Meldung.
+    let (ende, urls) = lauf(vec![(503, ""); 99], 500);
+    assert!(ende.unwrap_err().contains("socialProfile -> HTTP 503"));
+    for da in ["/hrv-service", "/weight-service", "dailyStress"] {
+        assert!(urls.iter().any(|u| u.contains(da)), "{da}");
+    }
+    assert!(!urls.iter().any(|u| u.contains("dailySleepData") || u.contains("metricId=60")));
+}
+
+#[test]
+fn gesundheit_sperrt_nach_einer_stoerung_nichts() {
+    use sportpult_connectors::gesundheit::paket;
+    let mock = MockHttp::new();
+    login_routes(&mock);
+    mock.route("https://connectapi.garmin.com", vec![(503, ""); 8]);
+    let c = GarminConnector::new(Box::new(mock), tokens());
+    let conn = db::open_in_memory().unwrap();
+    let jetzt = Utc.with_ymd_and_hms(2026, 2, 25, 8, 0, 0).unwrap();
+    let lauf = |jetzt: chrono::DateTime<Utc>| paket(&conn, &c, &std::env::temp_dir(), jetzt.date_naive(), jetzt, 10, std::time::Duration::ZERO);
+    assert!(lauf(jetzt).unwrap_err().contains("503"));
+    let gesperrt: i64 = conn.query_row("SELECT COUNT(*) FROM gesundheit_abruf", [], |r| r.get(0)).unwrap();
+    assert_eq!(gesperrt, 0);
+    assert_eq!(lauf(jetzt + chrono::Duration::hours(1)), Ok(10));
+}
