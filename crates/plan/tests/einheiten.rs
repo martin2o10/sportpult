@@ -222,3 +222,23 @@ fn pruefung_nennt_rahmen_harte_tage_und_spruenge() {
     assert_eq!(t.len(), 4, "{t:?}");
     assert!(t[0].contains("5:00 Stunden") && t[1].contains("4 Einheiten") && t[2].contains("harte Tage") && t[3].contains("9 km"));
 }
+
+#[test]
+fn antwort_der_ki_gilt_auch_als_eigener_plan() {
+    let conn = leer();
+    let text = plan("", &[einheit("2026-06-16", "Laufen", "Lauf", 40)]);
+    // So gespeichert hat es Sportpult bis 0.6.0: nur Text, der Plan blieb unerledigt.
+    let id = fassungen::speichern(&conn, &text, "eingefuegt", None).unwrap();
+    let s = ablauf::stand(&conn, heute()).unwrap();
+    assert_eq!((s["ist_antwort"].as_bool(), s["plan"]["in_einheiten"].as_bool()), (Some(true), Some(false)));
+    assert_eq!(ablauf::wiederverwenden(&conn, id, heute()).unwrap().einheiten, 1);
+    let s = ablauf::stand(&conn, heute()).unwrap();
+    assert_eq!((s["ist_antwort"].as_bool(), s["plan"]["in_einheiten"].as_bool()), (Some(false), Some(true)));
+
+    let conn = leer();
+    ablauf::beginnen(&conn, heute(), Art::Neu).unwrap();
+    let r = ablauf::eigener(&conn, &text, heute()).unwrap();
+    assert!(r.gespeichert && r.einheiten == 1);
+    assert!(feedback::offen(&conn).unwrap().is_none());
+    assert!(!ablauf::eigener(&conn, &text[..text.len() - 30], heute()).unwrap().gespeichert);
+}

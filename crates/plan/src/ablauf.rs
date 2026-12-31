@@ -119,7 +119,12 @@ fn verbinden(alt: Option<Plan>, mut neu: Plan, offen: &Offen, heute: NaiveDate) 
 
 /// Ein fertiger Plan von anderswo: der Text bleibt, Zeilen mit Tag und
 /// Sportart kommen in den Kalender.
+///
+/// Steht darin eine Antwort der KI im vereinbarten Format, gilt sie als solche.
 pub fn eigener(conn: &Connection, text: &str, heute: NaiveDate) -> Result<Ergebnis, PlanFehler> {
+    if struktur::im_format(text) {
+        return antwort(conn, text, "eingefuegt", false, heute);
+    }
     let einheiten = struktur::nur_text(text, heute);
     let n = einheiten.iter().filter(|e| e.datum >= heute).count();
     if n == 0 {
@@ -150,8 +155,10 @@ pub fn stand(conn: &Connection, heute: NaiveDate) -> Result<Value, PlanFehler> {
     let letzter = auftrag::letzter_plantag(conn)?;
     let (kommend, _) = kalender::zeitraum(conn, heute, heute + Duration::days(120))?;
     let (_, gelaufen) = kalender::zeitraum(conn, heute - Duration::days(30), heute)?;
+    // Bis 0.6.0 landete eine Antwort der KI unter "Eigenen Plan einfuegen" als blosser Text.
+    let ist_antwort = plan.is_none() && aktuell.is_some_and(|f| struktur::im_format(&f.content));
     let aus_text = match aktuell {
-        Some(f) if plan.is_none() => struktur::nur_text(&f.content, erstellt(&f.created_at).unwrap_or(heute)).iter().filter(|e| e.datum >= heute).count(),
+        Some(f) if plan.is_none() && !ist_antwort => struktur::nur_text(&f.content, erstellt(&f.created_at).unwrap_or(heute)).iter().filter(|e| e.datum >= heute).count(),
         _ => 0,
     };
     Ok(json!({
@@ -163,6 +170,7 @@ pub fn stand(conn: &Connection, heute: NaiveDate) -> Result<Value, PlanFehler> {
             })),
         })),
         "aus_text": aus_text,
+        "ist_antwort": ist_antwort,
         "letzter_tag": letzter,
         "feedback": feedback::alle(conn)?,
         "offen": feedback::offen(conn)?,

@@ -26,8 +26,16 @@ async function ladeUebersicht() {
 
 function zeigeOffenenSchritt() {
   const box = $('#offener-schritt'), o = offenerSchritt();
-  box.hidden = !o;
-  if (o) box.replaceChildren(el('p', {}, symbol('neutral'), o[0]), el('a', { href: '#plan', className: 'knopf' }, o[1]));
+  box.hidden = !o || merker.lesen('schritt-ausgeblendet') === o.kennung;
+  if (box.hidden) return;
+  const weg = el('button', { type: 'button', className: 'leise' }, 'Ausblenden');
+  weg.onclick = () => {
+    merker.merken('schritt-ausgeblendet', o.kennung);
+    box.hidden = true;
+    melde('Ausgeblendet. Unter „Mein Plan“ findest du den Schritt weiterhin.');
+  };
+  box.replaceChildren(el('p', {}, symbol('neutral'), el('span', {}, el('b', {}, o.text), ` ${o.tun}`)),
+    el('div', { className: 'zeile links' }, el('a', { href: '#plan', className: 'knopf' }, o.knopf), weg));
 }
 
 function zeigeHeute(heute, kommend, termine, hatPlan) {

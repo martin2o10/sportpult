@@ -120,13 +120,23 @@ function naechsteAufgabe() {
   return !s.letzter_tag || s.letzter_tag < bald ? 'weiter' : null;
 }
 
-/// Satz fuer die Uebersicht, null wenn nichts zu tun ist.
+/// Meldung fuer die Uebersicht: was los ist, was zu tun ist, Knopf und eine
+/// Kennung zum Ausblenden. Null, wenn nichts zu tun ist.
 function offenerSchritt() {
   const a = naechsteAufgabe();
   if (!a || a === 'ziel' || !planStand.plan) return null;
   if (planErstelltSeit) return null;
-  if (planStand.offen && !hatKey()) return ['Die Antwort der KI fehlt noch.', 'Antwort einfügen'];
-  return { anpassen: ['Dein Feedback ist noch nicht im Plan.', 'Plan anpassen'], umwandeln: ['Dein Plan ist noch reiner Text.', 'In Kalender umwandeln'], weiter: ['Dein Plan endet bald.', 'Nächste Wochen planen'], neu: ['Ein neuer Plan ist angefangen.', 'Weitermachen'] }[a];
+  const wartet = planStand.offen && !hatKey();
+  const vorbei = !planStand.letzter_tag || planStand.letzter_tag < tagText(new Date());
+  const [text, tun, knopf] = wartet ? ['Die Antwort der KI fehlt noch.', 'Hol sie aus claude.ai und füge sie unter „Mein Plan“ ein. Dort kannst du auch abbrechen.', 'Antwort einfügen'] : {
+    anpassen: ['Dein Feedback ist noch nicht im Plan.', 'Unter „Mein Plan“ lässt du es in den Plan einarbeiten.', 'Plan anpassen'],
+    umwandeln: ['Dein Plan steht noch nicht im Kalender.', 'Bisher ist er nur ein Text. Unter „Mein Plan“ machst du daraus einzelne Einheiten.', 'Zur Umwandlung'],
+    weiter: [vorbei ? 'Im Kalender stehen keine Einheiten mehr.' : 'Dein Plan endet bald.', 'Unter „Mein Plan“ lässt du die nächsten vier Wochen planen.', 'Nächste Wochen planen'],
+    neu: ['Ein neuer Plan ist angefangen.', 'Unter „Mein Plan“ machst du ihn fertig.', 'Weitermachen'],
+  }[a];
+  // Kommt etwas Neues dazu, aendert sich die Kennung und die Meldung erscheint wieder.
+  const kennung = [a, planStand.plan.id, planStand.offen?.seit, a === 'weiter' && vorbei, ...neuesFeedback().map((f) => f.id)].join('|');
+  return { text, tun, knopf, kennung };
 }
 
 function zeigePlanSchritt() {
@@ -146,6 +156,8 @@ function einleitung(art) {
   if (art === 'anpassen') return [el('p', {}, hatKey() ? 'Ein Klick genügt. Die KI schreibt den Plan um, der Kalender ändert sich danach von selbst.' : 'Der Plan ändert sich erst, wenn die KI dein Feedback eingearbeitet hat. Das sind drei kurze Schritte, Sportpult führt dich durch.')];
   if (art === 'umwandeln') {
     const n = planStand.aus_text;
+    if (planStand.ist_antwort) return [el('p', {}, 'Dein eingefügter Text ist schon ein fertiger Plan von der KI. Sportpult kann ihn sofort eintragen.'),
+      planKnopf('In den Kalender eintragen', async () => ergebnis(await invoke('plan_reuse', { id: planStand.plan.id }), planStand.fassungen[0].text)), el('p', { className: 'hinweis' }, 'Klappt das nicht, lass ihn dir von der KI neu schreiben:')];
     return [el('p', {}, 'Dein eingefügter Plan ist noch Fließtext. Die KI überträgt ihn in einzelne Einheiten mit Aufbau und Übungen, ohne ihn inhaltlich zu ändern. Der Text bleibt unter „Frühere Fassungen“ erhalten.'),
       n ? el('p', {}, `Ohne KI geht es auch: Sportpult hat im Text ${n} kommende ${n === 1 ? 'Einheit' : 'Einheiten'} mit Tag und Sportart gefunden, allerdings ohne Aufbau. `,
         planKnopf('Direkt eintragen', async () => fertigMelden(await invoke('plan_reuse', { id: planStand.plan.id })), 'text')) : null].filter(Boolean);
@@ -445,8 +457,9 @@ function verdrahtePlan() {
     ev.preventDefault();
     tue(ev.submitter, async () => {
       const r = await invoke('plan_own', { content: $('#plan-eigen-text').value });
-      $('#plan-eigen-text').value = '';
       $('#eigen-dialog').close();
+      if (!r.gespeichert) return melde(`Der Plan ist noch nicht gespeichert. ${r.fehler[0]} Dein Text steht noch im Feld.`, true);
+      $('#plan-eigen-text').value = '';
       await ladePlan();
       window.scrollTo(0, 0);
       melde(r.einheiten ? `Plan gespeichert. ${r.einheiten} Einheiten stehen im Kalender.` : 'Plan gespeichert. Tage mit Sportart hat Sportpult darin nicht gefunden, die KI kann ihn aber umwandeln.');
