@@ -3861,6 +3861,7 @@ version = "0.1.0"
 dependencies = [
  "anthropic",
  "chrono",
+ "regex",
  "serde",
  "serde_json",
  "sportpult-analysis",

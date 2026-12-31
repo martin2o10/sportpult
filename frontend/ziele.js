@@ -3,6 +3,8 @@
 
 /// Was beim Laden in den Feldern stand, um Aenderungen zu erkennen.
 let profilVorher = '';
+/// Wird unter "Mein Plan" umgeschaltet, hier nur mitgenommen.
+let profilFrei = false;
 let zielOffen = null;
 
 async function ladeZielUndRahmen() {
@@ -168,7 +170,7 @@ function verdrahteZiele() {
 
 const profilWerte = () => ({
   stunden_von: zahlAus('#p-von'), stunden_bis: zahlAus('#p-bis'), einheiten: zahlAus('#p-einheiten'), hfmax: zahlAus('#p-hfmax'),
-  einschraenkungen: $('#p-einschraenkungen').value, ausruestung: $('#p-ausruestung').value, sonstiges: $('#p-sonstiges').value,
+  einschraenkungen: $('#p-einschraenkungen').value, ausruestung: $('#p-ausruestung').value, sonstiges: $('#p-sonstiges').value, freie_tage: profilFrei,
 });
 
 /// Speichert nur, wenn sich etwas geaendert hat.
@@ -197,5 +199,6 @@ async function ladeProfil() {
   $('#p-einschraenkungen').value = p.einschraenkungen;
   $('#p-ausruestung').value = p.ausruestung;
   $('#p-sonstiges').value = p.sonstiges;
+  profilFrei = p.freie_tage;
   profilVorher = JSON.stringify(profilWerte());
 }

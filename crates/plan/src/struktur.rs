@@ -44,6 +44,9 @@ pub struct Phase {
     pub stunden_pro_woche: Option<f64>,
     /// Typische Woche in Stichpunkten, weil ferne Wochen nur grob feststehen.
     pub typische_woche: Vec<String>,
+    /// Was in diesem Abschnitt bei Ausdauer und Kraft dran ist, je ein Satz.
+    pub ausdauer: String,
+    pub kraft: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -273,6 +276,8 @@ fn aus_json(v: &Value, heute: NaiveDate, leer_erlaubt: bool) -> Result<Gelesen, 
                 schwerpunkt: text(p, "schwerpunkt"),
                 stunden_pro_woche: zahl(p, "stunden_pro_woche"),
                 typische_woche: texte(p, "typische_woche"),
+                ausdauer: text(p, "ausdauer"),
+                kraft: text(p, "kraft"),
             }),
             _ => fehler.push(format!("Bei der Phase „{}“ fehlt ein gültiger Zeitraum.", if name.is_empty() { "ohne Namen" } else { &name })),
         }
@@ -464,7 +469,7 @@ pub fn als_text(p: &Plan) -> String {
     absatz("Annahmen", punkte(&p.annahmen));
     absatz(
         "Weg zum Ziel",
-        p.phasen.iter().map(|f| format!("- {}, {} bis {}: {}", f.name, f.von.format("%d.%m.%Y"), f.bis.format("%d.%m.%Y"), f.schwerpunkt)).collect(),
+        p.phasen.iter().map(|f| format!("- {}, {} bis {}: {}", f.name, f.von.format("%d.%m.%Y"), f.bis.format("%d.%m.%Y"), [&f.schwerpunkt, &f.ausdauer, &f.kraft].into_iter().filter(|t| !t.is_empty()).cloned().collect::<Vec<_>>().join(" "))).collect(),
     );
     let mut woche = None;
     let mut zeilen = Vec::new();

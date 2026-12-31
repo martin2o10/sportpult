@@ -35,7 +35,7 @@ for w, (lang, mal, leicht) in enumerate([(14, 5, False), (16, 6, False), (18, 6,
                 "Kurze schnelle Stücke verbessern deine Ausdauer, ohne dich lange zu belasten.", strecke_km=round((25 + 5 * mal) / 5.8, 1),
                 aufbau=[teil("Einlaufen", 15, "locker", "Ganz ruhig beginnen."), teil("Schnelle Stücke", 3, "hart", "So schnell, dass du nur einzelne Wörter sagen kannst.", mal, 2),
                         teil("Auslaufen", 10, "locker", "Locker auslaufen, bis der Puls ruhig ist.")]),
-        einheit(w, 2 if lauftag == 1 else 1, "Krafttraining", "Ganzer Körper", "Kraft aufbauen", 50, "mittel", "Kräftige Beine und ein stabiler Rumpf helfen dir auf den letzten Kilometern.",
+        einheit(w, 2 if lauftag == 1 else 1, "Krafttraining", "Krafttraining: ganzer Körper", "Kraft aufbauen", 50, "mittel", "Kräftige Beine und ein stabiler Rumpf helfen dir auf den letzten Kilometern.",
                 uebungen=[{"name": n, "saetze": 2 if leicht else 3, "wiederholungen": r, "reserve": 2, "pause_s": p, "hinweis": h} for n, r, p, h in [
                     ("Kniebeuge mit Langhantel", "8", 120, "Rücken gerade, Knie zeigen über die Füße."), ("Bankdrücken", "8", 120, "Die Schulterblätter bleiben hinten."),
                     ("Rudern vorgebeugt", "10", 90, "Den Ellbogen nah am Körper führen."), ("Unterarmstütz", "40 Sekunden", 60, "Der Bauch bleibt fest.")]]),
@@ -46,7 +46,7 @@ for w, (lang, mal, leicht) in enumerate([(14, 5, False), (16, 6, False), (18, 6,
     ]
 einheiten = [e for e in einheiten if e["datum"] >= heute.isoformat()]
 
-phase = lambda name, von, bis, was, h, woche: {"name": name, "von": von.isoformat(), "bis": bis.isoformat(), "schwerpunkt": was, "stunden_pro_woche": h, "typische_woche": woche}
+phase = lambda name, von, bis, was, h, woche, ausdauer, kraft: {"name": name, "von": von.isoformat(), "bis": bis.isoformat(), "schwerpunkt": was, "stunden_pro_woche": h, "typische_woche": woche, "ausdauer": ausdauer, "kraft": kraft}
 a, b, c = montag + dt.timedelta(days=62), renntag - dt.timedelta(days=50), renntag - dt.timedelta(days=15)
 eins = dt.timedelta(days=1)
 plan = {
@@ -56,10 +56,10 @@ plan = {
     "aenderungen": ["Der schnelle Lauf liegt jetzt am Mittwoch, das Krafttraining dafür am Dienstag."] if ANGEPASST else [],
     "feedback": [{"nr": 1, "antwort": "Ab nächster Woche ist der Dienstag frei vom Laufen. Der schnelle Lauf liegt am Mittwoch."}] if ANGEPASST else [],
     "phasen": [
-        phase("Grundlage", montag, a, "Ruhige Kilometer sammeln und die Kraft halten.", 5, ["2 Läufe", "1 Krafttraining", "1 ruhige Rudereinheit"]),
-        phase("Aufbau", a + eins, b, "Die langen Läufe werden länger, ein schneller Lauf pro Woche bleibt.", 6.5, ["3 Läufe", "1 Krafttraining"]),
-        phase("Marathon-Tempo", b + eins, c, "Längere Stücke in dem Tempo, das du im Rennen laufen willst.", 7, ["3 Läufe, einer davon bis 30 Kilometer", "1 kurzes Krafttraining"]),
-        phase("Erholen vor dem Rennen", c + eins, renntag, "Weniger Umfang, damit du ausgeruht startest.", 3.5, ["3 kurze Läufe"]),
+        phase("Grundlage", montag, a, "Ruhige Kilometer sammeln und die Kraft halten.", 5, ["2 Läufe", "1 Krafttraining", "1 ruhige Rudereinheit"], "Ruhige Läufe, der lange Lauf wächst auf 18 Kilometer.", "Muskeln aufbauen, 3 Sätze mit 8 bis 12 Wiederholungen."),
+        phase("Aufbau", a + eins, b, "Die langen Läufe werden länger, ein schneller Lauf pro Woche bleibt.", 6.5, ["3 Läufe", "1 Krafttraining"], "Der lange Lauf wächst auf 26 Kilometer.", "Schwerer heben, 4 Sätze mit 5 bis 6 Wiederholungen."),
+        phase("Marathon-Tempo", b + eins, c, "Längere Stücke in dem Tempo, das du im Rennen laufen willst.", 7, ["3 Läufe, einer davon bis 30 Kilometer", "1 kurzes Krafttraining"], "Lange Läufe mit Stücken im Renntempo.", "Kraft halten, 2 Sätze mit 5 Wiederholungen."),
+        phase("Erholen vor dem Rennen", c + eins, renntag, "Weniger Umfang, damit du ausgeruht startest.", 3.5, ["3 kurze Läufe"], "Kurze Läufe mit wenigen schnellen Minuten.", "Nur leichte Übungen für den Rumpf."),
     ],
     "wochen": [{"montag": tag(w, 0), "motto": m, "leichter": w == 3} for w, m in enumerate(["Ruhig einsteigen", "Gewohnheit aufbauen", "Etwas mehr", "Erholen", "Weiter aufbauen"])],
     "einheiten": einheiten,

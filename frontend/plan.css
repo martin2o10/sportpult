@@ -261,43 +261,85 @@ a.knopf.leise {
   padding-left: 1.2rem;
 }
 
-/* Phasen */
-.phasen {
-  display: flex;
-  gap: 3px;
-  margin: 0.9rem 0;
-  overflow-x: auto;
+/* Trainingsabschnitt */
+#plan-abschnitt,
+#plan-woche {
+  margin-top: 1rem;
 }
 
-.phasen button {
-  flex: 1 0 7.5rem;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  padding: 0.5rem 0.75rem;
-  border: 1px solid var(--rand);
-  border-radius: 6px;
-  background: none;
-  color: var(--tinte);
-  text-align: left;
+#plan-abschnitt .wann {
+  margin: 0.1rem 0 0.6rem;
+  color: var(--akzent-text);
+  font-weight: 600;
 }
 
-.phasen .vorbei {
+#plan-abschnitt h3 {
+  margin: 1rem 0 0.4rem;
+}
+
+.inhalt {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0.3rem 1rem;
+  margin: 0.6rem 0 0;
+}
+
+.inhalt dt {
   color: var(--leise);
 }
 
-.phasen .jetzt {
-  background: color-mix(in srgb, var(--akzent) 16%, var(--flaeche));
+.inhalt dd {
+  margin: 0;
 }
 
-.phasen [aria-pressed="true"] {
-  border-color: var(--akzent-rand);
-  box-shadow: inset 0 -3px 0 var(--akzent-rand);
+.danach {
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
-.phasen .hier {
-  color: var(--akzent-text);
-  font-weight: 600;
+.danach li {
+  display: grid;
+  grid-template-columns: 5.5rem minmax(0, 1fr);
+  gap: 1rem;
+  padding: 0.45rem 0;
+  border-top: 1px solid var(--linie);
+}
+
+.danach .dauer,
+.danach small {
+  color: var(--leise);
+}
+
+.danach small {
+  margin-left: 0.5rem;
+}
+
+.danach li > span > span {
+  display: block;
+}
+
+.schalter {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0 0 0 auto;
+}
+
+/* Offene Einheiten der Woche, wenn der Tag frei ist */
+.auswahl p {
+  margin: 0.2rem 0.2rem 0;
+  color: var(--leise);
+}
+
+.kalender .auswahl td {
+  height: auto;
+}
+
+.auswahl td > div {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+  gap: 0 0.4rem;
 }
 
 /* Kalender */

@@ -4,7 +4,7 @@ use chrono::NaiveDate;
 use sportpult_core::{db, rusqlite::Connection};
 use sportpult_plan::feedback::{self, Art};
 use sportpult_plan::kalender::{self, Eintrag};
-use sportpult_plan::{ablauf, auftrag, fassungen, pruefen, struktur, Trainingsprofil};
+use sportpult_plan::{ablauf, auftrag, fassungen, profil, pruefen, struktur, Trainingsprofil};
 
 fn d(s: &str) -> NaiveDate {
     s.parse().unwrap()
@@ -241,4 +241,77 @@ fn antwort_der_ki_gilt_auch_als_eigener_plan() {
     assert!(r.gespeichert && r.einheiten == 1);
     assert!(feedback::offen(&conn).unwrap().is_none());
     assert!(!ablauf::eigener(&conn, &text[..text.len() - 30], heute()).unwrap().gespeichert);
+}
+
+fn aktivitaet(conn: &Connection, sport: &str, tag: &str, min: f64) -> i64 {
+    conn.execute("INSERT INTO activity (start_time, duration_s, sport_type, source_master) VALUES (?1, ?2, ?3, 'garmin')", (format!("{tag}T10:00:00Z"), min * 60.0, sport)).unwrap();
+    conn.last_insert_rowid()
+}
+
+fn planen(conn: &Connection, tag: &str, sport: &str, titel: &str, min: f64) -> i64 {
+    kalender::speichern(conn, &Eintrag { datum: d(tag), sport: sport.into(), titel: titel.into(), dauer_s: Some(min * 60.0), herkunft: "plan".into(), ..Default::default() }).unwrap()
+}
+
+#[test]
+fn eigenes_training_ersetzt_was_ungefaehr_passt() {
+    let conn = leer();
+    // Montag, 08.06.2026
+    let lauf = planen(&conn, "2026-06-09", "running", "Lauf", 45.0);
+    let lang = planen(&conn, "2026-06-13", "running", "Langer Lauf", 90.0);
+    let kraft = planen(&conn, "2026-06-12", "strength", "Kraft A und Rudern", 45.0);
+    let rudern = aktivitaet(&conn, "rowing", "2026-06-09", 40.0);
+    let woche = |heute: &str| kalender::zeitraum_am(&conn, d("2026-06-08"), d("2026-06-14"), d(heute)).unwrap();
+    let paar = |heute: &str, id: i64| woche(heute).0.into_iter().find(|g| g.id == Some(id)).unwrap();
+    assert_eq!((paar("2026-06-09", lauf).activity_id, paar("2026-06-09", lauf).ersatz), (Some(rudern), true));
+    // Ein echter Lauf geht vor, das Rudern ist dann eigenes Training.
+    let l = aktivitaet(&conn, "running", "2026-06-10", 40.0);
+    assert_eq!((paar("2026-06-10", lauf).activity_id, paar("2026-06-10", lauf).ersatz), (Some(l), false));
+    assert!(!woche("2026-06-10").1[0].geplant);
+    // Kraft ersetzt keine Ausdauer, und Kommendes bleibt offen.
+    assert_eq!((paar("2026-06-10", lang).status.as_str(), paar("2026-06-10", kraft).status.as_str()), ("planned", "planned"));
+    // Zwei Aufzeichnungen fuer eine Einheit
+    aktivitaet(&conn, "strength", "2026-06-12", 30.0);
+    aktivitaet(&conn, "rowing", "2026-06-12", 15.0);
+    let teile: Vec<_> = woche("2026-06-12").1.into_iter().filter_map(|e| e.teil_von).collect();
+    assert_eq!(teile, ["Kraft A und Rudern"]);
+    let a = auftrag::bauen(&conn, d("2026-06-14"), Art::Neu).unwrap().text;
+    assert!(a.contains("ZUSÄTZLICH GEMACHT") && a.contains("Dienstag, 2026-06-09: Rudern"), "{a}");
+}
+
+#[test]
+fn offenes_wird_hoechstens_einmal_nachgeholt() {
+    let conn = leer();
+    let a = planen(&conn, "2026-06-08", "strength", "Krafttraining", 45.0);
+    let b = planen(&conn, "2026-06-09", "running", "Lauf", 40.0);
+    planen(&conn, "2026-06-11", "running", "Lauf", 40.0);
+    planen(&conn, "2026-06-13", "running", "Langer Lauf", 90.0);
+    let stand = || sportpult_plan::woche::stand(&conn, heute()).unwrap();
+    // Mittwoch, 10.06.: Kraft fehlt ganz, ein Lauf kommt noch.
+    let s = stand();
+    assert_eq!(s.offen.iter().map(|o| (o.id, o.auf)).collect::<Vec<_>>(), [(a, Some(d("2026-06-10"))), (b, None)]);
+    assert!(!s.abweichend, "zwei Einheiten sind noch kein Muster");
+    // Eigenes Training zaehlt dafuer.
+    aktivitaet(&conn, "yoga", "2026-06-09", 40.0);
+    assert!(stand().offen.iter().all(|o| o.id != a || o.auf.is_none()));
+    // Ohne feste Tage gibt es nichts Verpasstes, und jeder Tag zaehlt.
+    profil::speichern(&conn, &Trainingsprofil { freie_tage: true, ..Default::default() }).unwrap();
+    assert!(stand().offen.is_empty());
+    let l = aktivitaet(&conn, "running", "2026-06-10", 85.0);
+    let (g, _) = kalender::zeitraum_am(&conn, d("2026-06-08"), d("2026-06-14"), heute()).unwrap();
+    assert_eq!(g.iter().filter(|g| g.activity_id == Some(l)).map(|g| g.titel.as_str()).collect::<Vec<_>>(), ["Langer Lauf"]);
+    assert!(auftrag::bauen(&conn, heute(), Art::Neu).unwrap().text.contains("- Tage: frei."));
+}
+
+#[test]
+fn textplan_wird_ohne_ki_verstaendlich() {
+    let conn = leer();
+    let text = "Weg zum Ziel\n- Grundlage, 01.06.2026 bis 31.07.2026: Ausdauer aufbauen.\n- Aufbau, 01.08.2026 bis 30.09.2026: Längere Läufe.\n\nKrafteinheiten im Detail\nKraft A\n- Kniebeuge: 3 x 8\n- Plank: 3 x 40 Sekunden\nKraft B\n- Bankdrücken: 3 x 12\n- Klimmzüge: 3 x 6\n\nKALENDER\n2026-06-12 | Krafttraining | 45 | Kraft A\n2026-06-13 | Laufen | 40 | Lauf, ganz ruhig\n2026-06-14 | Krafttraining | 30 | Kraft B";
+    ablauf::eigener(&conn, text, heute()).unwrap();
+    let (g, _) = kalender::zeitraum(&conn, d("2026-06-08"), d("2026-06-14")).unwrap();
+    assert_eq!(g.iter().map(|g| (g.titel.as_str(), g.kurz.as_str())).collect::<Vec<_>>(), [("Krafttraining: Beine und Rumpf", "Kniebeuge und Plank"), ("Lauf", "ganz ruhig"), ("Krafttraining: Oberkörper", "Bankdrücken und Klimmzüge")]);
+    assert_eq!((g[0].plan_titel.as_deref(), g[0].einheit.as_ref().unwrap().uebungen.len()), (Some("Kraft A"), 2));
+    // Gespeichert bleibt der Plan, wie er war.
+    assert_eq!(conn.query_row("SELECT title FROM planned_workouts ORDER BY id LIMIT 1", [], |r| r.get::<_, String>(0)).unwrap(), "Kraft A");
+    let s = ablauf::stand(&conn, heute()).unwrap();
+    assert_eq!((s["abschnitte"][0]["name"].as_str(), s["abschnitte"][0]["kraft"].as_str(), s["abschnitte"][1]["kraft"].as_str()), (Some("Grundlage"), Some("Je Übung 3 Sätze mit 6 bis 12 Wiederholungen."), Some("")));
 }

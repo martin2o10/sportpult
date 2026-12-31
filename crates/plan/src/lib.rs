@@ -13,9 +13,11 @@ pub mod claude;
 pub mod fassungen;
 pub mod feedback;
 pub mod kalender;
+pub mod klartext;
 pub mod profil;
 pub mod pruefen;
 pub mod struktur;
+pub mod woche;
 pub mod wochen;
 
 pub use profil::Trainingsprofil;

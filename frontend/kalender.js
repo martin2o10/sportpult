@@ -18,7 +18,7 @@ async function ladeKalender() {
   const lauf = ++kalLauf;
   const heute = new Date();
   const monat = kalAnsicht === 'monat';
-  const plan = await invoke('plan_state');
+  const [plan, profil] = await Promise.all([invoke('plan_state'), invoke('profile_get')]);
   let von, anzahl, titel;
   if (monat) {
     const m = kalStart ? new Date(kalStart.getFullYear(), kalStart.getMonth(), 1) : new Date(heute.getFullYear(), heute.getMonth(), 1);
@@ -33,7 +33,7 @@ async function ladeKalender() {
     anzahl = Math.max(4, Math.min(6, ende));
     titel = `${tagMonat(von)} bis ${tagMonat(plusTage(von, anzahl * 7 - 1))}`;
   }
-  const tabelle = await wochengitter(von, anzahl, titel, plan.plan?.struktur, monat ? (kalStart || heute).getMonth() : null);
+  const tabelle = await wochengitter(von, anzahl, titel, planInfo(plan, profil), monat ? (kalStart || heute).getMonth() : null);
   if (lauf !== kalLauf) return;
   $('#kal-titel').textContent = titel;
   for (const r of document.querySelectorAll('[name=kal-ansicht]')) r.checked = r.value === kalAnsicht;
@@ -42,9 +42,13 @@ async function ladeKalender() {
   $('#kal-gitter').replaceChildren(tabelle);
 }
 
+const planInfo = (stand, profil) => ({ wochen: stand.plan?.struktur?.wochen || [], phasen: stand.abschnitte, frei: profil.freie_tage });
+
 /// Seite "Mein Plan": nur diese und naechste Woche.
 async function ladePlanWochen() {
-  $('#plan-gitter').replaceChildren(await wochengitter(montagVon(new Date()), 2, 'Diese und nächste Woche', planStand.plan?.struktur, null));
+  $('#plan-frei').checked = planStand.profil.freie_tage;
+  $('#plan-frei-hinweis').hidden = !planStand.profil.freie_tage;
+  $('#plan-gitter').replaceChildren(await wochengitter(montagVon(new Date()), 2, 'Diese und nächste Woche', planInfo(planStand, planStand.profil), null));
 }
 
 async function wochengitter(von, anzahl, titel, info, monat) {
@@ -55,32 +59,36 @@ async function wochengitter(von, anzahl, titel, info, monat) {
     ...Array.from({ length: anzahl }, (_, w) => wochenzeile(plusTage(von, w * 7), d, heute, monat, info)));
 }
 
-function wochenzeile(montag, d, heute, monat, planInfo) {
+function wochenzeile(montag, d, heute, monat, plan) {
   const tage = Array.from({ length: 7 }, (_, t) => tagText(plusTage(montag, t)));
   const geplant = d.planned.filter((e) => tage.includes(e.datum) && e.status !== 'skipped');
   const fertig = d.done.filter((e) => tage.includes(e.datum));
-  const info = planInfo?.wochen?.find((w) => w.montag === tage[0]);
-  const phase = planInfo?.phasen?.find((p) => p.von <= tage[6] && p.bis >= tage[0]);
+  const info = plan.wochen.find((w) => w.montag === tage[0]);
+  const phase = plan.phasen.find((p) => p.von <= tage[6] && p.bis >= tage[0]);
   const heuteText = tagText(heute);
   const kopf = el('tr', { className: 'wochenkopf' }, el('th', { colSpan: 7, scope: 'colgroup' }, el('div', { className: 'zeile' },
     el('span', {}, el('b', {}, tage.includes(heuteText) ? 'Diese Woche' : `Woche ab ${tagMonat(montag)}`), info?.motto ? `: ${info.motto}` : '', info?.leichter ? el('span', { className: 'schild ruhig' }, 'Leichtere Woche') : null),
     el('small', {}, wochenbilanz(geplant, fertig, phase, tage[0] <= heuteText)))));
+  const istZu = (x) => d.done.find((y) => y.id === x.activity_id);
+  const wahl = plan.frei ? geplant.filter((e) => e.status !== 'done') : [];
   const zellen = tage.map((k) => {
     const tag = alsTag(k), vorbei = k < heuteText;
-    const p = d.planned.filter((e) => e.datum === k);
+    // Bei freier Wahl steht Erledigtes an seinem Tag und Offenes ueber der Woche.
+    const p = plan.frei ? geplant.filter((e) => e.status === 'done' && (istZu(e)?.datum || e.datum) === k) : d.planned.filter((e) => e.datum === k);
     // Erledigtes steht beim geplanten Tag, Ungeplantes dort, wo es war.
     const e = fertig.filter((x) => x.datum === k && !x.geplant);
     const neu = el('button', { type: 'button', className: 'kal-neu', 'aria-label': `Einheit am ${tagMonat(tag)} planen` }, '+');
     neu.onclick = () => oeffneEintrag({ datum: k });
     const td = el('td', { className: [monat !== null && tag.getMonth() !== monat ? 'fremd' : '', k === heuteText ? 'heute' : ''].join(' ').trim() },
       el('div', { className: 'kal-tag' }, el('span', {}, k === heuteText ? 'Heute, ' : el('span', { className: 'wochentag' }, tagName(k) + ', '), tag.getDate() === 1 || (monat === null && tag.getDay() === 1) ? tagMonat(tag) : `${tag.getDate()}.`), neu),
-      ...p.map((x) => einheitKarte(x, d.done.find((y) => y.id === x.activity_id), vorbei)), ...e.map((x) => erledigtLink(x, geplant.length > 0)));
+      ...p.map((x) => einheitKarte(x, istZu(x), vorbei, plan.frei)), ...e.map((x) => erledigtLink(x, geplant.length > 0)));
     td.ondragover = (ev) => { if (gezogen) { ev.preventDefault(); td.classList.add('ziel'); } };
     td.ondragleave = () => td.classList.remove('ziel');
     td.ondrop = (ev) => { ev.preventDefault(); td.classList.remove('ziel'); if (gezogen && gezogen.datum !== k) tue(null, () => verschiebe(gezogen, k)); };
     return td;
   });
-  return el('tbody', {}, kopf, el('tr', {}, ...zellen));
+  const auswahl = wahl.length ? el('tr', { className: 'auswahl' }, el('td', { colSpan: 7 }, el('p', {}, tage[6] < heuteText ? 'Offen geblieben' : 'Noch offen, der Tag ist dir überlassen'), el('div', {}, ...wahl.map((x) => einheitKarte(x, null, tage[6] < heuteText, true))))) : null;
+  return el('tbody', {}, kopf, auswahl, el('tr', {}, ...zellen));
 }
 
 function wochenbilanz(geplant, fertig, phase, begonnen) {
@@ -103,15 +111,15 @@ function stufe(name) {
   return el('span', { className: `stufe st-${name}` }, el('span', { className: 'balken', 'aria-hidden': 'true' }, el('i'), el('i'), el('i')), name);
 }
 
-function einheitKarte(x, ist, vorbei) {
+function einheitKarte(x, ist, vorbei, frei) {
   const fertig = x.status === 'done', aus = x.status === 'skipped';
   const stand = fertig ? 'erledigt' : aus ? 'fällt aus' : vorbei ? 'nicht aufgezeichnet' : '';
-  const b = el('button', { type: 'button', className: `einheit r-${farbgruppe(x.sport)}${fertig ? ' fertig' : ''}${aus ? ' aus' : ''}`, draggable: !fertig },
+  const b = el('button', { type: 'button', className: `einheit r-${farbgruppe(x.sport)}${fertig ? ' fertig' : ''}${aus ? ' aus' : ''}`, draggable: !fertig && !frei },
     el('span', { className: 'oben' }, sportzeichen(x.sport), fertig ? symbol('haken', 'ok') : null),
-    el('b', {}, x.titel), el('span', { className: 'nur-vorlesen' }, `, ${SPORTNAME[x.sport] || 'Andere'}, `),
+    el('b', {}, x.titel), x.kurz ? el('small', { className: 'dazu' }, x.kurz) : null, el('span', { className: 'nur-vorlesen' }, `, ${SPORTNAME[x.sport] || 'Andere'}, `),
     el('small', {}, ist ? umfang({ dauer_s: ist.zeit_s, distanz_m: ist.distanz_m }) : umfang(x)),
     fertig || aus ? null : stufe(x.einheit?.intensitaet),
-    stand ? el('small', { className: 'stand' }, stand + (fertig && ist && ist.datum !== x.datum ? ` am ${tagName(ist.datum)}` : '')) : x.plan_datum ? el('small', { className: 'stand' }, `verschoben von ${tagName(x.plan_datum)}`) : null);
+    stand ? el('small', { className: 'stand' }, (fertig && x.ersatz && ist ? `erledigt mit ${ist.art}` : stand) + (fertig && ist && ist.datum !== x.datum && !frei ? ` am ${tagName(ist.datum)}` : '')) : x.plan_datum && !frei ? el('small', { className: 'stand' }, `verschoben von ${tagName(x.plan_datum)}`) : null);
   b.onclick = () => zeigeEinheit(x, ist);
   b.ondragstart = (ev) => { gezogen = x; ev.dataTransfer.effectAllowed = 'move'; ev.dataTransfer.setData('text/plain', x.titel); };
   b.ondragend = () => { gezogen = null; };
@@ -121,7 +129,7 @@ let gezogen = null;
 
 function erledigtLink(x, mitPlan) {
   return el('a', { className: `einheit ungeplant r-${farbgruppe(x.sport)}`, href: '#aktivitaet/' + x.id }, el('span', { className: 'oben' }, sportzeichen(x.sport), symbol('haken', 'ok')),
-    el('b', {}, x.art), el('small', {}, umfang({ dauer_s: x.zeit_s, distanz_m: x.distanz_m })), mitPlan ? el('small', { className: 'stand' }, 'nicht geplant') : null);
+    el('b', {}, x.art), el('small', {}, umfang({ dauer_s: x.zeit_s, distanz_m: x.distanz_m })), mitPlan ? el('small', { className: 'stand' }, x.teil_von ? `gehört zu „${x.teil_von}“` : 'eigenes Training') : null);
 }
 
 /// Nach jeder Aenderung am Kalender die Seite auffrischen, auf der man ist.
@@ -132,7 +140,7 @@ async function kalenderNeu(text) {
 
 async function verschiebe(x, auf) {
   await invoke('calendar_move', { id: x.id, to: auf });
-  await kalenderNeu(`„${x.titel}“ steht jetzt am ${tagLang(auf)}.`);
+  await kalenderNeu(`„${x.titel}“ steht jetzt ${planStand?.profil?.freie_tage ? `in der Woche ab ${tagMonat(montagVon(alsTag(auf)))}` : `am ${tagLang(auf)}`}.`);
 }
 
 // --- Eine Einheit im Einzelnen -----------------------------------------------
@@ -180,24 +188,25 @@ function abweichung(x, ist) {
 
 async function zeigeEinheit(x, ist) {
   const e = x.einheit || {};
-  const heute = tagText(new Date());
+  const heute = tagText(new Date()), frei = (await invoke('profile_get')).freie_tage;
   const box = $('#einheit-inhalt'), dialog = $('#einheit-dialog');
   const zu = (fn) => (ev) => tue(ev?.currentTarget, async () => { await fn(); dialog.close(); });
   const knopf = (text, fn, klasse = 'leise') => { const b = el('button', { type: 'button', className: klasse }, text); b.onclick = fn; return b; };
   const teile = [
-    el('div', { className: 'kopf' }, sportzeichen(x.sport), el('div', {}, el('h2', { id: 'einheit-titel', tabIndex: -1 }, x.titel), el('p', { className: 'hinweis' }, [tagLang(x.datum), SPORTNAME[x.sport] || 'Andere', e.zweck || (x.einheit ? '' : x.beschreibung)].filter(Boolean).join(' · ')))),
+    el('div', { className: 'kopf' }, sportzeichen(x.sport), el('div', {}, el('h2', { id: 'einheit-titel', tabIndex: -1 }, x.titel), el('p', { className: 'hinweis' }, [frei && x.status !== 'done' ? `Woche ab ${tagMonat(montagVon(alsTag(x.datum)))}` : tagLang(x.datum), SPORTNAME[x.sport] || 'Andere', e.zweck || (x.einheit ? '' : x.kurz)].filter(Boolean).join(' · ')))),
     el('dl', { className: 'messwerte klein' }, ...[['Dauer', x.dauer_s && dauer(x.dauer_s)], ['Strecke', km(x.distanz_m)], ['Intensität', e.intensitaet && stufe(e.intensitaet)]].filter(([, w]) => w).map(([n, w]) => el('div', {}, el('dt', {}, n), el('dd', {}, w)))),
   ];
   if (e.warum) teile.push(el('p', {}, el('b', {}, 'Warum diese Einheit? '), e.warum));
   if (e.aufbau?.length) teile.push(el('h3', {}, 'So läuft die Einheit ab'), aufbauBild(e.aufbau) || '', aufbauListe(e.aufbau));
   if (e.uebungen?.length) teile.push(el('h3', {}, 'Übungen'), uebungsListe(e.uebungen));
-  if (!x.einheit && !x.beschreibung) teile.push(el('p', { className: 'hinweis' }, 'Zu dieser Einheit ist kein Aufbau hinterlegt.'));
+  if (x.plan_titel) teile.push(el('p', { className: 'hinweis' }, `In deinem Plan heißt diese Einheit „${x.plan_titel}“.${e.uebungen?.length ? ' Die Übungen stammen aus der Beschreibung im Plantext.' : ' Welche Übungen dazugehören, ließ sich aus dem Plan nicht ablesen. Unter „Mein Plan“, „Mehr zum Plan“ kann die KI sie ergänzen.'}`));
+  else if (!x.einheit && !x.beschreibung) teile.push(el('p', { className: 'hinweis' }, 'Zu dieser Einheit ist kein Aufbau hinterlegt.'));
   const istBox = el('div', {});
   teile.push(istBox);
 
   if (x.status !== 'done') {
     const montag = montagVon(alsTag(x.datum));
-    const frei = el('input', { type: 'date', id: 'einheit-tag', value: x.datum });
+    const datumFeld = el('input', { type: 'date', id: 'einheit-tag', value: x.datum });
     const tage = TAGE.map((name, i) => {
       const k = tagText(plusTage(montag, i));
       const b = knopf(name.slice(0, 2), zu(() => verschiebe(x, k)));
@@ -206,8 +215,9 @@ async function zeigeEinheit(x, ist) {
       if (k === x.datum) b.setAttribute('aria-current', 'date');
       return b;
     });
-    teile.push(el('h3', {}, 'Auf einen anderen Tag verschieben'), el('div', { className: 'zeile links tagwahl' }, ...tage), el('div', { className: 'zeile links' }, el('label', { htmlFor: 'einheit-tag' }, 'Anderes Datum'), frei,
-      knopf('Verschieben', zu(async () => { if (!frei.value) throw 'Bitte ein Datum wählen.'; await verschiebe(x, frei.value); }))));
+    if (frei) teile.push(el('p', {}, knopf('In die nächste Woche verschieben', zu(() => verschiebe(x, tagText(plusTage(alsTag(x.datum), 7)))))));
+    else teile.push(el('h3', {}, 'Auf einen anderen Tag verschieben'), el('div', { className: 'zeile links tagwahl' }, ...tage), el('div', { className: 'zeile links' }, el('label', { htmlFor: 'einheit-tag' }, 'Anderes Datum'), datumFeld,
+      knopf('Verschieben', zu(async () => { if (!datumFeld.value) throw 'Bitte ein Datum wählen.'; await verschiebe(x, datumFeld.value); }))));
   }
   const aktionen = el('div', { className: 'zeile links aktionen' });
   if (x.status !== 'done') {
@@ -237,10 +247,10 @@ async function zeigeIst(x, ist, box, zu) {
     if (ist.distanz_m && ist.sport === 'running') zeilen.push(['Tempo', '–', tempoKm(ist.zeit_s / (ist.distanz_m / 1000))]);
     if (ist.puls) zeilen.push(['Puls im Schnitt', '–', String(ist.puls)]);
     if (x.einheit?.uebungen.length && a?.uebungen) zeilen.push(['Übungen', String(x.einheit.uebungen.length), String(a.uebungen.length)], ['Sätze', String(x.einheit.uebungen.reduce((s, u) => s + (u.saetze || 0), 0) || '–'), String(a.uebungen.reduce((s, u) => s + u.saetze.length, 0))]);
-    box.append(el('h3', {}, 'Geplant und gemacht'), el('p', {}, symbol('haken', 'ok'), ` ${abweichung(x, ist)}`), tabelleAus(['', 'Plan', 'Gemacht'], zeilen), el('p', {}, el('a', { href: '#aktivitaet/' + x.activity_id }, 'Ganze Auswertung ansehen')));
+    box.append(el('h3', {}, 'Geplant und gemacht'), el('p', {}, symbol('haken', 'ok'), ` ${x.ersatz ? `Du hast dafür ${ist.art} gemacht. Das zählt genauso.` : abweichung(x, ist)}`), tabelleAus(['', 'Plan', 'Gemacht'], zeilen), el('p', {}, el('a', { href: '#aktivitaet/' + x.activity_id }, 'Ganze Auswertung ansehen')));
     box.querySelector('a[href^="#aktivitaet"]').onclick = () => $('#einheit-dialog').close();
   }
-  const moeglich = um.done.filter((d) => d.sport === x.sport || d.id === x.activity_id);
+  const moeglich = um.done.filter((d) => d.sport === x.sport || d.id === x.activity_id || +montagVon(alsTag(d.datum)) === +montagVon(tag));
   if (!moeglich.length) return;
   const wahl = el('select', { id: 'einheit-ist' }, el('option', { value: 'auto' }, 'Automatisch zuordnen'), ...moeglich.map((d) => el('option', { value: d.id }, `${tagLang(d.datum)}: ${d.art}, ${dauer(d.zeit_s)}`)), el('option', { value: 'keine' }, 'Keine davon'));
   wahl.value = x.zuordnung === 'fest' ? x.activity_id : x.zuordnung;
@@ -264,6 +274,11 @@ function oeffneEintrag(x) {
 }
 
 function verdrahteKalender() {
+  $('#plan-frei').onchange = (ev) => tue(null, async () => {
+    await invoke('profile_save', { profile: { ...(await invoke('profile_get')), freie_tage: ev.target.checked } });
+    await ladePlan();
+    melde(ev.target.checked ? 'Die Einheiten gelten jetzt für die ganze Woche. Den Tag suchst du dir aus.' : 'Die Einheiten stehen wieder an festen Tagen.');
+  });
   $('#k-sport').append(...PLANBAR.map(([v, n]) => el('option', { value: v }, n)));
   const blaettern = (n) => () => {
     const ab = kalStart || new Date();

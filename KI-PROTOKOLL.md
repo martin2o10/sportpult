@@ -193,3 +193,10 @@ Dieses Protokoll ist die zentrale Uebergabe-Stelle fuer alle KI-Sessions, die an
 - Fehlen Daten, zeigt ein Zaehler, wie viel noch fehlt. Die Regeln und Schwellen sind unveraendert, die Auswertung liefert nur zusaetzliche Zahlen.
 - Behoben: Ein Zieltitel mit Punkt am Ende ergab einen kaputten Satz.
 - Unter Linux in der laufenden App geprueft, hell und dunkel, mit vielen, wenigen Daten und ohne Ziel.
+
+### 2026-12-31, 14:40 UTC (Claude Code)
+- "Mein Plan" verstaendlicher und freier (Martins Wunsch), Branch feature/plan-flexibel, Version 0.8.0, keine Migration.
+- Kuerzel wie "Kraft A" bekommen beim Lesen einen sprechenden Titel (crates/plan/src/klartext.rs), auch in schon gespeicherten Plaenen. Uebungen und Trainingsabschnitte kommen notfalls aus dem Plantext. Gespeichertes bleibt unveraendert, der alte Name steht in den Einzelheiten.
+- Karte "Trainingsabschnitt": was gerade dran ist und was danach kommt. Neue Felder "ausdauer" und "kraft" je Phase im Format der KI.
+- Eigenes Training zaehlt voll. paaren() ordnet jetzt innerhalb der ganzen Woche zu, ruhige Ausdauer auch ueber Sportarten hinweg. Was offen bleibt, bekommt einen Vorschlag (crates/plan/src/woche.rs); nichts aendert sich ohne Klick.
+- "Tage frei wählen" (Trainingsprofil.freie_tage): Einheiten gelten fuer die Woche, das Datum ist nur ein Platzhalter. Im Kalender stehen offene Einheiten ueber der Woche, erledigte an ihrem Tag.
