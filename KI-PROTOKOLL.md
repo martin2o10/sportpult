@@ -187,3 +187,9 @@ Dieses Protokoll ist die zentrale Uebergabe-Stelle fuer alle KI-Sessions, die an
 ### 2026-12-31, 12:30 UTC (Claude Code)
 - "Gesundheit" blieb haengen, Branch fix/gesundheit-abruf, Version 0.5.2, keine Migration. Garmins Profil-Abruf (socialProfile) antwortete mit einem Serverfehler, und ohne den Anzeigenamen daraus begann gar kein Abruf.
 - Jetzt kommt der Name notfalls aus der Aktivitaetsliste. Fehlt er ganz, laeuft alles weiter, was ihn nicht braucht. Eine Stoerung aller Abrufe sperrt nichts mehr fuer 20 Stunden, und die Meldung nennt den betroffenen Abruf.
+
+### 2026-12-31, 13:45 UTC (Claude Code)
+- Analyse, Bereich "Wo du heute stehst" neu (Martins Wunsch, Entwurf von ihm freigegeben), Branch feature/wo-du-stehst, Version 0.7.0, keine Migration. Statt sechs Textkaesten: Weg ueber die letzten 16 Wochen bis zum Zieltag, die letzten 14 Tage, Waage fuer die Belastung, Grafiken fuer Ausdauer, locker/hart und Kraft. Code: frontend/stand.js und stand.css.
+- Fehlen Daten, zeigt ein Zaehler, wie viel noch fehlt. Die Regeln und Schwellen sind unveraendert, die Auswertung liefert nur zusaetzliche Zahlen.
+- Behoben: Ein Zieltitel mit Punkt am Ende ergab einen kaputten Satz.
+- Unter Linux in der laufenden App geprueft, hell und dunkel, mit vielen, wenigen Daten und ohne Ziel.

@@ -1,0 +1,542 @@
+/* Wo du heute stehst: eine Flaeche statt einzelner Kaesten */
+.standbild {
+  margin: 0.75rem 0 1rem;
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--flaeche);
+}
+
+.standbild h2 {
+  font-size: clamp(1.5rem, 2.4vw, 2.1rem);
+}
+
+.standbild h3 {
+  font-size: 1rem;
+}
+
+.standbild p {
+  max-width: 38rem;
+}
+
+.standbild .weg-text p {
+  max-width: 62rem;
+}
+
+.weg-teil {
+  position: relative;
+  background: #141033;
+  color: #f3f0fa;
+}
+
+.weg-text {
+  position: absolute;
+  inset: 0 0 auto;
+  padding: 1.5rem 1.75rem;
+  pointer-events: none;
+}
+
+.weg-text p {
+  margin: 0.3rem 0 0;
+  color: #ddd7ee;
+  overflow-wrap: anywhere;
+}
+
+.weg-text strong {
+  color: #f4c66a;
+  font-weight: 650;
+}
+
+.weg-bild text {
+  fill: #c3bcda;
+}
+
+.weg-bild .stark {
+  fill: #fff;
+  font-weight: 600;
+}
+
+.h-oben {
+  stop-color: #120e2c;
+}
+
+.h-tief {
+  stop-color: #3a2a63;
+}
+
+.h-glut {
+  stop-color: #f2be72;
+  stop-opacity: 0.85;
+}
+
+.h-rot {
+  stop-color: #b0627a;
+  stop-opacity: 0.5;
+}
+
+.h-aus {
+  stop-color: #573a7c;
+  stop-opacity: 0;
+}
+
+.h-berg {
+  stop-color: #8a78cf;
+}
+
+.h-fuss {
+  stop-color: #33275f;
+}
+
+.w-sonne {
+  fill: #fff1d4;
+}
+
+.w-boden {
+  fill: #0d0a1f;
+}
+
+.w-pfad {
+  fill: none;
+  stroke: #f4c66a;
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+
+.w-offen {
+  fill: none;
+  stroke: #f4c66a;
+  stroke-width: 2.5;
+  stroke-dasharray: 2 9;
+  stroke-linecap: round;
+}
+
+.w-flagge {
+  fill: #3a1f4d;
+  stroke: #3a1f4d;
+  stroke-width: 3;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.w-ich {
+  fill: #fff;
+  stroke: #0d0a1f;
+  stroke-width: 2;
+}
+
+.w-hof {
+  fill: #f4c66a;
+  fill-opacity: 0.4;
+}
+
+.w-lot {
+  stroke: #fff;
+  stroke-opacity: 0.6;
+}
+
+.stand-jetzt, .stand-form {
+  display: grid;
+  gap: 1.5rem clamp(1.5rem, 4vw, 4rem);
+  padding: 1.6rem 1.75rem;
+}
+
+.stand-jetzt {
+  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+}
+
+.stand-form {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  border-top: 1px solid var(--linie);
+}
+
+.standbild .urteil {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.15rem 0 0.5rem;
+  font-size: 1.35rem;
+  font-weight: 650;
+  line-height: 1.25;
+}
+
+.mahnung {
+  color: var(--warnung);
+}
+
+.tage {
+  display: grid;
+  grid-template-columns: repeat(14, minmax(0, 1fr));
+  gap: 0.35rem;
+  margin: 1rem 0 0.6rem;
+  padding: 0;
+  list-style: none;
+}
+
+.tage li {
+  border-radius: 6px;
+  text-align: center;
+}
+
+.saeule {
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: center;
+  gap: 2px;
+  height: 7.5rem;
+  border-bottom: 1px solid var(--rand);
+}
+
+.saeule i {
+  width: min(100%, 2.1rem);
+}
+
+.saeule i:last-child {
+  border-radius: 5px 5px 0 0;
+}
+
+.saeule .frei {
+  width: 0.7rem;
+  height: 0.7rem;
+  margin-bottom: 0.5rem;
+  border: 1.5px solid var(--rand);
+  border-radius: 50%;
+}
+
+.saeule .frei:last-child {
+  border-radius: 50%;
+}
+
+.tage li:hover .saeule {
+  background: color-mix(in srgb, var(--linie) 45%, transparent);
+}
+
+.tagname {
+  display: block;
+  padding-top: 0.3rem;
+  color: var(--leise);
+  font-size: 0.82rem;
+}
+
+.tag-heute .tagname {
+  color: var(--tinte);
+  font-weight: 650;
+}
+
+.waage {
+  position: relative;
+  height: 0.8rem;
+  margin: 1.4rem 0 0.4rem;
+  border-radius: 99px;
+  background: var(--linie);
+}
+
+.waage .ueblich {
+  position: absolute;
+  left: 45%;
+  width: 10%;
+  height: 100%;
+  background: var(--last);
+}
+
+.waage b {
+  position: absolute;
+  top: 50%;
+  width: 1.5rem;
+  height: 1.5rem;
+  margin: -0.75rem;
+  border: 4px solid var(--flaeche);
+  border-radius: 50%;
+  background: var(--akzent-gross);
+}
+
+.waage-text, .mischung-text {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 0.9rem;
+  color: var(--leise);
+  font-size: 0.88rem;
+}
+
+.lauf {
+  fill: var(--running);
+}
+
+.lauf.alt {
+  fill: var(--other);
+}
+
+.mittel {
+  stroke: var(--running);
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+
+.mittel.alt {
+  stroke: var(--other);
+}
+
+.ring {
+  fill: none;
+  stroke: var(--tinte);
+  stroke-width: 2;
+}
+
+.mischung {
+  position: relative;
+  display: flex;
+  gap: 2px;
+  height: 2.4rem;
+  margin: 1.5rem 0 1.15rem;
+}
+
+.mischung .locker {
+  border-radius: 6px 0 0 6px;
+  background: var(--zone2);
+}
+
+.mischung .hart {
+  border-radius: 0 6px 6px 0;
+  background: var(--zone5);
+}
+
+.spanne {
+  position: absolute;
+  left: 70%;
+  width: 20%;
+  bottom: -0.65rem;
+  height: 0.4rem;
+  border: solid var(--tinte);
+  border-width: 0 1.5px 1.5px;
+}
+
+.spannentext {
+  color: var(--leise);
+  font-size: 0.88rem;
+}
+
+.mischung-text {
+  margin-bottom: 0.3rem;
+  color: var(--tinte);
+  font-weight: 600;
+}
+
+.kraftweg {
+  margin: 1rem 0;
+}
+
+.kraftweg > div {
+  display: grid;
+  grid-template-columns: 7.5rem minmax(0, 1fr);
+  align-items: center;
+  padding: 0.35rem 0;
+}
+
+.kraftweg dt {
+  font-size: 0.93rem;
+}
+
+.kraftweg dd {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin: 0;
+}
+
+.kraftweg dd span {
+  position: relative;
+  flex: 1;
+  height: 0.9rem;
+  background: linear-gradient(var(--rand), var(--rand)) center / 1px 100% no-repeat;
+}
+
+.kraftweg i {
+  position: absolute;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--strength);
+}
+
+.kraftweg b {
+  min-width: 3.4rem;
+  text-align: right;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.stand-fehlt {
+  padding: 1.4rem 1.75rem 1rem;
+  border-top: 1px solid var(--linie);
+}
+
+.luecken {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  gap: 1rem clamp(1.5rem, 4vw, 4rem);
+  margin-top: 0.8rem;
+}
+
+.luecke {
+  display: grid;
+  grid-template-rows: subgrid;
+  grid-row: span 4;
+  gap: 0.3rem;
+}
+
+.standbild .luecken .urteil {
+  display: none;
+}
+
+/* Neben fertigen Teilen steht die Luecke wie ein weiterer Teil. */
+.stand-form .luecke {
+  display: block;
+  grid-row: auto;
+}
+
+.stand-form .luecke .plaetze:first-child {
+  margin-top: 1rem;
+}
+
+.stand-form .luecke .urteil {
+  color: var(--leise);
+}
+
+.stand-form .luecke h4 {
+  font-weight: 650;
+  line-height: 1.25;
+}
+
+.luecke h4 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.luecke p {
+  margin: 0.15rem 0;
+}
+
+.plaetze {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.3rem 0.75rem;
+  align-items: center;
+  padding: 0.25rem 0;
+  font-size: 0.93rem;
+}
+
+.plaetze > span:first-child {
+  color: var(--leise);
+}
+
+.plaetze b {
+  text-align: right;
+  font-weight: 600;
+}
+
+.plaetze > :nth-child(2) {
+  grid-column: 1 / -1;
+  grid-row: 2;
+}
+
+.punkte {
+  display: flex;
+  gap: 0.45rem;
+}
+
+.punkte i {
+  flex: none;
+  width: 0.95rem;
+  height: 0.95rem;
+  border: 1.5px solid var(--rand);
+  border-radius: 50%;
+}
+
+.punkte .voll {
+  border-color: var(--akzent-gross);
+  background: var(--akzent-gross);
+}
+
+.fuell {
+  height: 0.7rem;
+  border-radius: 99px;
+  overflow: hidden;
+  background: var(--linie);
+}
+
+.fuell i {
+  display: block;
+  height: 100%;
+  background: var(--akzent-gross);
+}
+
+/* Ein einziger Ablauf beim Oeffnen: Weg gehen, dann die Tage */ @media (prefers-reduced-motion: no-preference) {
+  .bewegt .w-gegangen {
+    animation: gehen 1.1s ease-out both;
+  }
+  .bewegt .w-offen {
+    animation: gehen 0.9s 1s ease-out both;
+  }
+  .bewegt .w-ich, .bewegt .w-hof, .bewegt .w-flagge {
+    animation: da 0.3s 1s both;
+  }
+  .bewegt .w-flagge {
+    animation-delay: 1.8s;
+  }
+  .bewegt .w-sonne {
+    animation: aufgang 1.6s 0.5s ease-out both;
+  }
+  .bewegt .saeule i {
+    transform-origin: bottom;
+    animation: wachsen 0.45s calc(0.5s + var(--i) * 45ms) ease-out both;
+  }
+}
+
+@keyframes gehen {
+  from {
+    clip-path: inset(-20px 100% -20px 0);
+  }
+  to {
+    clip-path: inset(-20px -20px -20px -20px);
+  }
+}
+
+@keyframes da {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes aufgang {
+  from {
+    transform: translateY(40px);
+  }
+}
+
+@keyframes wachsen {
+  from {
+    transform: scaleY(0);
+  }
+}
+
+@media (max-width: 68rem) {
+  .stand-jetzt {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 40rem) {
+  .weg-text, .stand-jetzt, .stand-form, .stand-fehlt {
+    padding-inline: 1rem;
+  }
+  .tage {
+    gap: 2px;
+  }
+  .tagname {
+    font-size: 0.72rem;
+  }
+}
+
+.weg-text button.begriff {
+  pointer-events: auto;
+  margin: 0;
+  color: #f4c66a;
+}
