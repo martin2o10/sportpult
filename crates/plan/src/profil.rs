@@ -7,6 +7,7 @@ use sportpult_core::rusqlite::{params, Connection, OptionalExtension};
 use crate::PlanFehler;
 
 const SCHLUESSEL: &str = "training_profile";
+const OHNE_UHR: &str = "ohne_uhr";
 
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -30,6 +31,21 @@ pub fn laden(conn: &Connection) -> Result<Trainingsprofil, PlanFehler> {
         .query_row("SELECT value FROM app_meta WHERE key = ?1", [SCHLUESSEL], |r| r.get(0))
         .optional()?;
     Ok(json.and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default())
+}
+
+/// Trainiert der Nutzer ohne Geraet und traegt alles selbst ein?
+pub fn ohne_uhr(conn: &Connection) -> Result<bool, PlanFehler> {
+    let wert: Option<String> = conn.query_row("SELECT value FROM app_meta WHERE key = ?1", [OHNE_UHR], |r| r.get(0)).optional()?;
+    Ok(wert.as_deref() == Some("1"))
+}
+
+pub fn ohne_uhr_setzen(conn: &Connection, an: bool) -> Result<(), PlanFehler> {
+    conn.execute(
+        "INSERT INTO app_meta (key, value) VALUES (?1, ?2)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')",
+        params![OHNE_UHR, if an { "1" } else { "0" }],
+    )?;
+    Ok(())
 }
 
 pub fn speichern(conn: &Connection, p: &Trainingsprofil) -> Result<(), PlanFehler> {

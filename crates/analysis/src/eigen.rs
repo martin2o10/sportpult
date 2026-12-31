@@ -12,6 +12,8 @@ pub struct Eigen {
     pub gefuehl: Option<i64>,
     /// 1 (kaum) bis 10 (alles gegeben)
     pub anstrengung: Option<i64>,
+    /// "leicht", "passend" oder "hart", gemessen am Vorhaben
+    pub empfinden: Option<String>,
     pub notiz: Option<String>,
     pub wettkampf: bool,
     pub offiziell_m: Option<f64>,
@@ -22,7 +24,7 @@ pub struct Eigen {
 pub fn laden(conn: &Connection, id: i64) -> Result<Eigen, Error> {
     Ok(conn
         .query_row(
-            "SELECT gefuehl, anstrengung, notiz, wettkampf, offiziell_m, offiziell_s, goal_id FROM aktivitaet_eigen WHERE activity_id = ?1",
+            "SELECT gefuehl, anstrengung, notiz, wettkampf, offiziell_m, offiziell_s, goal_id, empfinden FROM aktivitaet_eigen WHERE activity_id = ?1",
             [id],
             |r| {
                 Ok(Eigen {
@@ -33,6 +35,7 @@ pub fn laden(conn: &Connection, id: i64) -> Result<Eigen, Error> {
                     offiziell_m: r.get(4)?,
                     offiziell_s: r.get(5)?,
                     goal_id: r.get(6)?,
+                    empfinden: r.get(7)?,
                 })
             },
         )
@@ -45,6 +48,9 @@ pub fn speichern(conn: &Connection, id: i64, e: &Eigen) -> Result<(), ZielFehler
     if !im(e.gefuehl, 5) || !im(e.anstrengung, 10) {
         return Err(ZielFehler::Eingabe("Der Wert liegt außerhalb der Skala".into()));
     }
+    if e.empfinden.as_deref().is_some_and(|w| !matches!(w, "leicht" | "passend" | "hart")) {
+        return Err(ZielFehler::Eingabe("Bitte leicht, passend oder zu hart wählen".into()));
+    }
     if e.offiziell_m.is_some_and(|m| !(50.0..=1_000_000.0).contains(&m)) {
         return Err(ZielFehler::Eingabe("Die offizielle Strecke muss zwischen 50 m und 1.000 km liegen".into()));
     }
@@ -53,12 +59,12 @@ pub fn speichern(conn: &Connection, id: i64, e: &Eigen) -> Result<(), ZielFehler
     }
     let notiz = e.notiz.as_deref().map(str::trim).filter(|n| !n.is_empty());
     conn.execute(
-        "INSERT INTO aktivitaet_eigen (activity_id, gefuehl, anstrengung, notiz, wettkampf, offiziell_m, offiziell_s, goal_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+        "INSERT INTO aktivitaet_eigen (activity_id, gefuehl, anstrengung, notiz, wettkampf, offiziell_m, offiziell_s, goal_id, empfinden)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
          ON CONFLICT(activity_id) DO UPDATE SET gefuehl = excluded.gefuehl, anstrengung = excluded.anstrengung, notiz = excluded.notiz,
-           wettkampf = excluded.wettkampf, offiziell_m = excluded.offiziell_m, offiziell_s = excluded.offiziell_s, goal_id = excluded.goal_id,
+           wettkampf = excluded.wettkampf, offiziell_m = excluded.offiziell_m, offiziell_s = excluded.offiziell_s, goal_id = excluded.goal_id, empfinden = excluded.empfinden,
            updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')",
-        params![id, e.gefuehl, e.anstrengung, notiz, e.wettkampf, e.offiziell_m.filter(|_| e.wettkampf), e.offiziell_s.filter(|_| e.wettkampf), e.goal_id.filter(|_| e.wettkampf)],
+        params![id, e.gefuehl, e.anstrengung, notiz, e.wettkampf, e.offiziell_m.filter(|_| e.wettkampf), e.offiziell_s.filter(|_| e.wettkampf), e.goal_id.filter(|_| e.wettkampf), e.empfinden],
     )?;
     Ok(())
 }

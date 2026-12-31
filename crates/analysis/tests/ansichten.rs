@@ -237,7 +237,7 @@ fn eigene_angaben_und_wettkampf_mit_strecke() {
         &ZielEingabe { kind: "event".into(), title: "Zehner".into(), sport_type: Some("running".into()), target_date: Some("2026-06-28".into()), target_time_s: Some(3240.0), distance_m: Some(10000.0), ..Default::default() },
     )
     .unwrap();
-    let e = Eigen { gefuehl: Some(4), anstrengung: Some(8), notiz: Some("  lief gut ".into()), wettkampf: true, offiziell_m: Some(10000.0), offiziell_s: Some(3290.0), goal_id: Some(g) };
+    let e = Eigen { gefuehl: Some(4), anstrengung: Some(8), notiz: Some("  lief gut ".into()), wettkampf: true, empfinden: Some("passend".into()), offiziell_m: Some(10000.0), offiziell_s: Some(3290.0), goal_id: Some(g) };
     eigen::speichern(&conn, 1, &e).unwrap();
     assert_eq!(eigen::laden(&conn, 1).unwrap().notiz.as_deref(), Some("lief gut"));
     assert!(eigen::speichern(&conn, 1, &Eigen { anstrengung: Some(11), ..Default::default() }).is_err());

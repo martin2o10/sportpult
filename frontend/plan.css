@@ -902,3 +902,82 @@ dialog a {
     grid-row: 2;
   }
 }
+
+/* --- Training ohne Uhr ------------------------------------------------------ */
+.ohne-uhr .mit-uhr,
+body:not(.ohne-uhr) .nur-ohne-uhr,
+.leiste > a[hidden] {
+  display: none;
+}
+
+.eintragen-zeile {
+  margin: 1rem 0 0;
+}
+
+#diese-woche select {
+  max-width: 100%;
+  margin-top: 0.5rem;
+}
+
+.geschafft {
+  display: flex;
+  gap: 0.4rem;
+  align-items: center;
+  margin: 0;
+  font-weight: 600;
+}
+
+.geschafft .symbol {
+  flex: none;
+  color: var(--gut);
+}
+
+#akt-form [hidden] {
+  display: none;
+}
+
+#akt-form fieldset {
+  margin: 0;
+}
+
+#akt-form summary {
+  padding: 0.35rem 0;
+}
+
+#akt-form details .formular {
+  margin-top: 0.75rem;
+}
+
+.satzliste {
+  margin: 0.5rem 0;
+  padding: 0;
+  list-style: none;
+}
+
+.satzliste li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.6rem;
+  align-items: center;
+  padding: 0.5rem 0;
+  border-top: 1px solid var(--linie);
+}
+
+.satzliste .name {
+  flex: 1 1 100%;
+}
+
+.satzliste input[type="number"] {
+  width: 4rem;
+}
+
+#akt-form .satzliste label {
+  padding: 0;
+  white-space: nowrap;
+}
+
+.satzliste button {
+  margin-left: auto;
+  font-size: 1.3rem;
+  text-decoration: none;
+}

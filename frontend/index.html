@@ -20,7 +20,7 @@
       <a href="#kalender" data-symbol="kalender">Kalender</a>
       <a href="#aktivitaeten" data-symbol="aktivitaeten">Aktivitäten</a>
       <a href="#analyse" data-symbol="analyse">Analyse</a>
-      <a href="#gesundheit" data-symbol="gesundheit">Gesundheit</a>
+      <a href="#gesundheit" data-symbol="gesundheit" class="mit-uhr">Gesundheit</a>
       <a href="#bestleistungen" data-symbol="bestleistungen">Bestleistungen</a>
       <a href="#teilen" data-symbol="teilen" class="absatz">Bilder teilen</a>
       <a href="#lexikon" data-symbol="lexikon">Begriffe</a>
@@ -59,7 +59,10 @@
       </section>
 
       <section id="aktivitaeten" aria-labelledby="h-akt" hidden>
-        <h1 id="h-akt">Aktivitäten</h1>
+        <div class="zeile seitenkopf">
+          <h1 id="h-akt">Aktivitäten</h1>
+          <button id="btn-eintragen" class="leise">Aktivität eintragen</button>
+        </div>
         <form id="filter" class="filter" role="search">
           <div><label for="f-text">Suchen</label><input id="f-text" type="search" placeholder="Name, Übung, Notiz oder Monat" /></div>
           <div><label for="filter-sport">Sportart</label>
@@ -261,11 +264,12 @@
             <strong id="kal-titel" role="status"></strong>
             <button id="kal-spaeter" class="leise">›</button>
             <button id="kal-heute" class="leise">Heute</button>
-            <button id="kal-planen" class="leise">Einheit eintragen</button>
+            <button id="kal-planen" class="leise">Einheit planen</button>
+            <button id="kal-eintragen" class="leise">Aktivität eintragen</button>
           </div>
         </div>
         <div id="kal-gitter" class="rollen gitterplatz" tabindex="0" role="group" aria-label="Kalender"></div>
-        <p class="hinweis">Klick auf eine Einheit, um zu sehen, wie sie abläuft. Zum Verschieben zieh sie auf einen anderen Tag oder öffne sie. Was Garmin oder Concept2 aufzeichnet, hakt Sportpult von selbst ab.</p>
+        <p class="hinweis">Klick auf eine Einheit, um zu sehen, wie sie abläuft. Zum Verschieben zieh sie auf einen anderen Tag oder öffne sie. <span class="mit-uhr">Was Garmin oder Concept2 aufzeichnet, hakt Sportpult von selbst ab.</span><span class="nur-ohne-uhr">Nach dem Training öffnest du sie und klickst auf „Erledigt“.</span></p>
       </section>
 
       <section id="ziele" aria-labelledby="h-ziele" hidden>
@@ -318,8 +322,8 @@
           </div>
           <label for="p-einheiten">Einheiten pro Woche</label>
           <input id="p-einheiten" type="number" min="1" max="21" />
-          <label for="p-hfmax">Maximale Herzfrequenz</label>
-          <div><input id="p-hfmax" type="number" min="120" max="230" /><p class="hinweis" id="p-hfmax-hinweis">Leer lassen, wenn du sie nicht kennst. Dann schätzt Sportpult sie aus deinen Aufzeichnungen.</p></div>
+          <label for="p-hfmax" class="mit-uhr">Maximale Herzfrequenz</label>
+          <div class="mit-uhr"><input id="p-hfmax" type="number" min="120" max="230" /><p class="hinweis" id="p-hfmax-hinweis">Leer lassen, wenn du sie nicht kennst. Dann schätzt Sportpult sie aus deinen Aufzeichnungen.</p></div>
           <label for="p-einschraenkungen">Einschränkungen</label>
           <textarea id="p-einschraenkungen" rows="3" placeholder="Beschwerden und Übungen, die nicht gehen"></textarea>
           <label for="p-ausruestung">Ausrüstung</label>
@@ -333,6 +337,11 @@
       <section id="verbindungen" aria-labelledby="h-verb" hidden>
         <h1 id="h-verb">Einstellungen</h1>
         <h2 class="jahr">Woher deine Trainings kommen</h2>
+        <div class="karte" id="v-ohne-uhr">
+          <h2>Training ohne Uhr</h2>
+          <label class="schalter"><input id="ohne-uhr" type="checkbox" /> Ich trainiere ohne Uhr und trage meine Trainings selbst ein</label>
+          <p class="hinweis">Seiten, die ohne Messwerte leer bleiben, sind dann ausgeblendet. Bekommst du später eine Uhr, verbindest du sie einfach hier. Deine Einträge bleiben erhalten.</p>
+        </div>
         <div class="karte" id="v-garmin">
           <h2>Garmin</h2>
           <p class="stand"></p>
@@ -423,6 +432,37 @@
         <div class="zeile links"><button type="submit">Plan speichern</button><button type="button" class="leise" data-schliessen>Abbrechen</button></div>
       </form>
     </dialog>
+    <dialog id="akt-dialog" aria-labelledby="akt-dialog-titel">
+      <form id="akt-form" class="formular">
+        <h2 id="akt-dialog-titel" class="breit"></h2>
+        <label for="a-art">Sportart</label><select id="a-art"></select>
+        <label for="a-datum">Tag</label><input id="a-datum" type="date" required />
+        <label for="a-minuten">Dauer in Minuten</label><input id="a-minuten" type="number" min="1" max="1440" required />
+        <span id="a-empfinden-text">Wie war es?</span>
+        <fieldset class="wahl" id="a-empfinden" aria-labelledby="a-empfinden-text"></fieldset>
+        <p id="a-aus-plan" class="hinweis breit" hidden>Die Übungen aus dem Plan sind schon übernommen. War etwas anders, ändere es unter „Mehr angeben“.</p>
+        <details id="a-mehr" class="breit">
+          <summary>Mehr angeben (freiwillig)</summary>
+          <div class="formular">
+            <label for="a-name">Bezeichnung</label><input id="a-name" maxlength="80" />
+            <label for="a-uhrzeit">Uhrzeit</label><input id="a-uhrzeit" type="time" />
+            <label for="a-km" class="mit-strecke">Strecke in km</label><input id="a-km" class="mit-strecke" type="number" min="0" max="1000" step="0.01" />
+            <label for="a-hm" class="mit-strecke">Meter bergauf</label><input id="a-hm" class="mit-strecke" type="number" min="0" max="20000" />
+            <div id="a-uebungen" class="breit">
+              <h3>Übungen</h3>
+              <ul id="a-saetze" class="satzliste"></ul>
+              <button type="button" id="a-uebung-neu" class="leise">Übung hinzufügen</button>
+              <datalist id="a-uebung-namen"></datalist>
+            </div>
+            <label for="a-notiz">Notiz</label><textarea id="a-notiz" rows="2" maxlength="2000"></textarea>
+          </div>
+        </details>
+        <div class="zeile links breit">
+          <button type="submit">Speichern</button>
+          <button type="button" class="leise" data-schliessen>Abbrechen</button>
+        </div>
+      </form>
+    </dialog>
     <dialog id="kal-dialog" aria-labelledby="kal-dialog-titel">
       <form id="kal-form" class="formular">
         <h2 id="kal-dialog-titel" class="breit"></h2>
@@ -470,6 +510,7 @@
     <script src="plan.js"></script>
     <script src="ziele.js"></script>
     <script src="uebersicht.js"></script>
+    <script src="eintragen.js"></script>
     <script src="benutzer.js"></script>
     <script src="app.js"></script>
   </body>

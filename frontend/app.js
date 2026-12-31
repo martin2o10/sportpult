@@ -189,6 +189,7 @@ let verbindungen = {};
 
 async function ladeStand() {
   verbindungen = await invoke('connections');
+  await ladeOhneUhr();
   const da = Object.keys(QUELLEN).filter((q) => verbindungen[q].connected);
   const box = $('#abgleich-text');
   box.textContent = '';
@@ -243,7 +244,8 @@ const farbgruppe = (sport) => (SPORT.some(([s]) => s === sport) ? sport : 'other
 
 /// Leere Seite: wofuer sie da ist und was als Naechstes zu tun ist.
 function nochNichts(wofuer) {
-  const verbunden = Object.keys(QUELLEN).some((q) => verbindungen[q]?.connected);
+  const verbunden = istVerbunden();
+  if (ohneUhrAktiv()) return el('div', { className: 'karte leerseite' }, el('p', {}, wofuer), el('p', {}, 'Trag nach dem Training ein, was du gemacht hast. Sportart, Tag und Dauer genügen.'), eintragenKnopf(''));
   return el('div', { className: 'karte leerseite' }, el('p', {}, wofuer),
     el('p', {}, laufend.size ? 'Deine Trainings werden gerade geladen. Beim ersten Mal dauert das einige Minuten.' : verbunden ? 'Bisher ist noch keine Einheit geladen. Klicke im Menü auf „Neue Daten holen“.' : 'Dafür braucht Sportpult zuerst deine Trainings.'),
     laufend.size || verbunden ? null : el('a', { className: 'knopf', href: '#verbindungen' }, 'Garmin oder Concept2 verbinden'));
@@ -298,7 +300,7 @@ function aktivitaetZeile(a) {
   return el('a', { className: 'aktivitaet', href: '#aktivitaet/' + a.id },
     sportzeichen(a.sport_type),
     el('span', { className: 'wer' }, el('strong', {}, name ? a.name : a.sport_name, a.wettkampf ? symbol('flagge', 'rennen') : null, a.wettkampf ? el('span', { className: 'nur-vorlesen' }, ' (Wettkampf)') : null),
-      el('small', {}, (name ? a.sport_name + ', ' : '') + new Date(a.start_time).toLocaleString('de-DE', { weekday: 'short', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }))),
+      el('small', {}, (name ? a.sport_name + ', ' : '') + wannText(a, true))),
     ...spalten(a).map((w) => el('span', { className: 'wert' }, ...(w ? [el('b', {}, String(w[0])), el('small', {}, ' ' + w[1])] : []))));
 }
 
@@ -320,8 +322,8 @@ async function ladeDoppelte() {
   box.hidden = !paare.length;
   if (!paare.length) return;
   box.append(el('h2', {}, 'Vielleicht doppelt'),
-    el('p', { className: 'hinweis' }, 'Diese Einheiten sehen gleich aus, haben aber eine andere Uhrzeit. Bis du entscheidest, zählen beide.'));
-  const zeile = (a) => el('li', {}, `${QUELLEN[a.source] ?? a.source}: ${a.sport_name}, ${datumLang(a.start_time)}, ${werte(a).join(', ')}`);
+    el('p', { className: 'hinweis' }, 'Das könnte jeweils dieselbe Einheit sein. Bis du entscheidest, zählen beide.'));
+  const zeile = (a) => el('li', {}, `${a.source === 'manual' ? 'Selbst eingetragen' : QUELLEN[a.source] ?? a.source}: ${a.sport_name}, ${wannText(a)}, ${werte(a).join(', ')}`);
   for (const p of paare) {
     const antwort = (text, klasse, action, meldung) => {
       const b = el('button', { className: klasse }, text);
@@ -605,6 +607,7 @@ window.addEventListener('DOMContentLoaded', async () => {
   for (const a of document.querySelectorAll('[data-symbol]')) a.prepend(symbol(a.dataset.symbol));
   for (const b of document.querySelectorAll('[data-schliessen]')) b.onclick = () => b.closest('dialog').close();
   verdrahteKalender();
+  verdrahteEintragen();
   verdrahteKlapp();
   tue(null, verdrahteVersion);
   const designKnopf = () => {

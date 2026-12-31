@@ -121,7 +121,7 @@ function zeigeOffeneWoche() {
       el('p', {}, 'Das ist in Ordnung. So passt der Rest der Woche gut zusammen:'),
       el('ul', { className: 'termine' }, ...offen.map((o) => el('li', {}, sportzeichen(o.sport), el('span', {}, el('b', {}, o.titel), ` vom ${tagName(o.datum)} `, el('b', {}, o.auf ? `auf ${o.auf === tagText(new Date()) ? 'heute' : tagName(o.auf)} verschieben` : 'ausfallen lassen'), el('small', {}, o.grund))))),
       el('div', { className: 'zeile links' }, planKnopf('So übernehmen', alle), planKnopf('Nichts ändern', lassen, 'leise')),
-      el('p', { className: 'hinweis' }, 'Du hast doch trainiert? Klick unten auf die Einheit und wähle die passende Aktivität.'));
+      el('p', { className: 'hinweis' }, 'Du hast doch trainiert? Klick unten auf die Einheit und dann auf „Erledigt“, oder wähle dort die passende Aktivität.'));
   }
   if (fragen) {
     teile.push(el('h2', {}, 'Du trainierst zurzeit anders als geplant'),

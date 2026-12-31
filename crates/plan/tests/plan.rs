@@ -84,6 +84,27 @@ fn auftrag_enthaelt_rahmen_aber_keine_strava_daten() {
     assert!(!t.contains("Schwimmen") && !t.contains("77.0"));
 }
 
+#[test]
+fn auftrag_kennt_empfinden_und_training_ohne_uhr() {
+    let conn = db::open_in_memory().unwrap();
+    ziel(&conn);
+    assert!(!auftrag::bauen(&conn, heute(), Art::Neu).unwrap().text.contains("ohne Uhr"));
+    profil::ohne_uhr_setzen(&conn, true).unwrap();
+    einheit(&conn, "2026-06-09T10:00:00Z", "running", None, "manual", 5.0);
+    conn.execute_batch(
+        "INSERT INTO aktivitaet_eigen (activity_id, empfinden) VALUES (1, 'hart');
+         INSERT INTO planned_workouts (planned_at, sport_type, title, duration_s, activity_id, zuordnung) VALUES ('2026-06-09', 'running', 'Testrunde', 3600, 1, 'fest');",
+    )
+    .unwrap();
+    let a = auftrag::bauen(&conn, heute(), Art::Neu).unwrap();
+    for teil in ["trainiert ohne Uhr", "5.0 km, selbst eingetragen, war zu hart", "Testrunde (Laufen), 1:00 h -> gemacht, 1:00 h, 5 km, war zu hart"] {
+        assert!(a.text.contains(teil), "fehlt: {teil}\n{}", a.text);
+    }
+    assert!(a.regeln.contains("war zu hart"));
+    profil::ohne_uhr_setzen(&conn, false).unwrap();
+    assert!(!profil::ohne_uhr(&conn).unwrap());
+}
+
 fn client(mock: &MockHttpClient) -> Client {
     Client::builder()
         .api_key("test-key")

@@ -201,7 +201,8 @@ pub fn ansicht(conn: &Connection, id: i64, datei: Option<&Verlauf>, jetzt: DateT
                 (SELECT group_concat(DISTINCT l.source) FROM activity_source_link l WHERE l.activity_id = a.id),
                 e.split_500m_s, e.avg_power_w, e.stroke_rate_avg, e.drag_factor, e.stroke_count,
                 EXISTS (SELECT 1 FROM activity_source_link l JOIN original_file o ON o.source = l.source AND o.external_id = l.external_id
-                         WHERE l.activity_id = a.id AND o.path IS NOT NULL)
+                         WHERE l.activity_id = a.id AND o.path IS NOT NULL),
+                a.ohne_uhrzeit
          FROM activity a LEFT JOIN erg_detail e ON e.activity_id = a.id WHERE a.id = ?1",
         [id],
         |r| {
@@ -210,7 +211,7 @@ pub fn ansicht(conn: &Connection, id: i64, datei: Option<&Verlauf>, jetzt: DateT
                 "quelle": r.get::<_, String>(3)?, "quellen": r.get::<_, Option<String>>(4)?,
                 "erg": {"split_s": r.get::<_, Option<f64>>(5)?, "watt": r.get::<_, Option<f64>>(6)?, "schlagzahl": r.get::<_, Option<f64>>(7)?,
                         "drag": r.get::<_, Option<f64>>(8)?, "zuege": r.get::<_, Option<i64>>(9)?},
-                "hat_datei": r.get::<_, bool>(10)?,
+                "hat_datei": r.get::<_, bool>(10)?, "ohne_uhrzeit": r.get::<_, bool>(11)?,
             }))
         },
     )?;

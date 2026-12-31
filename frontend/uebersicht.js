@@ -18,7 +18,7 @@ async function ladeUebersicht() {
   // Bei freier Wahl gibt es kein "heute dran", sondern was diese Woche noch offen ist.
   if (profil.freie_tage) zeigeHeute([], offen, termine, hatPlan, true);
   else zeigeHeute(geplant.filter((p) => p.datum === heute), offen.filter((p) => p.datum > heute), termine, hatPlan, false);
-  $('#uebersicht-raster').hidden = !letzte.length && !ziele.length && !hatPlan;
+  $('#uebersicht-raster').hidden = !letzte.length && !ziele.length && !hatPlan && !ohneUhrAktiv();
   // Die Seite steht, die Rechnungen kommen nach.
   const [a, stand] = await Promise.all([letzte.length ? invoke('activity_detail', { id: letzte[0].id }) : null, letzte.length ? invoke('analysis_overview') : null]);
   zeigeTendenz(stand);
@@ -54,14 +54,18 @@ function zeigeHeute(heute, kommend, termine, hatPlan, frei) {
       const e = x.einheit || {}, fertig = x.status === 'done';
       const auf = el('button', { type: 'button', className: fertig ? 'leise' : '', 'aria-label': `${x.titel} ansehen` }, fertig ? 'Plan und Ergebnis ansehen' : 'So läuft die Einheit ab');
       auf.onclick = () => oeffnen(x);
+      const haken = !fertig && ohneUhrAktiv() ? el('button', { type: 'button', 'aria-label': `${x.titel} ist erledigt` }, 'Erledigt') : null;
+      if (haken) { haken.onclick = () => hakeAb(x); auf.className = 'leise'; }
       return el('div', { className: 'heute-einheit' }, el('div', { className: 'kopf' }, sportzeichen(x.sport), el('div', {}, el('h3', {}, x.titel), el('p', { className: 'hinweis' }, umfang(x), umfang(x) && e.intensitaet ? ' · ' : '', stufe(e.intensitaet)))),
-        fertig ? el('p', { className: 'bestaetigt' }, symbol('haken'), 'Geschafft', ist(x) && ist(x).datum !== x.datum ? ` am ${tagName(ist(x).datum)}` : '') : null, x.kurz || e.zweck ? el('p', {}, x.kurz || e.zweck) : null, e.aufbau?.length ? aufbauBild(e.aufbau) : null, auf);
+        fertig ? el('p', { className: 'bestaetigt' }, symbol('haken'), 'Geschafft', ist(x) && ist(x).datum !== x.datum ? ` am ${tagName(ist(x).datum)}` : '') : null, x.kurz || e.zweck ? el('p', {}, x.kurz || e.zweck) : null, e.aufbau?.length ? aufbauBild(e.aufbau) : null, el('div', { className: 'zeile links' }, haken, auf));
     }));
   } else {
     const n = kommend[0];
     box.replaceChildren(titel, el('p', {}, !hatPlan && !n ? 'Für heute ist nichts geplant. Mit einem Plan steht hier jeden Tag, was dran ist.' : frei && n ? (n.datum <= sonntag ? 'Such dir eine Einheit aus dieser Woche aus, oder mach, worauf du Lust hast. Beides zählt.' : 'Diese Woche ist alles geschafft. Erhol dich gut.') : n ? 'Heute ist kein Training geplant. Erhol dich gut.' : 'Heute steht nichts im Kalender.'),
       ...(hatPlan || n ? [] : [el('a', { href: '#plan' }, 'Plan erstellen')]));
   }
+  // Mit Uhr kommt das Training von selbst, ohne sie traegt man es hier ein.
+  if (ohneUhrAktiv()) box.append(el('p', { className: 'eintragen-zeile' }, eintragenKnopf(heute.length || kommend.length || hatPlan ? 'leise' : '')));
   const naechste = kommend.slice(0, frei ? Math.max(3, Math.min(5, kommend.filter((x) => x.datum <= sonntag).length)) : 3);
   $('#naechste').hidden = !naechste.length && !hatPlan;
   const zeile = (x) => {
@@ -86,7 +90,7 @@ function zeigeLetzte(a) {
   $('#letzte').append(el('article', { className: 'letztekarte' }, kopfbild(a, a.id, [
     el('p', { className: 'art' }, sportzeichen(a.sport_type), `Letzte Einheit: ${a.art}`),
     el('h2', { className: 'titel' }, el('a', { href: '#aktivitaet/' + a.id }, hatName(a) ? a.name : a.art)),
-    el('p', { className: 'wann' }, datumLang(a.start_time)), messwerte(hauptwerte(a).slice(0, 4))]),
+    el('p', { className: 'wann' }, wannText(a)), messwerte(hauptwerte(a).slice(0, 4))]),
   el('div', { className: 'fazit' }, ...(fazit.length ? fazit.map(([p, zeichen, klasse, wort]) => el('p', {}, symbol(zeichen, klasse), el('span', {}, el('b', {}, wort), typeof p === 'string' ? p : p.text)))
     : [el('p', { className: 'hinweis' }, 'Für eine Bewertung fehlen noch ähnliche Einheiten oder ein Ziel.')]), el('p', {}, el('a', { href: '#aktivitaet/' + a.id }, 'Ganze Auswertung ansehen')))));
 }
@@ -124,6 +128,8 @@ function zeigeTendenz(stand) {
   // Die Uebung, an der man die Aussage am besten sieht.
   const seite = stand.kraft.tendenz === 'sinkt' ? -1 : 1;
   const u = stand.kraft.uebungen.filter((x) => x.neu != null).sort((x, y) => seite * (y.veraenderung - x.veraenderung))[0];
+  // Ohne Uhr fehlen dafuer die Messwerte, die leere Karte hilft dann niemandem.
+  if (ohneUhrAktiv() && !v?.tendenz && !stand.kraft.tendenz) return ($('#tendenz').hidden = true);
   const text = (thema) => stand.aussagen.find((x) => x.thema === thema)?.text;
   $('#tendenz-inhalt').replaceChildren(
     teil('Ausdauer', v?.tendenz, v && `${tempoKm(v.neu)} bei gleichem Puls, davor ${tempoKm(v.alt)}`, minikurve(a?.punkte || [], v, 'running', true), text('Ausdauer') || 'Dafür braucht Sportpult ruhige Läufe mit Puls.'),
@@ -135,7 +141,7 @@ function zeigeTendenz(stand) {
 /// Knopf. Garmin oder Concept2 genuegt, nicht jeder hat beides.
 function zeigeSchritte(ziele, hatPlan, hatDaten) {
   const schritte = [
-    [hatDaten || Object.keys(QUELLEN).some((q) => verbindungen[q]?.connected), '#verbindungen', 'Garmin oder Concept2 verbinden', 'Sportpult holt dann deine Trainings der letzten Jahre.'],
+    ohneUhrAktiv() ? [true, '', 'Training ohne Uhr', ''] : [hatDaten || istVerbunden(), '#verbindungen', 'Garmin oder Concept2 verbinden', 'Sportpult holt dann deine Trainings der letzten Jahre.'],
     [ziele.some((z) => z.status === 'active'), '#ziele', 'Ziel eintragen', 'Zum Beispiel ein Lauf mit Termin oder einfach „kräftiger werden“. Dazu, wie viel Zeit du hast.'],
     [hatPlan, '#plan', 'Trainingsplan erstellen', 'Er richtet sich nach deinem Ziel, deiner Zeit und deinem bisherigen Training.'],
   ];
@@ -149,9 +155,19 @@ function zeigeSchritte(ziele, hatPlan, hatDaten) {
     ...(hatDaten ? [] : [el('p', {}, 'Sportpult sammelt deine Trainings, erklärt dir, was gut lief und was besser geht, und hilft dir mit einem Trainingsplan. In drei Schritten geht es los.')]),
     el('ol', { className: 'schritte' }, ...schritte.map(([fertig, ziel, name, text], i) => el('li', { className: fertig ? 'fertig' : i === dran ? 'dran' : '' },
       el('div', {}, el('b', {}, name), fertig ? el('span', { className: 'erledigt' }, symbol('haken'), 'Erledigt') : el('small', {}, text)),
-      fertig ? null : el('a', { href: ziel, className: i === dran ? 'knopf' : '', 'aria-label': `${name}: los geht’s` }, i === dran ? 'Los geht’s' : 'Öffnen')))),
+      fertig ? null : el('div', { className: 'zeile links' }, i === 0 ? ohneUhrKnopf() : null, el('a', { href: ziel, className: i === dran ? 'knopf' : '', 'aria-label': `${name}: los geht’s` }, i === dran ? 'Los geht’s' : 'Öffnen'))))),
     ...(laufend.size ? [el('p', { className: 'hinweis' }, 'Deine Trainings werden gerade geladen. Beim ersten Mal dauert das einige Minuten.')] : []),
   );
+}
+
+function ohneUhrKnopf() {
+  const b = el('button', { type: 'button', className: 'leise' }, 'Ich trainiere ohne Uhr');
+  b.onclick = () => tue(b, async () => {
+    await setzeOhneUhr(true);
+    await ladeUebersicht();
+    melde('Alles klar, du trägst deine Trainings selbst ein. Ändern kannst du das unter „Einstellungen“.');
+  });
+  return b;
 }
 
 const ohneVorspann = (zielzeile) => zielzeile.replace(/^Deine Ziele: /, '');
@@ -175,8 +191,10 @@ function zeigeDieseWoche(termine, geplant, profil, sonntag) {
   const summe = (l, f) => l.reduce((s, x) => s + (x[f] || 0), 0);
   const p = geplant.filter((x) => x.datum <= sonntag), ist = summe(termine.done.filter((x) => x.datum <= sonntag), 'zeit_s');
   const soll = summe(p, 'dauer_s'), fertig = p.filter((x) => x.status === 'done').length;
-  $('#diese-woche').replaceChildren(
-    el('strong', {}, p.length ? `${fertig} von ${p.length}` : ist ? dauer(ist) : '0 h'),
-    el('p', { className: 'hinweis' }, p.length ? `Einheiten geschafft, ${ist ? dauer(ist) : '0 h'}${soll ? ` von ${dauer(soll)}` : ''} trainiert` : stundenText(profil) ? `trainiert, dein Rahmen: ${stundenText(profil)}` : 'trainiert'),
-    p.length ? el('progress', { max: p.length, value: fertig, 'aria-label': 'Geschaffte Einheiten diese Woche' }) : '');
+  const woche = termine.done.filter((x) => x.datum <= sonntag).length, ziel = profil.einheiten;
+  // Ein Plan geht vor, ohne ihn zaehlen die Einheiten pro Woche aus dem Rahmen.
+  if (p.length) return $('#diese-woche').replaceChildren(...wochenziel(fertig, p.length, ist, soll));
+  if (ziel) return $('#diese-woche').replaceChildren(...wochenziel(woche, ziel, ist));
+  $('#diese-woche').replaceChildren(el('strong', {}, ist ? dauer(ist) : '0 h'),
+    el('p', { className: 'hinweis' }, stundenText(profil) ? `trainiert, dein Rahmen: ${stundenText(profil)}` : 'trainiert'), wochenzielWahl(profil));
 }

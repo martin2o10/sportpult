@@ -22,7 +22,7 @@ function hauptwerte(a) {
     running: [strecke, zeit, m ? [uhrzeit(t / (m / 1000)), 'pro km'] : null, hm],
     cycling: [strecke, zeit, m ? [zahl((m / t) * 3.6, 1), 'km/h'] : null, hm],
     rowing: [strecke, zeit, e.split_s || m ? [uhrzeit(e.split_s || (t / m) * 500), 'pro 500 m'] : null, e.schlagzahl ? [zahl(e.schlagzahl), 'Schläge/min'] : null, e.watt ? [zahl(e.watt), 'Watt'] : null],
-    strength: [zeit, [a.uebungen.length, a.uebungen.length === 1 ? 'Übung' : 'Übungen'], [a.uebungen.reduce((s, u) => s + u.saetze.length, 0), 'Sätze'],
+    strength: [zeit, ...(a.uebungen.length ? [[a.uebungen.length, a.uebungen.length === 1 ? 'Übung' : 'Übungen'], [a.uebungen.reduce((s, u) => s + u.saetze.length, 0), 'Sätze']] : []),
       ((v) => (v ? [zahl(v), 'kg bewegt'] : null))(a.uebungen.reduce((s, u) => s + u.volumen_kg, 0))],
   };
   return [...(je[a.sport_type] || [strecke, zeit, hm]), a.puls ? [zahl(a.puls), 'Puls im Schnitt'] : null, a.kcal ? [zahl(a.kcal), 'kcal'] : null].filter(Boolean);
@@ -45,6 +45,7 @@ async function ladeAktivitaet(id) {
   document.title = titel + ' – Sportpult';
   const teilKnopf = el('button', { className: 'leise' }, 'Bild teilen');
   teilKnopf.onclick = () => tue(teilKnopf, async () => teileAktivitaet((await invoke('activities_list', { filter: { id, limit: 1 } })).items[0]));
+  const selbst = a.quelle === 'manual';
   const quellen = (a.quellen || a.quelle).split(',').map((q) => ({ garmin: 'Garmin', concept2: 'Concept2', strava: 'Strava' })[q] || q);
 
   const links = [], rechts = [];
@@ -55,10 +56,10 @@ async function ladeAktivitaet(id) {
     kopfbild(a, a.id, [
       el('p', { className: 'art' }, sportzeichen(a.sport_type), a.art, a.eigen.wettkampf ? el('span', { className: 'schild' }, symbol('flagge'), 'Wettkampf') : null),
       el('h1', { tabIndex: -1 }, titel),
-      el('p', { className: 'wann' }, `${datumLang(a.start_time)}, aufgezeichnet mit ${quellen.join(' und ')}`),
+      el('p', { className: 'wann' }, `${wannText(a)}, ${selbst ? 'selbst eingetragen' : `aufgezeichnet mit ${quellen.join(' und ')}`}`),
       a.eigen.wettkampf && a.eigen.offiziell_s ? el('p', { className: 'wann' }, `Offiziell: ${[a.eigen.offiziell_m ? km(a.eigen.offiziell_m) : '', uhrzeit(a.eigen.offiziell_s)].filter(Boolean).join(' in ')}`) : null,
       messwerte(hauptwerte(a))].filter(Boolean)),
-    el('div', { className: 'zeile links knopfreihe' }, teilKnopf),
+    el('div', { className: 'zeile links knopfreihe' }, ...eigeneKnoepfe(a), teilKnopf),
     el('div', { className: 'zweispaltig' }, el('div', {}, ...links.filter(Boolean)), el('div', {}, ...rechts.filter(Boolean))),
   );
 }
@@ -264,9 +265,11 @@ function eigenKarte(a) {
     el('p', { className: 'hinweis breit' }, 'Die offiziellen Werte zählen für deine Bestleistungen, auch wenn die Uhr etwas anderes gemessen hat.'),
     el('label', { htmlFor: 'e-km' }, 'Strecke in km'), strecke, el('label', { htmlFor: 'e-zeit' }, 'Offizielle Zeit'), zeit, el('label', { htmlFor: 'e-ziel' }, 'Gehört zum Ziel'), ziel);
   rennen.onchange = () => (offiziell.hidden = !rennen.checked);
-  f.append(el('h2', {}, 'Deine Angaben'),
+  // Wer selbst eintraegt, hat schon gesagt, wie es war: eine Frage genuegt.
+  const wieWar = a.quelle === 'manual' || o.empfinden ? el('fieldset', { className: 'wahl' }, el('legend', {}, 'Wie war es?'), ...empfindenWahl('e-empfinden', o.empfinden)) : null;
+  f.append(el('h2', {}, 'Deine Angaben'), ...[wieWar, ...(a.quelle === 'manual' ? [] : [
     el('fieldset', { className: 'wahl' }, el('legend', {}, 'Wie hast du dich gefühlt?'), ...radios),
-    el('label', { htmlFor: 'e-rpe' }, 'Wie anstrengend war es?'), rpe, begriffe(['anstrengung']),
+    el('label', { htmlFor: 'e-rpe' }, 'Wie anstrengend war es?'), rpe, begriffe(['anstrengung'])])].filter(Boolean),
     el('label', { htmlFor: 'e-notiz' }, 'Notiz'), notiz);
   if (['running', 'cycling', 'rowing', 'sup', 'swimming', 'hiking'].includes(a.sport_type)) f.append(el('label', { className: 'haken-zeile' }, rennen, ' Das war ein Wettkampf'), offiziell);
   f.append(el('button', { type: 'submit' }, 'Angaben speichern'), el('p', { className: 'hinweis' }, 'Deine Angaben fließen ein, wenn du deinen Plan das nächste Mal erstellst oder anpasst.'));
@@ -275,7 +278,8 @@ function eigenKarte(a) {
     tue(ev.submitter, async () => {
       const an = rennen.checked;
       await invoke('activity_own_save', { id: a.id, own: {
-        gefuehl: Number(f.querySelector('[name=gefuehl]:checked')?.value) || null, anstrengung: Number(rpe.value) || null, notiz: notiz.value.trim() || null, wettkampf: an,
+        gefuehl: Number(f.querySelector('[name=gefuehl]:checked')?.value) || null, anstrengung: Number(rpe.value) || null,
+        empfinden: f.querySelector('[name=e-empfinden]:checked')?.value || o.empfinden || null, notiz: notiz.value.trim() || null, wettkampf: an,
         offiziell_m: an && strecke.value ? Number(strecke.value) * 1000 : null, offiziell_s: an ? sekundenAus(zeit.value) : null, goal_id: an ? Number(ziel.value) || null : null } });
       await ladeAktivitaet(a.id);
       melde('Angaben gespeichert.');

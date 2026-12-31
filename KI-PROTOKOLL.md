@@ -194,8 +194,15 @@ Dieses Protokoll ist die zentrale Uebergabe-Stelle fuer alle KI-Sessions, die an
 - Behoben: Ein Zieltitel mit Punkt am Ende ergab einen kaputten Satz.
 - Unter Linux in der laufenden App geprueft, hell und dunkel, mit vielen, wenigen Daten und ohne Ziel.
 
+### 2026-12-31, 14:05 UTC (Claude Code)
+- Sportpult ohne Uhr nutzbar (von Martin freigegeben), Branch feature/ohne-uhr, Version 0.8.0. Neu: "Ich trainiere ohne Uhr" beim ersten Start, "Aktivitaet eintragen" mit Aendern und Loeschen, geplante Einheiten abhaken mit "leicht, passend, zu hart", Wochenziel auch ohne Plan.
+- Migration 0014: aktivitaet_eigen.empfinden und activity.ohne_uhrzeit. Aufbau und Regeln: docs/entwicklung.md, Abschnitt "Training ohne Uhr".
+- Selbst Eingetragenes laeuft beim Zusammenfuehren in einem eigenen letzten Schritt, die Regeln fuer Garmin, Concept2 und Strava untereinander sind unveraendert. Zwei Tests in merge.rs benutzten "manual" als beliebige Quelle, sie nehmen jetzt andere Namen.
+- Unter Linux in der laufenden App geprueft, hell und dunkel, leer und mit erfundenen Garmin-Daten. Unter Windows nicht ausprobiert.
+- Nicht enthalten, nicht freigegeben: gefuehrte Einheiten, Tagescheck, gemeinsame Einheiten.
+
 ### 2026-12-31, 14:40 UTC (Claude Code)
-- "Mein Plan" verstaendlicher und freier (Martins Wunsch), Branch feature/plan-flexibel, Version 0.8.0, keine Migration.
+- "Mein Plan" verstaendlicher und freier (Martins Wunsch), Branch feature/plan-flexibel, Version 0.9.0, keine Migration.
 - Kuerzel wie "Kraft A" bekommen beim Lesen einen sprechenden Titel (crates/plan/src/klartext.rs), auch in schon gespeicherten Plaenen. Uebungen und Trainingsabschnitte kommen notfalls aus dem Plantext. Gespeichertes bleibt unveraendert, der alte Name steht in den Einzelheiten.
 - Karte "Trainingsabschnitt": was gerade dran ist und was danach kommt. Neue Felder "ausdauer" und "kraft" je Phase im Format der KI.
 - Eigenes Training zaehlt voll. paaren() ordnet jetzt innerhalb der ganzen Woche zu, ruhige Ausdauer auch ueber Sportarten hinweg. Was offen bleibt, bekommt einen Vorschlag (crates/plan/src/woche.rs); nichts aendert sich ohne Klick.
