@@ -98,6 +98,10 @@ speichern JSON als Text.
 
 ## Versionen veroeffentlichen
 
-Der Job `update-bereitstellen` legt nach jedem Merge auf main mit neuer Versionsnummer ein oeffentliches Release an,
-sobald der Signaturschluessel hinterlegt ist (`TAURI_SIGNING_PRIVATE_KEY`, `SPORTPULT_UPDATE_PUBKEY`). Ohne
-Schluessel veroeffentlicht er nichts.
+Der Job `update-bereitstellen` legt nach jedem Merge auf main mit neuer Versionsnummer (`src-tauri/tauri.conf.json`)
+ein oeffentliches Release an. Die App fragt dort auf Knopfdruck nach `latest.json`.
+
+- Auf GitHub hinterlegt: die Secrets `TAURI_SIGNING_PRIVATE_KEY` und `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` sowie die
+  Variable `SPORTPULT_UPDATE_PUBKEY`. Ohne sie entsteht ein Installer ohne Updates und kein Release.
+- `werkzeuge/signatur_pruefen.mjs` bricht vor dem Release ab, wenn die Schluessel nicht zusammengehoeren.
+- Der Schluessel darf nicht wechseln: Installierte Apps nehmen nur Updates an, die zu ihrem Schluessel passen.
