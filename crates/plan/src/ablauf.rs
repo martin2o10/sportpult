@@ -11,7 +11,7 @@ use crate::feedback::{self, Art, Offen};
 use crate::kalender::{self, Aenderung};
 use crate::struktur::{self, Einheit, Plan};
 use crate::wochen::montag;
-use crate::{fassungen, profil, pruefen, PlanFehler};
+use crate::{fassungen, klartext, profil, pruefen, woche, PlanFehler};
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 pub struct Ergebnis {
@@ -154,6 +154,12 @@ pub fn stand(conn: &Connection, heute: NaiveDate) -> Result<Value, PlanFehler> {
     let plan = aktuell.and_then(|f| f.plan());
     let letzter = auftrag::letzter_plantag(conn)?;
     let (kommend, _) = kalender::zeitraum(conn, heute, heute + Duration::days(120))?;
+    // Ein Textplan hat keine Phasen als Daten, oft aber im Text.
+    let mut abschnitte = plan.as_ref().map(|p| p.phasen.clone()).unwrap_or_default();
+    if let Some(f) = aktuell.filter(|f| abschnitte.is_empty() && !struktur::im_format(&f.content)) {
+        abschnitte = klartext::phasen(&f.content, erstellt(&f.created_at).unwrap_or(heute));
+    }
+    klartext::kraft_nachtragen(&mut abschnitte, &kommend, heute);
     let (_, gelaufen) = kalender::zeitraum(conn, heute - Duration::days(30), heute)?;
     // Bis 0.6.0 landete eine Antwort der KI unter "Eigenen Plan einfuegen" als blosser Text.
     let ist_antwort = plan.is_none() && aktuell.is_some_and(|f| struktur::im_format(&f.content));
@@ -169,6 +175,8 @@ pub fn stand(conn: &Connection, heute: NaiveDate) -> Result<Value, PlanFehler> {
                 "kurzfassung": p.kurzfassung, "annahmen": p.annahmen, "aenderungen": p.aenderungen, "phasen": p.phasen, "wochen": p.wochen, "anpassen_wenn": p.anpassen_wenn,
             })),
         })),
+        "abschnitte": abschnitte,
+        "woche": woche::stand(conn, heute)?,
         "aus_text": aus_text,
         "ist_antwort": ist_antwort,
         "letzter_tag": letzter,

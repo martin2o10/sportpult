@@ -11,8 +11,13 @@ async function ladeUebersicht() {
   zeigeSchritte(ziele, hatPlan, letzte.length > 0);
   zeigeOffenenSchritt();
   zeigeCountdown(ziele);
+  const abschnitt = laufenderAbschnitt(plan.abschnitte);
+  if (abschnitt?.bis >= heute) $('#countdown').append(el('p', {}, abschnitt.von > heute ? 'Als Nächstes: ' : 'Jetzt: ', el('b', {}, abschnitt.name)));
   zeigeDieseWoche(termine, geplant, profil, tagText(plusTage(montag, 6)));
-  zeigeHeute(geplant.filter((p) => p.datum === heute), geplant.filter((p) => p.datum > heute && p.status === 'planned'), termine, hatPlan);
+  const offen = geplant.filter((p) => p.status === 'planned');
+  // Bei freier Wahl gibt es kein "heute dran", sondern was diese Woche noch offen ist.
+  if (profil.freie_tage) zeigeHeute([], offen, termine, hatPlan, true);
+  else zeigeHeute(geplant.filter((p) => p.datum === heute), offen.filter((p) => p.datum > heute), termine, hatPlan, false);
   $('#uebersicht-raster').hidden = !letzte.length && !ziele.length && !hatPlan && !ohneUhrAktiv();
   // Die Seite steht, die Rechnungen kommen nach.
   const [a, stand] = await Promise.all([letzte.length ? invoke('activity_detail', { id: letzte[0].id }) : null, letzte.length ? invoke('analysis_overview') : null]);
@@ -38,7 +43,8 @@ function zeigeOffenenSchritt() {
     el('div', { className: 'zeile links' }, el('a', { href: '#plan', className: 'knopf' }, o.knopf), weg));
 }
 
-function zeigeHeute(heute, kommend, termine, hatPlan) {
+function zeigeHeute(heute, kommend, termine, hatPlan, frei) {
+  const sonntag = tagText(plusTage(montagVon(new Date()), 6));
   const box = $('#heute');
   const ist = (x) => termine.done.find((d) => d.id === x.activity_id);
   const oeffnen = (x) => zeigeEinheit(x, ist(x));
@@ -51,20 +57,20 @@ function zeigeHeute(heute, kommend, termine, hatPlan) {
       const haken = !fertig && ohneUhrAktiv() ? el('button', { type: 'button', 'aria-label': `${x.titel} ist erledigt` }, 'Erledigt') : null;
       if (haken) { haken.onclick = () => hakeAb(x); auf.className = 'leise'; }
       return el('div', { className: 'heute-einheit' }, el('div', { className: 'kopf' }, sportzeichen(x.sport), el('div', {}, el('h3', {}, x.titel), el('p', { className: 'hinweis' }, umfang(x), umfang(x) && e.intensitaet ? ' · ' : '', stufe(e.intensitaet)))),
-        fertig ? el('p', { className: 'bestaetigt' }, symbol('haken'), 'Geschafft', ist(x) && ist(x).datum !== x.datum ? ` am ${tagName(ist(x).datum)}` : '') : null, e.zweck ? el('p', {}, e.zweck) : null, e.aufbau?.length ? aufbauBild(e.aufbau) : null, el('div', { className: 'zeile links' }, haken, auf));
+        fertig ? el('p', { className: 'bestaetigt' }, symbol('haken'), 'Geschafft', ist(x) && ist(x).datum !== x.datum ? ` am ${tagName(ist(x).datum)}` : '') : null, x.kurz || e.zweck ? el('p', {}, x.kurz || e.zweck) : null, e.aufbau?.length ? aufbauBild(e.aufbau) : null, el('div', { className: 'zeile links' }, haken, auf));
     }));
   } else {
     const n = kommend[0];
-    box.replaceChildren(titel, el('p', {}, !hatPlan && !n ? 'Für heute ist nichts geplant. Mit einem Plan steht hier jeden Tag, was dran ist.' : n ? 'Heute ist kein Training geplant. Erhol dich gut.' : 'Heute steht nichts im Kalender.'),
+    box.replaceChildren(titel, el('p', {}, !hatPlan && !n ? 'Für heute ist nichts geplant. Mit einem Plan steht hier jeden Tag, was dran ist.' : frei && n ? (n.datum <= sonntag ? 'Such dir eine Einheit aus dieser Woche aus, oder mach, worauf du Lust hast. Beides zählt.' : 'Diese Woche ist alles geschafft. Erhol dich gut.') : n ? 'Heute ist kein Training geplant. Erhol dich gut.' : 'Heute steht nichts im Kalender.'),
       ...(hatPlan || n ? [] : [el('a', { href: '#plan' }, 'Plan erstellen')]));
   }
   // Mit Uhr kommt das Training von selbst, ohne sie traegt man es hier ein.
   if (ohneUhrAktiv()) box.append(el('p', { className: 'eintragen-zeile' }, eintragenKnopf(heute.length || kommend.length || hatPlan ? 'leise' : '')));
-  const naechste = kommend.slice(0, 3);
+  const naechste = kommend.slice(0, frei ? Math.max(3, Math.min(5, kommend.filter((x) => x.datum <= sonntag).length)) : 3);
   $('#naechste').hidden = !naechste.length && !hatPlan;
   const zeile = (x) => {
-    const b = el('button', { type: 'button' }, sportzeichen(x.sport), el('span', { className: 'tag' }, el('b', {}, wannKurz(x.datum)), el('small', {}, tagMonat(alsTag(x.datum)))),
-      el('span', {}, el('b', {}, x.titel), el('small', {}, x.einheit?.zweck || SPORTNAME[x.sport] || 'Andere')), el('span', { className: 'menge' }, umfang(x), stufe(x.einheit?.intensitaet)));
+    const b = el('button', { type: 'button' }, sportzeichen(x.sport), el('span', { className: 'tag' }, el('b', {}, frei ? (x.datum <= sonntag ? 'Diese Woche' : 'Später') : wannKurz(x.datum)), frei ? null : el('small', {}, tagMonat(alsTag(x.datum)))),
+      el('span', {}, el('b', {}, x.titel), el('small', {}, x.kurz || x.einheit?.zweck || SPORTNAME[x.sport] || 'Andere')), el('span', { className: 'menge' }, umfang(x), stufe(x.einheit?.intensitaet)));
     b.onclick = () => oeffnen(x);
     return el('li', {}, b);
   };

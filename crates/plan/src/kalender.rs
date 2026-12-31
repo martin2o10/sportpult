@@ -35,6 +35,15 @@ pub struct Eintrag {
     pub plan_datum: Option<NaiveDate>,
     /// "auto", "fest" oder "keine", siehe Migration 0012
     pub zuordnung: String,
+    /// Titel im Plan, falls er nur ein Kuerzel war (klartext.rs).
+    #[serde(skip_deserializing)]
+    pub plan_titel: Option<String>,
+    /// Eine Zeile unter dem Titel, z. B. die wichtigsten Uebungen.
+    #[serde(skip_deserializing)]
+    pub kurz: String,
+    /// Eine andere Ausdauersportart hat diese Einheit ersetzt.
+    #[serde(skip_deserializing)]
+    pub ersatz: bool,
 }
 
 impl Eintrag {
@@ -85,6 +94,8 @@ pub struct Erledigt {
     pub distanz_m: Option<f64>,
     pub puls: Option<i64>,
     pub geplant: bool,
+    /// Zweiter Teil einer geplanten Einheit, z. B. Rudern bei "Kraft und Rudern".
+    pub teil_von: Option<String>,
 }
 
 // --- Plan lesen --------------------------------------------------------------
@@ -421,6 +432,11 @@ pub fn loeschen(conn: &Connection, id: i64) -> Result<(), PlanFehler> {
 
 /// Geplantes und Erledigtes von `von` bis `bis`, beide eingeschlossen.
 pub fn zeitraum(conn: &Connection, von: NaiveDate, bis: NaiveDate) -> Result<(Vec<Eintrag>, Vec<Erledigt>), PlanFehler> {
+    zeitraum_am(conn, von, bis, Local::now().date_naive())
+}
+
+/// Wie `zeitraum`. `heute` entscheidet, ob ein geplanter Tag schon vorbei ist.
+pub fn zeitraum_am(conn: &Connection, von: NaiveDate, bis: NaiveDate, heute: NaiveDate) -> Result<(Vec<Eintrag>, Vec<Erledigt>), PlanFehler> {
     let mut geplant: Vec<Eintrag> = conn
         .prepare(
             "SELECT id, substr(planned_at, 1, 10), sport_type, COALESCE(title, ''), description, duration_s, distance_m, status, herkunft,
@@ -442,6 +458,7 @@ pub fn zeitraum(conn: &Connection, von: NaiveDate, bis: NaiveDate) -> Result<(Ve
                 plan_datum: r.get::<_, Option<String>>(10)?.and_then(|d| d.parse().ok()),
                 zuordnung: r.get(11)?,
                 activity_id: r.get(12)?,
+                ..Default::default()
             })
         })?
         .collect::<Result<_, _>>()?;
@@ -462,6 +479,7 @@ pub fn zeitraum(conn: &Connection, von: NaiveDate, bis: NaiveDate) -> Result<(Ve
                     distanz_m: r.get(5)?,
                     puls: r.get(6)?,
                     geplant: false,
+                    teil_von: None,
                 },
             ))
         })?
@@ -472,13 +490,20 @@ pub fn zeitraum(conn: &Connection, von: NaiveDate, bis: NaiveDate) -> Result<(Ve
             (e.datum >= von && e.datum <= bis).then_some(e)
         })
         .collect();
-    paaren(&mut geplant, &mut erledigt);
+    paaren(&mut geplant, &mut erledigt, crate::profil::laden(conn)?.freie_tage, heute);
+    crate::klartext::ergaenzen(&mut geplant, || crate::fassungen::aktuelle(conn).ok().flatten().map(|f| f.content));
     Ok((geplant, erledigt))
 }
 
-/// Ordnet Aufgezeichnetes dem Geplanten zu: erst was der Nutzer festgelegt
-/// hat, dann derselbe Tag, dann bis zu zwei Tage daneben in derselben Woche.
-fn paaren(geplant: &mut [Eintrag], erledigt: &mut [Erledigt]) {
+/// Diese Sportarten trainieren die Ausdauer und koennen einander ersetzen.
+fn ausdauer(sport: &str) -> bool {
+    matches!(sport, "running" | "cycling" | "rowing" | "swimming" | "hiking" | "sup")
+}
+
+/// Ordnet Aufgezeichnetes dem Geplanten zu, von sicher nach ungefaehr: was der
+/// Nutzer festgelegt hat, derselbe Tag, ein anderer Tag derselben Woche, und
+/// zuletzt eine andere Ausdauersportart. Was uebrig bleibt, ist eigenes Training.
+fn paaren(geplant: &mut [Eintrag], erledigt: &mut [Erledigt], freie_tage: bool, heute: NaiveDate) {
     for g in geplant.iter_mut() {
         let fest = g.activity_id.take().filter(|_| g.zuordnung == "fest");
         if let Some(id) = fest {
@@ -487,27 +512,48 @@ fn paaren(geplant: &mut [Eintrag], erledigt: &mut [Erledigt]) {
             g.status = "done".into();
             if let Some(e) = erledigt.iter_mut().find(|e| e.id == id) {
                 e.geplant = true;
+                g.ersatz = e.sport != g.sport;
             }
         }
     }
-    for abstand in 0..=2 {
+    let mut runde = |passt: &dyn Fn(&Eintrag, &Erledigt, i64, Option<f64>) -> bool| {
         for g in geplant.iter_mut().filter(|g| g.status != "skipped" && g.zuordnung != "keine" && g.activity_id.is_none()) {
             let soll = g.dauer_s;
-            let passt = |e: &Erledigt| {
-                !e.geplant
-                    && e.sport == g.sport
-                    && (e.datum - g.datum).num_days().abs() == abstand
-                    // An einem anderen Tag muss auch die Dauer ungefaehr stimmen.
-                    && (abstand == 0 || (montag(e.datum) == montag(g.datum) && soll.is_some_and(|s| (0.5..=1.5).contains(&(e.zeit_s / s)))))
-            };
             let naechste = erledigt
                 .iter_mut()
-                .filter(|e| passt(e))
+                .filter(|e| !e.geplant && passt(g, e, (e.datum - g.datum).num_days().abs(), soll.map(|s| e.zeit_s / s)))
                 .min_by(|a, b| (a.zeit_s - soll.unwrap_or(0.0)).abs().total_cmp(&(b.zeit_s - soll.unwrap_or(0.0)).abs()));
             if let Some(e) = naechste {
                 e.geplant = true;
                 g.status = "done".into();
                 g.activity_id = Some(e.id);
+                g.ersatz = e.sport != g.sport;
+            }
+        }
+    };
+    let woche = |g: &Eintrag, e: &Erledigt| montag(e.datum) == montag(g.datum);
+    let zwischen = |v: Option<f64>, von: f64, bis: f64| v.is_some_and(|v| (von..=bis).contains(&v));
+    let hart = |g: &Eintrag| g.einheit.as_ref().is_some_and(|x| x.intensitaet == "hart");
+    if freie_tage {
+        // Der Tag ist nur ein Platzhalter, es zaehlt, was am besten passt.
+        runde(&|g, e, _, v| e.sport == g.sport && woche(g, e) && (v.is_none() || zwischen(v, 0.5, 2.0)));
+    } else {
+        for abstand in 0..=6 {
+            // An einem anderen Tag muss auch die Dauer ungefaehr stimmen, und ein
+            // weit entfernter Lauf ersetzt keine harte Einheit.
+            runde(&|g, e, a, v| e.sport == g.sport && a == abstand && (a == 0 || (woche(g, e) && zwischen(v, 0.5, 2.0) && (a <= 2 || !hart(g)))));
+        }
+    }
+    // Rudern statt Laufen: nur fuer ruhige Einheiten, deren Tag da oder vorbei ist.
+    runde(&|g, e, a, v| {
+        ausdauer(&g.sport) && ausdauer(&e.sport) && !hart(g) && woche(g, e) && zwischen(v, 0.7, 1.5) && if freie_tage { montag(g.datum) < montag(heute) } else { a == 0 || (a <= 2 && g.datum < heute) }
+    });
+    // "Kraft und Rudern" besteht aus zwei Aufzeichnungen.
+    for g in geplant.iter().filter(|g| g.status == "done" && !g.ersatz) {
+        let tag = erledigt.iter().find(|e| Some(e.id) == g.activity_id).map_or(g.datum, |e| e.datum);
+        for teil in g.titel.split([',', '+', '&']).flat_map(|t| t.split(" und ")).filter_map(sportart).filter(|s| *s != g.sport) {
+            if let Some(e) = erledigt.iter_mut().find(|e| !e.geplant && e.teil_von.is_none() && e.datum == tag && e.sport == teil) {
+                e.teil_von = Some(g.titel.clone());
             }
         }
     }

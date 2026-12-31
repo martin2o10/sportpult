@@ -22,6 +22,8 @@ pub struct Trainingsprofil {
     pub ausruestung: String,
     /// Alles Weitere, z. B. feste Tage, Vorlieben, aktueller Stand.
     pub sonstiges: String,
+    /// Einheiten gelten fuer die Woche, den Tag waehlt der Nutzer selbst.
+    pub freie_tage: bool,
 }
 
 pub fn laden(conn: &Connection) -> Result<Trainingsprofil, PlanFehler> {

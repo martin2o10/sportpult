@@ -79,7 +79,12 @@ Bewusst noch nicht bewertet, weil der Planbezug fehlt: ob eine Einheit locker, l
 | Nach einer Einheit fragt die App "leicht, passend oder zu hart". Waren zuletzt mehrere zu hart, soll die KI kuerzer oder ruhiger planen, waren mehrere leicht, darf sie behutsam steigern; eine einzelne Angabe aendert nichts | Eigene Festlegung, nicht belegt |
 | Ohne Uhr plant die KI nach Dauer und beschreibt die Anstrengung ueber das Sprechen, ohne Vorgaben zu Puls, Tempo oder Strecke | Eigene Festlegung: die Werte koennte niemand pruefen |
 | "Wie geplant" heisst: Dauer hoechstens 20 % daneben | Eigene Festlegung, wie bei TrainingPeaks |
-| Eine Aktivitaet gilt als geplante Einheit bei gleicher Sportart am selben Tag, sonst bis zwei Tage daneben in derselben Woche und mit 50 bis 150 % der Dauer | Eigene Festlegung, von Hand aenderbar |
+| Eine Aktivitaet gilt als geplante Einheit bei gleicher Sportart am selben Tag, sonst in derselben Woche mit 50 bis 200 % der Dauer. Eine harte Einheit wird hoechstens zwei Tage daneben so abgehakt | Eigene Festlegung, von Hand aenderbar |
+| Ruhiges Rudern, Radfahren, Schwimmen, Wandern oder SUP ersetzt eine ruhige Ausdauereinheit am selben Tag oder bis zwei Tage daneben, wenn sie sonst offen bliebe (70 bis 150 % der Dauer). Kraft und harte Einheiten werden so nicht ersetzt | Cross-Training neben drei Laeufen reicht auch fuer Marathons [FIRST]; Grenzen: eigene Festlegung |
+| Von mehreren offenen Einheiten einer Woche wird hoechstens eine nachgeholt, nur an einem freien Tag und eine harte nie neben einem harten Tag | Konvention. Kurze Luecken unter sieben Tagen sind bei Marathonlaeufern haeufig; erst laengere gingen in einer Beobachtungsstudie mit schlechteren Zielzeiten einher [Feely 2023] |
+| "Du trainierst zurzeit anders als geplant": von mindestens drei Einheiten in 14 Tagen blieb die Haelfte offen, oder drei eigene machen ein Drittel der Zeit aus | Eigene Festlegung |
+| Je Phase ein Bereich fuer Wiederholungen: schwere Saetze mit wenigen Wiederholungen fuer Maximalkraft; Muskelaufbau gelingt ueber einen breiten Bereich, 8 bis 12 sind praktisch. Dass viele Wiederholungen gezielt die Kraftausdauer verbessern, ist nur schwach belegt | [Schoenfeld 2021] |
+| Schweres Krafttraining und Spruenge verbessern die Laufoekonomie wenig bis moderat, mittlere Gewichte ohne grosse Anstrengung nicht nachweisbar | [Llanos-Lagos 2024] |
 
 ## Regeln der Seite "Analyse", der Tipps und der Wettkampfstrecke (Stand 2026-12-30)
 
@@ -138,3 +143,6 @@ Garmins eigene Werte (Body Battery, Stress, Trainingsbereitschaft) stehen unvera
 - [C2-Einstieg] https://concept2.co.uk/node/109
 - [Frandsen 2025] https://pmc.ncbi.nlm.nih.gov/articles/PMC12421110/
 - [Wang 2023] https://pubmed.ncbi.nlm.nih.gov/37163550/
+- [Feely 2023] https://pmc.ncbi.nlm.nih.gov/articles/PMC9871827
+- [Schoenfeld 2021] https://pmc.ncbi.nlm.nih.gov/articles/PMC7927075/
+- [Llanos-Lagos 2024] https://pmc.ncbi.nlm.nih.gov/articles/PMC11052887

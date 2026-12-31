@@ -6,7 +6,6 @@ let planStand = null;
 let planErstelltSeit = null;
 /// Letzte Antwort, die nicht ganz lesbar war, mit Text und Ergebnis.
 let planAbgelehnt = null;
-let phaseOffen = null;
 const HERKUNFT = { claude: 'von der KI', eingefuegt: 'eingefügt', bearbeitet: 'von dir bearbeitet' };
 const zeitpunkt = (iso) => new Date(iso).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' Uhr';
 const hatKey = () => !!verbindungen.claude?.connected;
@@ -24,6 +23,8 @@ async function ladePlan() {
   planStand = { ...s, ziele: aktiveZiele(ziele), profil, trainiert: wochen.some((w) => w.dauer_s > 0) };
   const da = !!s.plan;
   zeigeWeg();
+  zeigeAbschnitt();
+  zeigeOffeneWoche();
   zeigePlanSchritt();
   for (const id of ['#feedback', '#btn-feedback', '#plan-mehr']) $(id).hidden = !da;
   $('#plan-kalender').hidden = !da && !s.letzter_tag;
@@ -44,8 +45,7 @@ function zeigeWeg() {
   const ohneTermin = ziele.filter((z) => !z.target_date);
   box.hidden = !ziele.length;
   if (box.hidden) return;
-  const phasen = planStand.plan?.struktur?.phasen || [];
-  const jetzt = phasen.find((x) => x.von <= heute && x.bis >= heute) || phasen.find((x) => x.von > heute) || phasen.at(-1);
+  const phasen = planStand.abschnitte;
   const zuerst = kommend[0] || ohneTermin[0] || ziele[0];
   const weite = (x) => Math.max(1, alsTag(x.bis) - alsTag(x.von)) / 864e5;
   const balken = phasen.length ? el('span', { className: 'wegbalken', 'aria-hidden': 'true' }, ...phasen.map((x) => {
@@ -57,12 +57,10 @@ function zeigeWeg() {
     return teil;
   })) : null;
   const zeile = [stundenText(p), p.einheiten ? `${p.einheiten} Einheiten pro Woche` : ''].filter(Boolean).join(', ');
-  box.replaceChildren(el('summary', {}, el('h2', {}, zuerst.title), el('span', { className: 'kurztext immer' }, [zuerst.target_date >= heute ? wannZiel(zuerst) : '', jetzt ? `jetzt: ${jetzt.name}` : ''].filter(Boolean).join(' · ')), balken),
+  box.replaceChildren(el('summary', {}, el('h2', {}, zuerst.title), el('span', { className: 'kurztext immer' }, zuerst.target_date >= heute ? wannZiel(zuerst) : ''), balken),
     ...kommend.map((z) => el('p', { className: 'zielzeile' }, symbol('flagge'), el('span', {}, el('b', {}, z.title), ` ${bisZiel(z)}`))),
     ...ohneTermin.map((z) => el('p', { className: 'zielzeile' }, symbol('ziele'), el('span', {}, el('b', {}, z.title)))),
-    el('p', { className: 'zeile' }, el('span', { className: 'hinweis' }, zeile || 'Noch keine Zeit pro Woche angegeben.'), el('a', { href: '#ziele' }, 'Ziel und Rahmen ändern')),
-    el('div', { id: 'plan-phasen' }));
-  zeigePhasen();
+    el('p', { className: 'zeile' }, el('span', { className: 'hinweis' }, zeile || 'Noch keine Zeit pro Woche angegeben.'), el('a', { href: '#ziele' }, 'Ziel und Rahmen ändern')));
 }
 
 const wannZiel = (z) => bisZiel(z).split(',')[0];
@@ -73,25 +71,68 @@ function bisZiel(z) {
   return `${wie}, am ${datum(z.target_date + 'T00:00')}`;
 }
 
-/// Der ganze Weg bis zum Ziel als Leiste. Ferne Wochen stehen nur hier.
-function zeigePhasen() {
-  const box = $('#plan-phasen'), phasen = planStand.plan?.struktur?.phasen || [];
-  if (!phasen.length) return;
-  const heute = tagText(new Date());
-  const jetzt = phasen.find((p) => p.von <= heute && p.bis >= heute) || phasen.find((p) => p.von > heute) || phasen.at(-1);
-  phaseOffen = phasen.find((p) => p.name === phaseOffen?.name) || jetzt;
-  const spanne = (p) => `${tagMonat(alsTag(p.von))} bis ${tagMonat(alsTag(p.bis))}`;
-  const wochen = (p) => Math.max(1, Math.round((alsTag(p.bis) - alsTag(p.von)) / 6048e5));
-  const leiste = el('div', { className: 'phasen', role: 'group', 'aria-label': 'Phasen bis zum Ziel' }, ...phasen.map((p) => {
-    const b = el('button', { type: 'button', 'aria-pressed': String(p === phaseOffen), className: p.bis < heute ? 'vorbei' : p === jetzt ? 'jetzt' : '' },
-      el('b', {}, p.name), el('small', {}, `${wochen(p)} ${wochen(p) === 1 ? 'Woche' : 'Wochen'}`), p === jetzt ? el('small', { className: 'hier' }, p.von > heute ? `ab ${tagMonat(alsTag(p.von))}` : 'hier bist du') : null);
-    b.style.flexGrow = wochen(p);
-    b.onclick = () => { phaseOffen = p; zeigePhasen(); $('#plan-phasen [aria-pressed=true]').focus(); };
-    return b;
-  }));
-  const o = phaseOffen;
-  box.replaceChildren(leiste, el('div', { className: 'phase', role: 'status' }, el('h3', {}, `${o.name}, ${spanne(o)}`), o.schwerpunkt ? el('p', {}, o.schwerpunkt) : null,
-    o.typische_woche.length ? el('p', { className: 'hinweis' }, `Typische Woche: ${o.typische_woche.join(', ')}${o.stunden_pro_woche ? `, zusammen etwa ${zahl(o.stunden_pro_woche, o.stunden_pro_woche % 1 ? 1 : 0)} Stunden` : ''}.`) : null));
+const laufenderAbschnitt = (phasen) => { const heute = tagText(new Date()); return phasen.find((p) => p.bis >= heute) || phasen.at(-1); };
+const wochenZahl = (tage) => { const n = Math.max(1, Math.round(tage / 7)); return `${n} ${n === 1 ? 'Woche' : 'Wochen'}`; };
+const tageBis = (von, bis) => Math.round((alsTag(bis) - alsTag(von)) / 864e5) + 1;
+
+/// Woran du gerade arbeitest und was danach kommt, in ganzen Saetzen.
+function zeigeAbschnitt() {
+  const box = $('#plan-abschnitt'), phasen = planStand.abschnitte, heute = tagText(new Date());
+  box.hidden = !planStand.plan;
+  if (box.hidden) return;
+  const p = laufenderAbschnitt(phasen);
+  if (!p || p.bis < heute) {
+    const wunsch = 'Bitte teile den Weg bis zu meinem Ziel in Trainingsabschnitte ein und beschreibe je Abschnitt, was bei Ausdauer und Kraft dran ist, auch mit Wiederholungen.';
+    const schon = neuesFeedback().some((f) => f.text === wunsch);
+    return box.replaceChildren(el('h2', {}, 'Dein Trainingsabschnitt'), el('p', {}, phasen.length ? 'Der letzte Trainingsabschnitt deines Plans ist vorbei.' : 'In deinem Plan steht nicht, wie er sich bis zu deinem Ziel aufteilt. Die KI kann das ergänzen.'),
+      schon ? el('p', { className: 'hinweis' }, 'Der Wunsch ist vorgemerkt. Oben auf der Seite kommt er in den Plan.') : planKnopf('Abschnitte ergänzen lassen', async () => {
+        await invoke('feedback_add', { text: wunsch, week: null });
+        await ladePlan();
+        $('#plan-schritt').scrollIntoView({ block: 'center' });
+        melde('Vorgemerkt. Oben auf der Seite kommt der Wunsch in den Plan.');
+      }, 'leise'));
+  }
+  const spaeter = phasen.slice(phasen.indexOf(p) + 1);
+  const wann = p.von > heute ? `Ab ${tagMonat(alsTag(p.von))} für ${wochenZahl(tageBis(p.von, p.bis))}` : tageBis(heute, p.bis) < 7 ? `Noch bis ${tagLang(p.bis)}` : `Die nächsten ${wochenZahl(tageBis(heute, p.bis))}, bis ${tagMonat(alsTag(p.bis))}`;
+  const woche = p.typische_woche.length ? `${p.typische_woche.join(', ')}${p.stunden_pro_woche ? `, zusammen etwa ${zahl(p.stunden_pro_woche, p.stunden_pro_woche % 1 ? 1 : 0)} Stunden` : ''}` : '';
+  box.replaceChildren(el('h2', {}, `${p.von > heute ? 'Als Nächstes' : 'Jetzt'}: ${p.name}`), el('p', { className: 'wann' }, wann), p.schwerpunkt ? el('p', {}, p.schwerpunkt) : '',
+    el('dl', { className: 'inhalt' }, ...[['Ausdauer', p.ausdauer], ['Kraft', p.kraft], ['Typische Woche', woche]].filter(([, t]) => t).flatMap(([n, t]) => [el('dt', {}, n), el('dd', {}, t)])),
+    ...(spaeter.length ? [el('h3', {}, 'Danach'), el('ol', { className: 'danach' }, ...spaeter.map((x) => el('li', {}, el('span', { className: 'dauer' }, wochenZahl(tageBis(x.von, x.bis))),
+      el('span', {}, el('b', {}, x.name), el('small', {}, `ab ${tagMonat(alsTag(x.von))}`), el('span', {}, [x.schwerpunkt, x.kraft && `Kraft: ${x.kraft}`].filter(Boolean).join(' ')))))),] : []));
+}
+
+/// Was diese Woche offen blieb und ob der Plan noch zum Training passt.
+function zeigeOffeneWoche() {
+  const box = $('#plan-woche'), { offen, abweichend } = planStand.woche;
+  const kennung = offen.map((o) => o.id).join(',');
+  const fragen = abweichend && !naechsteAufgabe() && merker.lesen('abweichung') !== tagText(montagVon(new Date()));
+  const zeigen = offen.length && merker.lesen('woche-offen') !== kennung;
+  box.hidden = !zeigen && !fragen;
+  if (box.hidden) return;
+  const teile = [];
+  if (zeigen) {
+    const alle = async () => {
+      for (const o of offen) await (o.auf ? invoke('calendar_move', { id: o.id, to: o.auf }) : invoke('calendar_skip', { id: o.id, skip: true }));
+      await ladePlan();
+      melde('Der Rest der Woche ist angepasst.');
+    };
+    const lassen = async () => { merker.merken('woche-offen', kennung); box.hidden = true; await ladePlan(); };
+    teile.push(el('h2', {}, offen.length === 1 ? 'Eine Einheit ist offen geblieben' : `${offen.length} Einheiten sind offen geblieben`),
+      el('p', {}, 'Das ist in Ordnung. So passt der Rest der Woche gut zusammen:'),
+      el('ul', { className: 'termine' }, ...offen.map((o) => el('li', {}, sportzeichen(o.sport), el('span', {}, el('b', {}, o.titel), ` vom ${tagName(o.datum)} `, el('b', {}, o.auf ? `auf ${o.auf === tagText(new Date()) ? 'heute' : tagName(o.auf)} verschieben` : 'ausfallen lassen'), el('small', {}, o.grund))))),
+      el('div', { className: 'zeile links' }, planKnopf('So übernehmen', alle), planKnopf('Nichts ändern', lassen, 'leise')),
+      el('p', { className: 'hinweis' }, 'Du hast doch trainiert? Klick unten auf die Einheit und dann auf „Erledigt“, oder wähle dort die passende Aktivität.'));
+  }
+  if (fragen) {
+    teile.push(el('h2', {}, 'Du trainierst zurzeit anders als geplant'),
+      el('p', {}, 'Dein Training zählt trotzdem voll. Wenn du magst, richtet die KI die nächsten Wochen danach, was du wirklich machst.'),
+      el('div', { className: 'zeile links' }, planKnopf('Plan darauf abstimmen', async () => {
+        await invoke('feedback_add', { text: 'Ich habe zuletzt oft anders trainiert als geplant. Bitte richte die nächsten Wochen danach, was ich wirklich gemacht habe.', week: null });
+        await ladePlan();
+        $('#plan-schritt').scrollIntoView({ block: 'center' });
+      }), planKnopf('Plan so lassen', async () => { merker.merken('abweichung', tagText(montagVon(new Date()))); await ladePlan(); }, 'leise')));
+  }
+  box.replaceChildren(...teile);
 }
 
 // --- Der naechste Schritt -------------------------------------------------------
@@ -123,7 +164,8 @@ function naechsteAufgabe() {
 /// Meldung fuer die Uebersicht: was los ist, was zu tun ist, Knopf und eine
 /// Kennung zum Ausblenden. Null, wenn nichts zu tun ist.
 function offenerSchritt() {
-  const a = naechsteAufgabe();
+  const offen = planStand.woche.offen.map((o) => o.id).join(',');
+  const a = naechsteAufgabe() || (offen && merker.lesen('woche-offen') !== offen ? 'woche' : null);
   if (!a || a === 'ziel' || !planStand.plan) return null;
   if (planErstelltSeit) return null;
   const wartet = planStand.offen && !hatKey();
@@ -131,11 +173,12 @@ function offenerSchritt() {
   const [text, tun, knopf] = wartet ? ['Die Antwort der KI fehlt noch.', 'Hol sie aus claude.ai und füge sie unter „Mein Plan“ ein. Dort kannst du auch abbrechen.', 'Antwort einfügen'] : {
     anpassen: ['Dein Feedback ist noch nicht im Plan.', 'Unter „Mein Plan“ lässt du es in den Plan einarbeiten.', 'Plan anpassen'],
     umwandeln: ['Dein Plan steht noch nicht im Kalender.', 'Bisher ist er nur ein Text. Unter „Mein Plan“ machst du daraus einzelne Einheiten.', 'Zur Umwandlung'],
+    woche: ['Diese Woche ist noch etwas offen.', 'Unter „Mein Plan“ steht, wie der Rest der Woche gut zusammenpasst.', 'Vorschlag ansehen'],
     weiter: [vorbei ? 'Im Kalender stehen keine Einheiten mehr.' : 'Dein Plan endet bald.', 'Unter „Mein Plan“ lässt du die nächsten vier Wochen planen.', 'Nächste Wochen planen'],
     neu: ['Ein neuer Plan ist angefangen.', 'Unter „Mein Plan“ machst du ihn fertig.', 'Weitermachen'],
   }[a];
   // Kommt etwas Neues dazu, aendert sich die Kennung und die Meldung erscheint wieder.
-  const kennung = [a, planStand.plan.id, planStand.offen?.seit, a === 'weiter' && vorbei, ...neuesFeedback().map((f) => f.id)].join('|');
+  const kennung = [a, planStand.plan.id, planStand.offen?.seit, a === 'weiter' && vorbei, ...(a === 'woche' ? [offen] : []), ...neuesFeedback().map((f) => f.id)].join('|');
   return { text, tun, knopf, kennung };
 }
 
@@ -373,6 +416,7 @@ function zeigeUeberPlan() {
     hinweise.some((h) => h.ton === 'achtung') ? el('p', { className: 'hinweis' }, 'Wenn dich etwas davon stört, schreib es als Feedback.') : '');
   if (!p) return;
   const s = p.struktur;
+  // Bleibt sichtbar, solange die Einheiten nur aus einem Text stammen.
   $('#btn-plan-umwandeln').hidden = !!s?.phasen.length;
   const punkte = (t, l) => (l?.length ? [el('h3', {}, t), el('ul', {}, ...l.map((x) => el('li', {}, x)))] : []);
   $('#plan-ueber').replaceChildren(el('p', { className: 'hinweis' }, `Fassung vom ${zeitpunkt(p.created_at)}, ${HERKUNFT[p.origin]}.`), s?.kurzfassung ? el('p', {}, s.kurzfassung) : '', ...punkte('Angenommen hat die KI', s?.annahmen), ...punkte('Wann du den Plan anpassen solltest', s?.anpassen_wenn));

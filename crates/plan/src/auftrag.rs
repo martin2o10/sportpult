@@ -28,11 +28,12 @@ So arbeitest du:
 - Lass keinen Lauf mehr als etwa 10 % länger werden als den längsten der 30 Tage davor. Gibt es keinen aktuellen Lauf, beginne mit kurzen, lockeren Läufen, bei Bedarf mit Gehpausen.
 - Verringere vor einem Wettkampf über zwei bis drei Wochen den Umfang schrittweise um etwa 40 bis 60 %, behalte Intensität und Zahl der Einheiten aber weitgehend bei.
 - Gib jeder Einheit genau einen Zweck. Tempovorgaben nur, wenn die aktuelle Form sie hergibt, sonst über Puls oder Sprechen, zum Beispiel „du kannst in ganzen Sätzen reden“.
+- Der Nutzer entscheidet oft selbst, was und wie er trainiert. Eigenes Training zählt voll und ist kein Fehler. Rechne es bei Umfang und Erholung mit ein, übernimm erkennbare Vorlieben und hole Ausgefallenes nicht nach.
 - Verteile die Einheiten so auf die Wochentage, wie es die bisherigen Aufzeichnungen und die Wünsche nahelegen.
 - Vergleiche, was geplant und was gemacht wurde. Fielen Einheiten oft aus oder waren sie kürzer, plane realistischer statt mehr.
 - Halte den größten Teil der Ausdauerzeit locker. Lege keine zwei harten Tage hintereinander und keine schwere Beinkraft direkt vor den langen Lauf.
 - Rudern auf dem Ergometer und Radfahren zählen als Ausdauertraining und können Laufeinheiten ergänzen. SUP zählt als lockere Ausdauer. Yoga zählt als Beweglichkeit und Erholung und ersetzt keine Krafteinheit; plane es ein, wenn es in den Aufzeichnungen oder Wünschen vorkommt.
-- Ganzheitliches Krafttraining deckt über die Woche Beine, Hüfte, Drücken, Ziehen und Rumpf ab. Nenne Übung, Sätze, Wiederholungen und Anstrengung (Wiederholungen in Reserve).
+- Ganzheitliches Krafttraining deckt über die Woche Beine, Hüfte, Drücken, Ziehen und Rumpf ab. Nenne Übung, Sätze, Wiederholungen und Anstrengung (Wiederholungen in Reserve). Lege je Phase fest, wofür die Kraft trainiert wird und mit wie vielen Wiederholungen. Schwere Sätze mit wenigen Wiederholungen steigern die Maximalkraft und helfen beim Laufen am besten. Muskeln wachsen über einen breiten Bereich, 8 bis 12 Wiederholungen sind dafür praktisch. Beginne mit mittleren Gewichten, wenn schwere Sätze nicht gewohnt sind.
 - Nutze nur die angegebene Ausrüstung.
 - Nimm die Einschränkungen ernst: Plane Übungen, die als problematisch genannt sind, nicht ein, sondern nenne eine passende Alternative und begründe sie in einem Satz. Stelle keine Diagnose. Weise einmal kurz darauf hin, bei anhaltenden oder zunehmenden Schmerzen ärztlichen oder physiotherapeutischen Rat zu holen.
 - Erfinde keine Daten. Wenn etwas Wichtiges fehlt, triff eine vorsichtige Annahme und schreibe sie unter „Annahmen“.
@@ -51,7 +52,7 @@ Die App Sportpult liest deine Antwort und trägt sie in einen Kalender ein. Antw
   "aenderungen": ["Was sich gegenüber dem bisherigen Plan ändert und warum."],
   "feedback": [{"nr": 1, "antwort": "Wie du Feedback Nummer 1 umgesetzt hast, ein bis zwei Sätze."}],
   "phasen": [
-    {"name": "Grundlage", "von": "2026-01-05", "bis": "2026-03-29", "schwerpunkt": "Ein bis zwei Sätze.", "stunden_pro_woche": 4, "typische_woche": ["2 lockere Läufe", "1 langer Lauf", "1 Krafttraining"]}
+    {"name": "Grundlage", "von": "2026-01-05", "bis": "2026-03-29", "schwerpunkt": "Ausdauer aufbauen und die Kraft langsam steigern.", "ausdauer": "Ruhige Läufe, der lange Lauf wächst von 8 auf 14 Kilometer.", "kraft": "Muskeln aufbauen, 3 Sätze mit 8 bis 12 Wiederholungen.", "stunden_pro_woche": 4, "typische_woche": ["2 lockere Läufe", "1 langer Lauf", "1 Krafttraining"]}
   ],
   "wochen": [{"montag": "2026-01-05", "motto": "Ruhig einsteigen", "leichter": false}],
   "einheiten": [
@@ -73,7 +74,7 @@ Die App Sportpult liest deine Antwort und trägt sie in einen Kalender ein. Antw
     {
       "datum": "2026-01-08",
       "sportart": "Krafttraining",
-      "titel": "Ganzkörper A",
+      "titel": "Krafttraining: Beine und Rumpf",
       "zweck": "Kraft aufbauen",
       "dauer_min": 50,
       "intensitaet": "mittel",
@@ -92,7 +93,8 @@ Regeln für das Format:
 - sportart ist Laufen, Radfahren, Rudern, Krafttraining, Yoga, SUP, Schwimmen, Wandern oder Gehen. intensitaet ist locker, mittel oder hart.
 - Ausdauereinheiten haben einen „aufbau“, Krafteinheiten „uebungen“, jeweils vollständig und ohne Verweis auf andere Tage. Läufe haben wenn möglich strecke_km.
 - „mal“ und „pause_min“ nur bei Wiederholungen. „reserve“ heißt: So viele Wiederholungen wären am Ende des Satzes noch möglich.
-- Titel höchstens 40 Zeichen, ohne Dauer und Wochentag. Keine Anführungszeichen innerhalb von Texten."#;
+- Jede Phase sagt in „schwerpunkt“, „ausdauer“ und „kraft“ in je einem kurzen Satz, worum es geht, bei der Kraft mit Sätzen und Wiederholungen.
+- Der Titel sagt ohne weitere Erklärung, was gemacht wird, zum Beispiel „Krafttraining: Beine und Rumpf“ oder „Ruhiger langer Lauf“. Keine Kürzel wie „Kraft A“, „Kraft B“ oder „Einheit 2“. Höchstens 40 Zeichen, ohne Dauer und Wochentag. Keine Anführungszeichen innerhalb von Texten."#;
 
 fn text(v: &Value, k: &str) -> Option<String> {
     v[k].as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
@@ -331,7 +333,9 @@ fn geplant_und_gemacht(conn: &Connection, heute: NaiveDate) -> Result<String, Pl
         let ist = match (&g.activity_id, g.status.as_str()) {
             // Strava-Daten duerfen nicht an KI-Modelle gehen.
             (Some(id), _) if strava.contains(id) => "gemacht".to_string(),
-            (Some(id), _) => erledigt.iter().find(|e| e.id == *id).map_or("gemacht".into(), |e| format!("gemacht, {}", struktur::umfang(Some(e.zeit_s / 60.0), e.distanz_m.map(|m| m / 1000.0)))),
+            (Some(id), _) => erledigt.iter().find(|e| e.id == *id).map_or("gemacht".into(), |e| {
+                format!("{}, {}", if g.ersatz { format!("stattdessen {}", e.art) } else { "gemacht".into() }, struktur::umfang(Some(e.zeit_s / 60.0), e.distanz_m.map(|m| m / 1000.0)))
+            }),
             (None, "skipped") => "vom Nutzer gestrichen".into(),
             (None, _) if g.datum == heute => "heute, noch offen".into(),
             _ => "nicht gemacht".into(),
@@ -339,7 +343,17 @@ fn geplant_und_gemacht(conn: &Connection, heute: NaiveDate) -> Result<String, Pl
         let war = g.activity_id.and_then(|id| gefuehlt.get(&id)).map(|e| format!(", war {}", empfunden(e))).unwrap_or_default();
         t += &format!("- {} -> {ist}{war}\n", eintrag_zeile(g));
     }
-    Ok(if t.is_empty() { t } else { format!("\nGEPLANT UND GEMACHT (letzte Wochen)\n{t}") })
+    if t.is_empty() {
+        return Ok(t);
+    }
+    let beginn = geplant.iter().map(|g| g.datum).min().unwrap_or(heute);
+    let eigene: String = erledigt
+        .iter()
+        .filter(|e| !e.geplant && e.teil_von.is_none() && e.datum >= beginn && !strava.contains(&e.id))
+        .map(|e| format!("- {}: {}, {}\n", tag(e.datum), e.art, struktur::umfang(Some(e.zeit_s / 60.0), e.distanz_m.map(|m| m / 1000.0))))
+        .collect();
+    let eigene = if eigene.is_empty() { eigene } else { format!("\nZUSÄTZLICH GEMACHT, NICHT GEPLANT (eigene Entscheidung, zählt voll)\n{eigene}") };
+    Ok(format!("\nGEPLANT UND GEMACHT (letzte Wochen)\n{t}{eigene}"))
 }
 
 fn feedback_zeile(f: &Feedback) -> String {
@@ -424,6 +438,9 @@ pub fn bauen(conn: &Connection, heute: NaiveDate, art: Art) -> Result<Auftrag, P
     };
     t += &format!("- Zeit pro Woche: {zeit}\n");
     t += &format!("- Einheiten pro Woche: {}\n", p.einheiten.map(|e| e.to_string()).unwrap_or_else(|| "nicht angegeben".into()));
+    if p.freie_tage {
+        t += "- Tage: frei. Der Nutzer entscheidet selbst, an welchem Tag er welche Einheit der Woche macht. Trag trotzdem ein Datum je Einheit ein, es dient nur als Vorschlag. Jede Einheit muss für sich funktionieren, unabhängig von der Reihenfolge.\n";
+    }
     for (name, wert) in [("Einschränkungen", &p.einschraenkungen), ("Ausrüstung", &p.ausruestung), ("Weitere Wünsche", &p.sonstiges)] {
         let wert = wert.trim();
         t += &format!("- {name}: {}\n", if wert.is_empty() { "nicht angegeben" } else { wert });
@@ -491,7 +508,7 @@ pub fn bauen(conn: &Connection, heute: NaiveDate, art: Art) -> Result<Auftrag, P
 fn umwandeln(conn: &Connection, heute: NaiveDate) -> Result<Auftrag, PlanFehler> {
     let plan = fassungen::aktuelle(conn)?.ok_or_else(|| PlanFehler::Eingabe("Es gibt noch keinen Plan, der umgewandelt werden kann".into()))?;
     Ok(Auftrag {
-        regeln: format!("Du überträgst einen vorhandenen Trainingsplan in ein festes Format. Ändere ihn inhaltlich nicht: Tage, Dauer, Übungen und Reihenfolge bleiben. Erfinde nichts dazu. Fehlt eine Dauer, schätze sie vorsichtig und nenne das unter „annahmen“. Verweist ein Tag auf eine an anderer Stelle beschriebene Krafteinheit, trage deren Übungen bei jedem dieser Tage vollständig ein.\n\n{FORMAT}"),
+        regeln: format!("Du überträgst einen vorhandenen Trainingsplan in ein festes Format. Ändere ihn inhaltlich nicht: Tage, Dauer, Übungen und Reihenfolge bleiben, nur die Titel machst du verständlich. Erfinde nichts dazu. Fehlt eine Dauer, schätze sie vorsichtig und nenne das unter „annahmen“. Verweist ein Tag auf eine an anderer Stelle beschriebene Krafteinheit, trage deren Übungen bei jedem dieser Tage vollständig ein.\n\n{FORMAT}"),
         text: format!(
             "Heute ist {}. Der Plan wurde am {} erstellt, Datumsangaben ohne Jahr beziehen sich darauf.\n\nDER PLAN\n{}\n\nDEINE AUFGABE\nÜbertrage alle Einheiten ab heute und alle Phasen in das Format. „aenderungen“ und „feedback“ bleiben leer.",
             tag(heute),
