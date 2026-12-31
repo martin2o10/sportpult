@@ -23,3 +23,6 @@ src-tauri/gen/
 # Betriebssystem
 .DS_Store
 Thumbs.db
+
+# Entsteht beim Bauen des Installers (werkzeuge/lizenzen.mjs)
+src-tauri/DRITTLIZENZEN.txt
