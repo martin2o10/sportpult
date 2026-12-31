@@ -176,3 +176,7 @@ Dieses Protokoll ist die zentrale Uebergabe-Stelle fuer alle KI-Sessions, die an
 - Entfernt: docs/prompt-vibe-sportpult.md (erledigter Arbeitsauftrag vom November). Im Eintrag vom 20.12., 17:30 ist ein Satz zu Martins persoenlichen Zielen verallgemeinert.
 - Geprueft: keine Zugaenge und keine Gesundheitsdaten im Repo oder in der Historie.
 - Nicht gemacht, braucht Martins Entscheidung: erstes oeffentliches Release, Lizenz oder Historie aendern. Achtung: Sobald der Signaturschluessel hinterlegt ist, veroeffentlicht die CI bei jeder neuen Version selbst.
+
+### 2026-12-31, 12:30 UTC (Claude Code)
+- "Gesundheit" blieb haengen, Branch fix/gesundheit-abruf, Version 0.5.2, keine Migration. Garmins Profil-Abruf (socialProfile) antwortete mit einem Serverfehler, und ohne den Anzeigenamen daraus begann gar kein Abruf.
+- Jetzt kommt der Name notfalls aus der Aktivitaetsliste. Fehlt er ganz, laeuft alles weiter, was ihn nicht braucht. Eine Stoerung aller Abrufe sperrt nichts mehr fuer 20 Stunden, und die Meldung nennt den betroffenen Abruf.

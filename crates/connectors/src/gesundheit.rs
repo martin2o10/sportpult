@@ -19,7 +19,7 @@ const ZURUECK: i64 = 3653;
 const NACHTRAG: i64 = 3;
 /// Frische Werte hoechstens so oft neu holen.
 const FRISCH_MINUTEN: i64 = 120;
-/// Absagen verschiedener Abrufe in Folge, ab denen Garmin insgesamt streikt.
+/// So viele verschiedene Arten ohne eine Antwort dazwischen: Garmin streikt insgesamt.
 const ABBRUCH_NACH: usize = 6;
 /// Absagen, nach denen eine Art fuer heute ruht. Die anderen laufen weiter.
 const ART_PAUSE_NACH: usize = 3;
@@ -33,25 +33,27 @@ struct Art {
     zurueck: i64,
     /// Nur Tage mit getragener Uhr lohnen einen eigenen Abruf.
     je_tag: bool,
+    /// Die Adresse enthaelt den Anzeigenamen.
+    mit_name: bool,
     pfad: fn(&str, NaiveDate, NaiveDate) -> String,
 }
 
 /// Reihenfolge = Rang bei gleichem Datum. "ruhepuls" steht vorn, weil er zeigt,
 /// an welchen Tagen die Uhr getragen wurde.
 const ARTEN: [Art; 13] = [
-    Art { name: "ruhepuls", schritt: 365, zurueck: ZURUECK, je_tag: false, pfad: |n, a, b| format!("/userstats-service/wellness/daily/{n}?fromDate={a}&untilDate={b}&metricId=60") },
-    Art { name: "schlaf", schritt: 1, zurueck: ZURUECK, je_tag: true, pfad: |n, _, b| format!("/wellness-service/wellness/dailySleepData/{n}?date={b}&nonSleepBufferMinutes=60") },
-    Art { name: "tag", schritt: 1, zurueck: ZURUECK, je_tag: true, pfad: |n, _, b| format!("/usersummary-service/usersummary/daily/{n}?calendarDate={b}") },
-    Art { name: "stress", schritt: 1, zurueck: ZURUECK, je_tag: true, pfad: |_, _, b| format!("/wellness-service/wellness/dailyStress/{b}") },
-    Art { name: "hrv", schritt: 28, zurueck: ZURUECK, je_tag: false, pfad: |_, a, b| format!("/hrv-service/hrv/daily/{a}/{b}") },
-    Art { name: "gewicht", schritt: 90, zurueck: ZURUECK, je_tag: false, pfad: |_, a, b| format!("/weight-service/weight/range/{a}/{b}?includeAll=true") },
-    Art { name: "vo2max", schritt: 28, zurueck: ZURUECK, je_tag: false, pfad: |_, a, b| format!("/metrics-service/metrics/maxmet/daily/{a}/{b}") },
-    Art { name: "bereitschaft", schritt: 28, zurueck: ZURUECK, je_tag: false, pfad: |_, a, b| format!("/metrics-service/metrics/trainingreadiness/{a}/{b}") },
-    Art { name: "blutdruck", schritt: 365, zurueck: ZURUECK, je_tag: false, pfad: |_, a, b| format!("/bloodpressure-service/bloodpressure/range/{a}/{b}?includeAll=true") },
-    Art { name: "ausdauer", schritt: 84, zurueck: ZURUECK, je_tag: false, pfad: |_, a, b| format!("/metrics-service/metrics/endurancescore/stats?startDate={a}&endDate={b}&aggregation=weekly") },
-    Art { name: "berg", schritt: 28, zurueck: ZURUECK, je_tag: false, pfad: |_, a, b| format!("/metrics-service/metrics/hillscore/stats?startDate={a}&endDate={b}&aggregation=daily") },
-    Art { name: "fitnessalter", schritt: 7, zurueck: 364, je_tag: false, pfad: |_, _, b| format!("/fitnessage-service/fitnessage/{b}") },
-    Art { name: "trainingsstatus", schritt: 1, zurueck: 28, je_tag: true, pfad: |_, _, b| format!("/metrics-service/metrics/trainingstatus/aggregated/{b}") },
+    Art { name: "ruhepuls", schritt: 365, zurueck: ZURUECK, je_tag: false, mit_name: true, pfad: |n, a, b| format!("/userstats-service/wellness/daily/{n}?fromDate={a}&untilDate={b}&metricId=60") },
+    Art { name: "schlaf", schritt: 1, zurueck: ZURUECK, je_tag: true, mit_name: true, pfad: |n, _, b| format!("/wellness-service/wellness/dailySleepData/{n}?date={b}&nonSleepBufferMinutes=60") },
+    Art { name: "tag", schritt: 1, zurueck: ZURUECK, je_tag: true, mit_name: true, pfad: |n, _, b| format!("/usersummary-service/usersummary/daily/{n}?calendarDate={b}") },
+    Art { name: "stress", schritt: 1, zurueck: ZURUECK, je_tag: true, mit_name: false, pfad: |_, _, b| format!("/wellness-service/wellness/dailyStress/{b}") },
+    Art { name: "hrv", schritt: 28, zurueck: ZURUECK, je_tag: false, mit_name: false, pfad: |_, a, b| format!("/hrv-service/hrv/daily/{a}/{b}") },
+    Art { name: "gewicht", schritt: 90, zurueck: ZURUECK, je_tag: false, mit_name: false, pfad: |_, a, b| format!("/weight-service/weight/range/{a}/{b}?includeAll=true") },
+    Art { name: "vo2max", schritt: 28, zurueck: ZURUECK, je_tag: false, mit_name: false, pfad: |_, a, b| format!("/metrics-service/metrics/maxmet/daily/{a}/{b}") },
+    Art { name: "bereitschaft", schritt: 28, zurueck: ZURUECK, je_tag: false, mit_name: false, pfad: |_, a, b| format!("/metrics-service/metrics/trainingreadiness/{a}/{b}") },
+    Art { name: "blutdruck", schritt: 365, zurueck: ZURUECK, je_tag: false, mit_name: false, pfad: |_, a, b| format!("/bloodpressure-service/bloodpressure/range/{a}/{b}?includeAll=true") },
+    Art { name: "ausdauer", schritt: 84, zurueck: ZURUECK, je_tag: false, mit_name: false, pfad: |_, a, b| format!("/metrics-service/metrics/endurancescore/stats?startDate={a}&endDate={b}&aggregation=weekly") },
+    Art { name: "berg", schritt: 28, zurueck: ZURUECK, je_tag: false, mit_name: false, pfad: |_, a, b| format!("/metrics-service/metrics/hillscore/stats?startDate={a}&endDate={b}&aggregation=daily") },
+    Art { name: "fitnessalter", schritt: 7, zurueck: 364, je_tag: false, mit_name: false, pfad: |_, _, b| format!("/fitnessage-service/fitnessage/{b}") },
+    Art { name: "trainingsstatus", schritt: 1, zurueck: 28, je_tag: true, mit_name: false, pfad: |_, _, b| format!("/metrics-service/metrics/trainingstatus/aggregated/{b}") },
 ];
 
 /// Was von einem Abruf in die Datenbank kommt.
@@ -71,8 +73,15 @@ struct Auftrag {
 /// Holt bis zu `n` Abschnitte. 0 heisst, es ist gerade alles da.
 pub fn paket(conn: &Connection, garmin: &GarminConnector, basis: &Path, heute: NaiveDate, jetzt: DateTime<Utc>, n: usize, pause: Duration) -> Result<usize, String> {
     let offen = offene(conn, heute, jetzt).map_err(e2s)?;
-    let name = if offen.is_empty() { return Ok(0) } else { garmin.anzeigename().map_err(e2s)? };
-    let (mut absagen, mut bearbeitet) = (0, 0);
+    if offen.is_empty() {
+        return Ok(0);
+    }
+    // Ohne Anzeigenamen gehen immer noch alle Arten, deren Adresse ihn nicht braucht.
+    let name = garmin.anzeigename().map_err(e2s);
+    let mut bearbeitet = 0;
+    // Absagen zaehlen erst, wenn Garmin danach etwas anderes herausgibt. Sonst
+    // waere nach einer kurzen Stoerung alles fuer einen Tag gesperrt.
+    let mut absagen: Vec<(&str, NaiveDate, String)> = Vec::new();
     let mut streikt: BTreeMap<usize, usize> = BTreeMap::new();
     for a in offen {
         if bearbeitet == n {
@@ -82,7 +91,12 @@ pub fn paket(conn: &Connection, garmin: &GarminConnector, basis: &Path, heute: N
             continue;
         }
         let art = &ARTEN[a.art];
-        let antwort = garmin.roh(&(art.pfad)(&name, a.von, a.bis.min(heute))).map_err(e2s)?;
+        let pfad = match &name {
+            Ok(n) => (art.pfad)(n, a.von, a.bis.min(heute)),
+            Err(_) if art.mit_name => continue,
+            Err(_) => (art.pfad)("", a.von, a.bis.min(heute)),
+        };
+        let antwort = garmin.roh(&pfad).map_err(e2s)?;
         bearbeitet += 1;
         // Kein JSON ist eine Stoerung, keine leere Antwort.
         let antwort = match antwort {
@@ -95,20 +109,14 @@ pub fn paket(conn: &Connection, garmin: &GarminConnector, basis: &Path, heute: N
         };
         match antwort {
             Err(f) => {
-                conn.execute(
-                    "INSERT INTO gesundheit_abruf (art, bis, geholt_am, fehler, versuche) VALUES (?1, ?2, ?3, ?4, 1)
-                     ON CONFLICT DO UPDATE SET geholt_am = excluded.geholt_am, fehler = excluded.fehler, versuche = versuche + 1",
-                    params![art.name, a.bis.to_string(), zeit(jetzt), f],
-                )
-                .map_err(e2s)?;
                 *streikt.entry(a.art).or_default() += 1;
-                absagen += 1;
-                if absagen >= ABBRUCH_NACH {
+                absagen.push((art.name, a.bis, f.clone()));
+                if absagen.iter().map(|x| x.0).collect::<HashSet<_>>().len() >= ABBRUCH_NACH {
                     return Err(format!("Garmin gibt die Werte gerade nicht heraus ({f}). Sportpult versucht es später wieder"));
                 }
             }
             Ok(inhalt) => {
-                absagen = 0;
+                absagen_merken(conn, &mut absagen, jetzt).map_err(e2s)?;
                 let path = match &inhalt {
                     Some((d, _)) => Some(ablegen(basis, art.name, a.bis, d).map_err(|e| format!("Die Datei ließ sich nicht auf diesem PC speichern: {e}"))?),
                     None => None,
@@ -118,7 +126,23 @@ pub fn paket(conn: &Connection, garmin: &GarminConnector, basis: &Path, heute: N
         }
         std::thread::sleep(pause);
     }
-    Ok(bearbeitet)
+    absagen_merken(conn, &mut absagen, jetzt).map_err(e2s)?;
+    // Was ohne Namen ging, ist geholt. Der Rest wartet, das soll man erfahren.
+    match name {
+        Err(e) if bearbeitet == 0 => Err(e),
+        _ => Ok(bearbeitet),
+    }
+}
+
+fn absagen_merken(conn: &Connection, absagen: &mut Vec<(&str, NaiveDate, String)>, jetzt: DateTime<Utc>) -> Result<(), sportpult_core::rusqlite::Error> {
+    for (art, bis, f) in absagen.drain(..) {
+        conn.execute(
+            "INSERT INTO gesundheit_abruf (art, bis, geholt_am, fehler, versuche) VALUES (?1, ?2, ?3, ?4, 1)
+             ON CONFLICT DO UPDATE SET geholt_am = excluded.geholt_am, fehler = excluded.fehler, versuche = versuche + 1",
+            params![art, bis.to_string(), zeit(jetzt), f],
+        )?;
+    }
+    Ok(())
 }
 
 /// Stand fuer die Oberflaeche: (geholt, insgesamt).
