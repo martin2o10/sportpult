@@ -438,7 +438,7 @@ fn reviews_list(app: AppHandle) -> Result<serde_json::Value, String> {
     let mut stmt = conn
         .prepare(
             "SELECT r.id, a.start_time, a.sport_type, a.source_sport, a.duration_s, a.distance_m, a.source_master,
-                    b.start_time, b.sport_type, b.source_sport, b.duration_s, b.distance_m, b.source_master
+                    b.start_time, b.sport_type, b.source_sport, b.duration_s, b.distance_m, b.source_master, a.ohne_uhrzeit, b.ohne_uhrzeit
              FROM merge_review r
              JOIN activity a ON a.id = r.activity_id
              JOIN activity_source_link l ON l.source = r.candidate_source AND l.external_id = r.candidate_external_id
@@ -447,7 +447,7 @@ fn reviews_list(app: AppHandle) -> Result<serde_json::Value, String> {
              ORDER BY a.start_time DESC",
         )
         .map_err(|e| e.to_string())?;
-    let einheit = |r: &rusqlite::Row, i: usize| -> rusqlite::Result<serde_json::Value> {
+    let einheit = |r: &rusqlite::Row, i: usize, ohne: usize| -> rusqlite::Result<serde_json::Value> {
         Ok(serde_json::json!({
             "start_time": r.get::<_, String>(i)?,
             "sport_name": sportpult_core::sportart::bezeichnung(
@@ -457,11 +457,12 @@ fn reviews_list(app: AppHandle) -> Result<serde_json::Value, String> {
             "duration_s": r.get::<_, f64>(i + 3)?,
             "distance_m": r.get::<_, Option<f64>>(i + 4)?,
             "source": r.get::<_, String>(i + 5)?,
+            "ohne_uhrzeit": r.get::<_, bool>(ohne)?,
         }))
     };
     let rows: Vec<serde_json::Value> = stmt
         .query_map([], |r| {
-            Ok(serde_json::json!({"id": r.get::<_, i64>(0)?, "bleibt": einheit(r, 1)?, "geht": einheit(r, 7)?}))
+            Ok(serde_json::json!({"id": r.get::<_, i64>(0)?, "bleibt": einheit(r, 1, 13)?, "geht": einheit(r, 7, 14)?}))
         })
         .map_err(|e| e.to_string())?
         .collect::<Result<_, _>>()
@@ -981,7 +982,9 @@ async fn garmin_connect(app: AppHandle) -> Result<(), String> {
 fn garmin_abschliessen(app: &AppHandle, ticket: &str) -> Result<(), String> {
     let http = sportpult_connectors::http::UreqClient::new();
     let t = sportpult_connectors::garmin::ticket_einloesen(&http, ticket).map_err(|e| e.to_string())?;
-    zugang::garmin_speichern(&*state_conn(app)?, t)
+    let conn = state_conn(app)?;
+    zugang::garmin_speichern(&conn, t)?;
+    sportpult_plan::profil::ohne_uhr_setzen(&conn, false).map_err(|e| e.to_string())
 }
 
 /// Prueft den persoenlichen Concept2-Token und speichert ihn nur, wenn er gilt.
@@ -1000,7 +1003,8 @@ async fn concept2_connect(app: AppHandle, token: String) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
         let conn = state_conn(&app)?;
         let store = secrets::default_store(&conn);
-        store.set("concept2_personal_token", &Secret::new(token)).map_err(|e| e.to_string())
+        store.set("concept2_personal_token", &Secret::new(token)).map_err(|e| e.to_string())?;
+        sportpult_plan::profil::ohne_uhr_setzen(&conn, false).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1420,6 +1424,11 @@ pub fn run() {
             goal_delete,
             ansichten::activity_detail,
             ansichten::activity_own_save,
+            ansichten::activity_manual_get,
+            ansichten::activity_manual_save,
+            ansichten::activity_manual_delete,
+            ansichten::watchless_get,
+            ansichten::watchless_set,
             ansichten::analysis_overview,
             ansichten::goal_route,
             ansichten::goal_route_choose,

@@ -193,3 +193,10 @@ Dieses Protokoll ist die zentrale Uebergabe-Stelle fuer alle KI-Sessions, die an
 - Fehlen Daten, zeigt ein Zaehler, wie viel noch fehlt. Die Regeln und Schwellen sind unveraendert, die Auswertung liefert nur zusaetzliche Zahlen.
 - Behoben: Ein Zieltitel mit Punkt am Ende ergab einen kaputten Satz.
 - Unter Linux in der laufenden App geprueft, hell und dunkel, mit vielen, wenigen Daten und ohne Ziel.
+
+### 2026-12-31, 14:05 UTC (Claude Code)
+- Sportpult ohne Uhr nutzbar (von Martin freigegeben), Branch feature/ohne-uhr, Version 0.8.0. Neu: "Ich trainiere ohne Uhr" beim ersten Start, "Aktivitaet eintragen" mit Aendern und Loeschen, geplante Einheiten abhaken mit "leicht, passend, zu hart", Wochenziel auch ohne Plan.
+- Migration 0014: aktivitaet_eigen.empfinden und activity.ohne_uhrzeit. Aufbau und Regeln: docs/entwicklung.md, Abschnitt "Training ohne Uhr".
+- Selbst Eingetragenes laeuft beim Zusammenfuehren in einem eigenen letzten Schritt, die Regeln fuer Garmin, Concept2 und Strava untereinander sind unveraendert. Zwei Tests in merge.rs benutzten "manual" als beliebige Quelle, sie nehmen jetzt andere Namen.
+- Unter Linux in der laufenden App geprueft, hell und dunkel, leer und mit erfundenen Garmin-Daten. Unter Windows nicht ausprobiert.
+- Nicht enthalten, nicht freigegeben: gefuehrte Einheiten, Tagescheck, gemeinsame Einheiten.

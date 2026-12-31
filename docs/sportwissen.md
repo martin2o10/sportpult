@@ -76,6 +76,8 @@ Bewusst noch nicht bewertet, weil der Planbezug fehlt: ob eine Einheit locker, l
 | Vor dem Wettkampf hoechstens 21 Tage weniger Umfang, etwa 41 bis 60 % weniger; Haeufigkeit und Intensitaet bleiben | [Wang 2023] |
 | Etwa jede vierte Woche leichter, laengster Lauf vor dem Marathon hoechstens 30 bis 32 km | Uebliche Praxis in Trainingsplaenen, nicht durch Studien belegt |
 | Keine zwei harten Tage hintereinander | Konvention, siehe oben |
+| Nach einer Einheit fragt die App "leicht, passend oder zu hart". Waren zuletzt mehrere zu hart, soll die KI kuerzer oder ruhiger planen, waren mehrere leicht, darf sie behutsam steigern; eine einzelne Angabe aendert nichts | Eigene Festlegung, nicht belegt |
+| Ohne Uhr plant die KI nach Dauer und beschreibt die Anstrengung ueber das Sprechen, ohne Vorgaben zu Puls, Tempo oder Strecke | Eigene Festlegung: die Werte koennte niemand pruefen |
 | "Wie geplant" heisst: Dauer hoechstens 20 % daneben | Eigene Festlegung, wie bei TrainingPeaks |
 | Eine Aktivitaet gilt als geplante Einheit bei gleicher Sportart am selben Tag, sonst bis zwei Tage daneben in derselben Woche und mit 50 bis 150 % der Dauer | Eigene Festlegung, von Hand aenderbar |
 

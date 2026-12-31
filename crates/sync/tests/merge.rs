@@ -76,13 +76,13 @@ fn master_wechselt_automatisch_wenn_garmin_spaeter_auftaucht() {
 fn mehrdeutige_matches_gehen_in_die_review_ansicht() {
     let conn = db::open_in_memory().unwrap();
     // zwei Quellen ohne expliziten Rang -> beide Default 100 -> mehrdeutig
-    insert_activity(&conn, 1, "2026-02-25T07:00:00Z", "other", 3600.0, "manual");
-    insert_link(&conn, 1, "manual", "m-1");
+    insert_activity(&conn, 1, "2026-02-25T07:00:00Z", "other", 3600.0, "andere");
+    insert_link(&conn, 1, "andere", "m-1");
     insert_activity(&conn, 2, "2026-02-25T07:00:10Z", "other", 3600.0, "custom");
     insert_link(&conn, 2, "custom", "c-1");
-    // Rang für 'custom' explizit gleich 20 setzen wie manual
+    // Rang für 'custom' explizit gleich 100 setzen wie bei der anderen Quelle
     conn.execute(
-        "INSERT INTO source_priority (sport_type, source, rank) VALUES ('other', 'custom', 20)",
+        "INSERT INTO source_priority (sport_type, source, rank) VALUES ('other', 'custom', 100)",
         [],
     )
     .unwrap();
@@ -128,11 +128,11 @@ fn merge_ist_idempotent_3x_gleiche_aktivitaeten() {
 fn dreiergruppe_alle_gleichrangigen_gehen_in_review() {
     let conn = db::open_in_memory().unwrap();
     conn.execute(
-        "INSERT INTO source_priority (sport_type, source, rank) VALUES ('other', 'c1', 20), ('other', 'c2', 20)",
+        "INSERT INTO source_priority (sport_type, source, rank) VALUES ('other', 'c0', 20), ('other', 'c1', 20), ('other', 'c2', 20)",
         [],
     )
     .unwrap();
-    for (id, src, ext) in [(1, "manual", "m-1"), (2, "c1", "x-1"), (3, "c2", "y-1")] {
+    for (id, src, ext) in [(1, "c0", "m-1"), (2, "c1", "x-1"), (3, "c2", "y-1")] {
         insert_activity(&conn, id, "2026-02-25T07:00:00Z", "other", 3600.0, src);
         insert_link(&conn, id, src, ext);
     }

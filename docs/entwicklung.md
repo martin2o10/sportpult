@@ -89,6 +89,18 @@ speichern JSON als Text.
   Datenbank schreibt. Wer einen Pfad braucht, nimmt `daten_ordner(app)`, nie `app_data_dir()`.
 - Die Oberflaeche merkt sich Einstellungen ueber `merker` in `frontend/design.js`, nicht direkt ueber `localStorage`.
 
+## Training ohne Uhr
+
+- Selbst eingetragene Aktivitaeten liegen in `activity` mit `source_master` und Link `manual` (`crates/sync/src/eigene.rs`)
+  und zaehlen ueberall mit. Nur sie lassen sich in der App aendern und loeschen.
+- Ohne Uhrzeit steht `start_time` auf 12 Uhr Ortszeit und `ohne_uhrzeit` auf 1. Die Oberflaeche zeigt dann nur den Tag
+  (`wannText`).
+- Kommt dieselbe Einheit spaeter von einem Geraet, geht der Eintrag darin auf (`eigene_abgleichen` in `merge.rs`): gleicher
+  Tag, gleiche Sportart, Dauer hoechstens 25 % oder zehn Minuten daneben. Ist es weniger eindeutig, fragt die App unter
+  "Vielleicht doppelt". Was beim Eintragen schon da war, wird nie von selbst zusammengelegt.
+- "Ich trainiere ohne Uhr" steht als `ohne_uhr` in `app_meta` und gilt, solange keine Quelle verbunden ist. In der
+  Oberflaeche blendet `.mit-uhr` dann aus, was Messwerte braucht (`frontend/eintragen.js`).
+
 ## Secret-Handling
 
 - API-Keys und Tokens liegen nur lokal: primaer im OS-Keychain (Windows Credential Manager,
