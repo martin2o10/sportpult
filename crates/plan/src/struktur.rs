@@ -121,6 +121,11 @@ pub fn lesen(antwort: &str, heute: NaiveDate, leer_erlaubt: bool) -> Result<Gele
     aus_json(&v, heute, leer_erlaubt)
 }
 
+/// Enthaelt der Text den vereinbarten Kalenderteil?
+pub fn im_format(text: &str) -> bool {
+    beginn(text).is_some()
+}
+
 /// Stelle der oeffnenden Klammer, zu der die Kennung gehoert.
 fn beginn(t: &str) -> Option<usize> {
     let k = t.find(KENNUNG)?;
