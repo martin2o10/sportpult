@@ -50,7 +50,7 @@ fn paket(app: &AppHandle) -> Result<usize, String> {
     let state = app.state::<AppState>();
     let _nur_einer = state.sync_lock.lock().unwrap_or_else(|e| e.into_inner());
     let conn = eigene_verbindung(app)?;
-    let garmin = garmin_connector(&conn)?;
+    let garmin = garmin_connector(app, &conn)?;
     let basis = daten_ordner(app)?.join(sicherung::ORIGINALE);
     let ergebnis = abruf::paket(&conn, &garmin, &basis, chrono::Local::now().date_naive(), chrono::Utc::now(), 10, Duration::from_millis(1200));
     zugang::rotierte_sichern(&conn, &garmin);

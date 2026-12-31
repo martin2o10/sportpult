@@ -63,6 +63,8 @@ Die Verbindung zu Concept2 läuft über deren offizielle Schnittstelle.
 ## Deine Daten
 
 - Alles liegt in einer Datei auf deinem PC (unter Windows in `%APPDATA%\app.sportpult`). Die Datei ist nicht verschlüsselt.
+- Mehrere Personen können Sportpult am selben PC nutzen, jede mit eigenen Daten und Anmeldungen. Ein Passwort gibt es
+  dabei nicht: Wer den PC benutzt, kann zu jedem Benutzer wechseln.
 - Dein Garmin-Passwort speichert Sportpult nicht. Zugänge liegen im Schlüsselbund des Betriebssystems und,
   nur wenn der nicht erreichbar ist, in der lokalen Datenbank.
 - Sportpult schickt nichts an die Entwickler und misst nicht, wie du die App nutzt.

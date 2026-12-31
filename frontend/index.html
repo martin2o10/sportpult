@@ -13,6 +13,7 @@
     <a class="sprung" href="#inhalt">Zum Inhalt springen</a>
     <nav class="leiste" aria-label="Bereiche">
       <p class="marke"><span role="img" aria-label="Sportpult"></span></p>
+      <button id="btn-benutzer" class="nutzerknopf"></button>
       <a href="#uebersicht" data-symbol="uebersicht">Übersicht</a>
       <a href="#plan" data-symbol="plan">Mein Plan</a>
       <a href="#kalender" data-symbol="kalender">Kalender</a>
@@ -367,6 +368,12 @@
         </form>
         <h2 class="jahr">Die App</h2>
         <div class="karte">
+          <h2>Benutzer</h2>
+          <p class="hinweis">Jeder Benutzer hat eigene Trainings, Gesundheitswerte, Ziele, Pläne und Anmeldungen. Es gibt kein Passwort: Wer diesen PC benutzt, kann zu jedem Benutzer wechseln.</p>
+          <ul id="nutzer-verwalten" class="nutzerliste"></ul>
+          <button type="button" id="btn-nutzer-neu" class="leise">Weiteren Benutzer anlegen</button>
+        </div>
+        <div class="karte">
           <h2>Aussehen</h2>
           <fieldset class="wahl">
             <legend class="nur-vorlesen">Aussehen</legend>
@@ -392,7 +399,7 @@
         <div class="karte">
           <h2>Datensicherung</h2>
           <p id="sicherung-stand" class="stand"></p>
-          <p class="hinweis">Speichert alle Daten und Originaldateien in eine ZIP-Datei, zum Beispiel auf eine externe Festplatte. Zugänge sind nicht enthalten.</p>
+          <p class="hinweis">Speichert alle Daten und Originaldateien in eine ZIP-Datei, zum Beispiel auf eine externe Festplatte. Zugänge sind nicht enthalten. Bei mehreren Benutzern sichert jeder seine eigenen Daten.</p>
           <div class="zeile links">
             <button id="btn-sicherung">Sicherung speichern</button>
             <button id="btn-zurueckspielen" class="leise">Sicherung einspielen</button>
@@ -426,6 +433,22 @@
         </div>
       </form>
     </dialog>
+    <dialog id="nutzer-dialog" aria-labelledby="nutzer-titel">
+      <h2 id="nutzer-titel">Benutzer</h2>
+      <ul id="nutzer-wahl" class="nutzerliste wahlliste"></ul>
+      <details id="nutzer-neu">
+        <summary>Weiteren Benutzer anlegen</summary>
+        <form id="nutzer-form">
+          <div id="nutzer-eigen-zeile"><label for="nutzer-eigen">Dein eigener Name</label><input id="nutzer-eigen" maxlength="30" autocomplete="off" /><p class="hinweis">Alles, was jetzt in Sportpult steht, bleibt bei dir.</p></div>
+          <label for="nutzer-name">Name des neuen Benutzers</label>
+          <input id="nutzer-name" required maxlength="30" autocomplete="off" />
+          <p id="nutzer-fehler" class="warnung" role="alert"></p>
+          <button type="submit">Anlegen und wechseln</button>
+        </form>
+      </details>
+      <p class="hinweis">Beim Wechseln startet Sportpult kurz neu. Neue Daten werden immer für den aktiven Benutzer geholt.</p>
+      <div class="zeile links"><button type="button" class="leise" data-schliessen>Schließen</button></div>
+    </dialog>
     <dialog id="begriff" aria-labelledby="begriff-titel"><div id="begriff-inhalt"></div><button data-schliessen>Schließen</button></dialog>
     <dialog id="frage" aria-labelledby="frage-titel"><h2 id="frage-titel"></h2><p id="frage-text"></p><div class="zeile links"><button id="frage-ja"></button><button class="leise" data-schliessen>Abbrechen</button></div></dialog>
     <div id="tooltip" role="tooltip" hidden></div>
@@ -441,6 +464,7 @@
     <script src="plan.js"></script>
     <script src="ziele.js"></script>
     <script src="uebersicht.js"></script>
+    <script src="benutzer.js"></script>
     <script src="app.js"></script>
   </body>
 </html>
