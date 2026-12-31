@@ -70,8 +70,8 @@ Die Verbindung zu Concept2 läuft über deren offizielle Schnittstelle.
 - Sportpult schickt nichts an die Entwickler und misst nicht, wie du die App nutzt.
 - **An die KI** (Claude von Anthropic) geht nur dann etwas, wenn du einen Plan erstellst oder den Auftrag selbst
   kopierst: Ziele, Profil mit deinen Einschränkungen, Wochenumfänge, die letzten Einheiten
-  mit deinen Angaben dazu (Gefühl, Notizen), Plan und Feedback.
-  Gesundheitswerte sind nur dabei, wenn du sie freigibst. Ohne KI funktioniert alles andere genauso.
+  mit Puls, Gewichten und deinen Angaben dazu (Gefühl, Notizen), Plan und Feedback.
+  Gesundheitswerte wie Schlaf oder Ruhepuls sind nur dabei, wenn du sie freigibst. Ohne KI funktioniert alles andere genauso.
 
 Sportpult stellt keine Diagnosen und ersetzt keinen ärztlichen Rat.
 
