@@ -19,7 +19,7 @@ async function ladeAnalyse() {
   await ladeTagesform($('#analyse-tagesform'));
   if (!d.entwicklung.jahre.length) return box.replaceChildren(nochNichts('Hier siehst du, wie sich Ausdauer, Kraft und Belastung entwickeln.'));
   box.replaceChildren(
-    el('h2', {}, 'Wo du heute stehst'), el('div', { className: 'raster aussagen' }, ...d.aussagen.map(aussageKarte)),
+    standBild(d),
     el('div', { className: 'raster breit-2' }, ...[zielBild(d.ziel), belastungBild(d.belastung), ausdauerBild(d.ausdauer), verteilungBild(d.verteilung), kraftBild(d.kraft), gruppenBild(d.kraft)].filter(Boolean).map((f) => el('div', { className: 'karte' }, f))),
     el('div', { className: 'karte', id: 'wochen' }), el('div', { className: 'karte', id: 'entwicklung' }));
   zeigeWochen(wochen);

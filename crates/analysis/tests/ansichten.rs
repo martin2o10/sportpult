@@ -101,6 +101,13 @@ fn analyse_mit_genug_daten() {
     let text = aussage(&v, "Ziel")["text"].as_str().unwrap().to_string();
     assert!(text.contains("oft 10 bis 20 Minuten zu schnell") && text.contains("Bis zu deiner Zielzeit von 4:00:00 fehlen"), "{text}");
     assert!(v["entwicklung"]["monate"].as_array().unwrap().len() == 24);
+    // Die laufende Woche zaehlt als volle sieben Tage, egal welcher Wochentag heute ist.
+    let bloecke = v["belastung"]["bloecke"].as_array().unwrap();
+    assert_eq!((bloecke.len(), &bloecke[15]["bis"], &bloecke[15]["punkte"]), (16, &json!("2026-06-28"), &v["belastung"]["sieben_tage"]));
+    let tage = v["tage"].as_array().unwrap();
+    assert_eq!((tage.len(), tage[13]["datum"].as_str()), (14, Some("2026-06-28")));
+    assert_eq!(tage.iter().filter(|t| !t["einheiten"].as_array().unwrap().is_empty()).count(), 6);
+    assert!((v["belastung"]["stunden_sieben"].as_f64().unwrap() - 26.0 * 342.0 / 3600.0).abs() < 0.01, "{}", v["belastung"]);
 }
 
 #[test]
@@ -113,6 +120,39 @@ fn analyse_ohne_daten_behauptet_nichts() {
     lauf(&conn, 1, jetzt() - Duration::days(1), 10.0, 330.0, 150.0);
     let v = zustand::ansicht(&conn, jetzt()).unwrap();
     assert!(aussage(&v, "Belastung")["text"].as_str().unwrap().contains("fehlen noch"));
+}
+
+/// Wie weit es bis zu einer Aussage noch ist, zeigt die Analyse als Zaehler.
+#[test]
+fn analyse_zaehlt_was_noch_fehlt() {
+    let conn = db::open_in_memory().unwrap();
+    hfmax(&conn, 190);
+    lauf(&conn, 1, jetzt() - Duration::days(2), 6.0, 360.0, 140.0);
+    lauf(&conn, 2, jetzt() - Duration::days(60), 6.0, 360.0, 140.0);
+    conn.execute_batch("INSERT INTO exercise (id, canonical_name) VALUES (901, 'Testübung')").unwrap();
+    for (id, tag) in [(11, 3), (12, 5), (13, 70)] {
+        conn.execute("INSERT INTO activity (id, start_time, duration_s, sport_type, source_sport, source_master) VALUES (?1, ?2, 3000, 'strength', 'strength', 'garmin')", params![id, iso(jetzt() - Duration::days(tag))]).unwrap();
+        conn.execute("INSERT INTO strength_set (activity_id, exercise_id, set_number, reps, weight_kg, performed_at, source) VALUES (?1, 901, 1, 5, 60, '2026-06-01T10:00:00Z', 'garmin')", [id]).unwrap();
+    }
+    let v = zustand::ansicht(&conn, jetzt()).unwrap();
+    assert_eq!((&v["ausdauer"]["laeufe_neu"], &v["ausdauer"]["laeufe_alt"]), (&json!(1), &json!(1)));
+    assert!(v["verteilung"]["zonen"].is_null());
+    assert!((v["verteilung"]["gemessen_s"].as_f64().unwrap() - 2160.0).abs() < 2.0, "{}", v["verteilung"]);
+    assert_eq!(v["verteilung"]["noetig_s"], 10800.0);
+    assert_eq!((&v["kraft"]["tage_neu"], &v["kraft"]["tage_alt"]), (&json!(2), &json!(1)));
+}
+
+#[test]
+fn zieltitel_mit_punkt_bleibt_ein_satz() {
+    let conn = db::open_in_memory().unwrap();
+    ziele::save(
+        &conn,
+        &ZielEingabe { kind: "event".into(), title: "Stadtlauf schaffen.".into(), sport_type: Some("running".into()), target_date: Some("2026-10-18".into()), distance_m: Some(42195.0), ..Default::default() },
+    )
+    .unwrap();
+    let v = zustand::ansicht(&conn, jetzt()).unwrap();
+    let text = aussage(&v, "Ziel")["text"].as_str().unwrap().to_string();
+    assert!(text.starts_with("Bis zu deinem Ziel „Stadtlauf schaffen“ sind es noch 16 Wochen."), "{text}");
 }
 
 /// Alte Bestzeiten duerfen die Prognose nicht schoenen.

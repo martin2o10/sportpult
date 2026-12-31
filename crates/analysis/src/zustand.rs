@@ -44,7 +44,9 @@ pub fn ansicht(conn: &Connection, jetzt: DateTime<Utc>) -> Result<Value, Error> 
     let kraft = kraft(conn, jetzt, &mut aussagen)?;
     let ziel = ziel(conn, jetzt, &mut aussagen)?;
     let entwicklung = entwicklung(conn, heute)?;
+    let zwei_wochen = letzte_14(&tage, heute);
     Ok(json!({
+        "tage": zwei_wochen,
         "stand": heute, "aussagen": aussagen, "hfmax": hfmax, "belastung": belastung, "ausdauer": ausdauer,
         "verteilung": verteilung, "kraft": kraft, "ziel": ziel, "entwicklung": entwicklung,
     }))
@@ -75,6 +77,18 @@ pub(crate) fn tage(conn: &Connection, jetzt: DateTime<Utc>, n: i64, hfmax: Optio
         .collect())
 }
 
+/// Die letzten 14 Tage einzeln, aeltester zuerst, auch die ohne Training.
+fn letzte_14(tage: &[Tag], heute: NaiveDate) -> Vec<Value> {
+    (0..14)
+        .rev()
+        .map(|i| {
+            let d = heute - Duration::days(i);
+            let einheiten: Vec<Value> = tage.iter().filter(|t| t.datum == d).map(|t| json!({"sport": t.sport, "dauer_s": t.stunden * 3600.0})).collect();
+            json!({"datum": d, "einheiten": einheiten})
+        })
+        .collect()
+}
+
 fn belastung(tage: &[Tag], heute: NaiveDate, out: &mut Vec<Aussage>) -> Value {
     let montag = |d: NaiveDate| d - Duration::days(d.weekday().num_days_from_monday() as i64);
     let wochen: Vec<Value> = (0..16)
@@ -92,6 +106,14 @@ fn belastung(tage: &[Tag], heute: NaiveDate, out: &mut Vec<Aussage>) -> Value {
     let summe = |von, bis| im(von, bis).fold((0.0, 0.0, 0.0), |s, t| (s.0 + t.last.punkte, s.1 + t.stunden, s.2 + if t.last.geschaetzt { t.stunden } else { 0.0 }));
     let (p7, h7, _) = summe(7, 0);
     let (p28, h28, g28) = summe(35, 7);
+    // Sieben-Tage-Schritte bis heute: Eine angefangene Kalenderwoche saehe sonst wie ein Einbruch aus.
+    let bloecke: Vec<Value> = (0..16)
+        .rev()
+        .map(|w| {
+            let (punkte, stunden, _) = summe(7 * w + 7, 7 * w);
+            json!({"von": heute - Duration::days(7 * w + 6), "bis": heute - Duration::days(7 * w), "punkte": punkte.round(), "stunden": stunden})
+        })
+        .collect();
     let ruhetage = (0..14).filter(|i| !tage.iter().any(|t| t.datum == heute - Duration::days(*i))).count();
     let alte_wochen = (1..5).filter(|w| im(7 * w + 7, 7 * w).next().is_some()).count();
     let verhaeltnis = (p28 > 0.0 && alte_wochen >= 3).then(|| p7 / (p28 / 4.0));
@@ -136,7 +158,7 @@ fn belastung(tage: &[Tag], heute: NaiveDate, out: &mut Vec<Aussage>) -> Value {
             quelle: None,
         });
     }
-    json!({"wochen": wochen, "sieben_tage": p7.round(), "schnitt_vier_wochen": (p28 / 4.0).round(), "verhaeltnis": verhaeltnis, "ruhetage_14": ruhetage,
+    json!({"wochen": wochen, "bloecke": bloecke, "sieben_tage": p7.round(), "schnitt_vier_wochen": (p28 / 4.0).round(), "verhaeltnis": verhaeltnis, "stunden_sieben": h7, "stunden_schnitt": h28 / 4.0, "ruhetage_14": ruhetage,
            "geschaetzt_anteil": if h28 > 0.0 { g28 / h28 } else { 0.0 }})
 }
 
@@ -210,7 +232,7 @@ fn ausdauer(conn: &Connection, jetzt: DateTime<Utc>, hfmax: Option<f64>, out: &m
         });
     }
     let punkte: Vec<Value> = laeufe.iter().filter(|(d, _)| *d > heute - Duration::days(126)).map(|(d, e)| json!([d, tempo(*e)])).collect();
-    Ok(json!({"puls": bezug, "monate": reihe, "punkte": punkte, "vergleich": vergleich}))
+    Ok(json!({"puls": bezug, "monate": reihe, "punkte": punkte, "vergleich": vergleich, "laeufe_neu": neu.len(), "laeufe_alt": alt.len()}))
 }
 
 fn verteilung(tage: &[Tag], heute: NaiveDate, out: &mut Vec<Aussage>) -> Value {
@@ -232,7 +254,9 @@ fn verteilung(tage: &[Tag], heute: NaiveDate, out: &mut Vec<Aussage>) -> Value {
         }
     }
     let gemessen: f64 = z.iter().sum();
-    let genug = gemessen >= 3.0 * 3600.0 && gemessen >= 0.6 * ausdauer_h * 3600.0;
+    // Mindestens drei Stunden und der groessere Teil des Ausdauertrainings
+    let noetig = (0.6 * ausdauer_h * 3600.0).max(3.0 * 3600.0);
+    let genug = gemessen >= noetig;
     if genug {
         let locker = (z[0] + z[1]) / gemessen;
         let anteil = de(locker * 100.0, 0);
@@ -256,7 +280,7 @@ fn verteilung(tage: &[Tag], heute: NaiveDate, out: &mut Vec<Aussage>) -> Value {
             quelle: None,
         });
     }
-    json!({"zonen": genug.then_some(z), "namen": zonen::ZONEN.map(|z| z.0), "grenzen": zonen::ZONEN.map(|z| z.1),
+    json!({"zonen": genug.then_some(z), "gemessen_s": gemessen, "noetig_s": noetig, "ausdauer_s": ausdauer_h * 3600.0, "namen": zonen::ZONEN.map(|z| z.0), "grenzen": zonen::ZONEN.map(|z| z.1),
            "sport": sport.iter().map(|(s, (h, n))| json!({"sport": s, "stunden": h, "anzahl": n})).collect::<Vec<_>>()})
 }
 
@@ -283,6 +307,8 @@ fn kraft(conn: &Connection, jetzt: DateTime<Utc>, out: &mut Vec<Aussage>) -> Res
             None => uebungen.push(Uebung { name: tag[0].0.clone(), reihe: vec![punkt] }),
         }
     }
+    // Die Uebung, die einem Vergleich am naechsten ist: Tage in beiden Zeitraeumen
+    let mut tage_mit = (0, 0);
     let (mut staerker, mut schwaecher, mut liste) = (Vec::new(), Vec::new(), Vec::new());
     for u in &uebungen {
         let beste = |von: i64, bis: i64| {
@@ -290,6 +316,9 @@ fn kraft(conn: &Connection, jetzt: DateTime<Utc>, out: &mut Vec<Aussage>) -> Res
             (w.len(), w.iter().copied().fold(0.0, f64::max))
         };
         let ((n_neu, neu), (n_alt, alt)) = (beste(42, 0), beste(126, 42));
+        if n_neu.min(2) + n_alt.min(2) > tage_mit.0 + tage_mit.1 {
+            tage_mit = (n_neu.min(2), n_alt.min(2));
+        }
         let trend = (n_neu >= 2 && n_alt >= 2).then(|| neu / alt - 1.0);
         match trend {
             Some(t) if t >= 0.025 => staerker.push(format!("{} (+{} %)", u.name, de(t * 100.0, 0))),
@@ -340,7 +369,7 @@ fn kraft(conn: &Connection, jetzt: DateTime<Utc>, out: &mut Vec<Aussage>) -> Res
         .iter()
         .map(|(g, n)| json!({"gruppe": g, "saetze_pro_woche": *n as f64 / 4.0}))
         .collect();
-    Ok(json!({"uebungen": liste, "gruppen": gruppen, "tendenz": tendenz}))
+    Ok(json!({"uebungen": liste, "gruppen": gruppen, "tendenz": tendenz, "tage_neu": tage_mit.0, "tage_alt": tage_mit.1, "mit_gewicht": !uebungen.is_empty()}))
 }
 
 fn ziel(conn: &Connection, jetzt: DateTime<Utc>, out: &mut Vec<Aussage>) -> Result<Value, Error> {
@@ -355,7 +384,10 @@ fn ziel(conn: &Connection, jetzt: DateTime<Utc>, out: &mut Vec<Aussage>) -> Resu
         return Ok(Value::Null);
     };
     let wochen = z.wochen_bis(jetzt);
-    let grund = json!({"id": z.id, "titel": z.title, "datum": z.target_date, "wochen": wochen, "distanz_m": z.distance_m, "zielzeit_s": z.target_time_s});
+    let titel = z.title.trim().trim_end_matches('.');
+    let frist = format!("Bis zu deinem Ziel „{titel}“ {}.", if wochen == 1 { "ist es noch eine Woche".into() } else { format!("sind es noch {wochen} Wochen") });
+    let tage = (z.target_date - jetzt.with_timezone(&Local).date_naive()).num_days();
+    let grund = json!({"tage": tage, "id": z.id, "titel": z.title, "datum": z.target_date, "wochen": wochen, "distanz_m": z.distance_m, "zielzeit_s": z.target_time_s});
     let Some(distanz) = z.distance_m.filter(|_| z.ist_sportart("running")) else { return Ok(json!({"ziel": grund})) };
     let p = prognose::berechnen(conn, distanz, jetzt)?;
     // Ein Punkt je Monat, jeder nur aus den Laeufen der 16 Wochen davor
@@ -370,7 +402,7 @@ fn ziel(conn: &Connection, jetzt: DateTime<Utc>, out: &mut Vec<Aussage>) -> Resu
         None => out.push(Aussage {
             thema: "Ziel",
             ton: "neutral",
-            text: format!("{} ist in {wochen} Wochen. Für eine Prognose fehlt ein Lauf über mindestens 5 km aus den letzten 16 Wochen.", z.title),
+            text: format!("{frist} Für eine Prognose fehlt ein Lauf über mindestens 5 km aus den letzten 16 Wochen."),
             begriffe: &["prognose"],
             quelle: None,
         }),
@@ -380,7 +412,7 @@ fn ziel(conn: &Connection, jetzt: DateTime<Utc>, out: &mut Vec<Aussage>) -> Resu
                 let (dein, verb) = if p.basis_name.ends_with("km") { ("Deine", "ergeben") } else { ("Dein", "ergibt") };
                 format!("{dein} {} in {} ({alter}) {verb} rechnerisch {rest}", p.basis_name, zeit(p.basis_s))
             };
-            let mut text = format!("{} ist in {wochen} Wochen. ", z.title);
+            let mut text = format!("{frist} ");
             text += &match p.realistisch_s {
                 Some((von, bis)) => satz(&format!(
                     "{} für {}. Bei Freizeitläufern ist diese Rechnung für einen Marathon oft 10 bis 20 Minuten zu schnell, realistisch sind zurzeit eher {} bis {}.",
