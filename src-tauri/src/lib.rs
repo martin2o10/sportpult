@@ -988,6 +988,16 @@ fn open_link(app: AppHandle, ziel: String) -> Result<(), String> {
         "claude-keys" => "https://platform.claude.com/settings/keys",
         "claude" => "https://claude.ai/new",
         "versionen" => "https://github.com/martin2o10/sportpult/releases",
+        "quelltext" => "https://github.com/martin2o10/sportpult",
+        "lizenz" => "https://github.com/martin2o10/sportpult/blob/main/LICENSE",
+        "bausteine" => {
+            // Liegt nur dem Installer bei, siehe installer.conf.json.
+            let datei = app.path().resource_dir().map_err(|e| e.to_string())?.join("DRITTLIZENZEN.txt");
+            if !datei.is_file() {
+                return Err("Die Liste der Bausteine gehört zum Installer. In dieser selbst gebauten Version fehlt sie".into());
+            }
+            return app.opener().open_path(datei.to_string_lossy(), None::<&str>).map_err(|_| format!("Die Datei ließ sich nicht öffnen. Du findest sie hier: {}", datei.display()));
+        }
         _ => return Err("unbekanntes Ziel".into()),
     };
     app.opener()

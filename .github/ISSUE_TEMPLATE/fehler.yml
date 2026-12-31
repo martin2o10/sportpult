@@ -1,0 +1,42 @@
+name: Fehler melden
+description: Etwas funktioniert nicht, wie es soll.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Dieses Formular ist öffentlich. Bitte keine Zugänge, Trainings- oder Gesundheitsdaten eintragen, auch nicht auf Bildschirmfotos.
+  - type: textarea
+    id: was
+    attributes:
+      label: Was ist passiert?
+      description: Und was hättest du erwartet?
+    validations:
+      required: true
+  - type: textarea
+    id: schritte
+    attributes:
+      label: Wie lässt es sich nachstellen?
+      placeholder: "1. Einstellungen öffnen\n2. ..."
+  - type: input
+    id: version
+    attributes:
+      label: Version von Sportpult
+      description: Steht unten im Menü.
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Betriebssystem
+      placeholder: Windows 11
+  - type: textarea
+    id: meldung
+    attributes:
+      label: Text der Fehlermeldung
+  - type: checkboxes
+    id: privat
+    attributes:
+      label: Datenschutz
+      options:
+        - label: Meine Angaben enthalten keine Zugänge und keine persönlichen Daten.
+          required: true

@@ -4,6 +4,9 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   core-tests:
     name: Core-Tests (alle Fach-Crates inkl. Analyse)
@@ -70,6 +73,8 @@ jobs:
           node-version: 24
       - name: Tauri-CLI installieren
         run: npm install --no-audit --no-fund
+      - name: Lizenzen der Bausteine sammeln
+        run: node werkzeuge/lizenzen.mjs
       - name: Installer bauen
         # Der Schluessel fuer signierte Updates liegt nur als Secret auf GitHub.
         # Ohne ihn entsteht derselbe Installer, nur ohne Update per Klick.
@@ -81,10 +86,10 @@ jobs:
         run: |
           if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ] && [ -n "$SPORTPULT_UPDATE_PUBKEY" ]; then
             node -e 'require("fs").writeFileSync("update.conf.json", JSON.stringify({bundle:{createUpdaterArtifacts:true},plugins:{updater:{pubkey:process.env.SPORTPULT_UPDATE_PUBKEY.trim()}}}))'
-            npx tauri build --bundles nsis --config update.conf.json
+            npx tauri build --bundles nsis --config src-tauri/installer.conf.json --config update.conf.json
           else
             unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
-            npx tauri build --bundles nsis
+            npx tauri build --bundles nsis --config src-tauri/installer.conf.json
           fi
       - uses: actions/upload-artifact@v4
         with:

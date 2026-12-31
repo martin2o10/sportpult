@@ -1,0 +1,103 @@
+# Entwicklung
+
+Texte in der App sind Deutsch mit Umlauten, Kommentare im Code Deutsch in Umschrift (ae, oe, ue).
+
+## Tech-Stack
+
+- Tauri 2 (Desktop-App fuer Windows, macOS, Linux)
+- Rust im Backend, schlankes Frontend aus getrenntem HTML, CSS und JavaScript ohne Build-Schritt
+- SQLite als einziger lokaler Datenspeicher, Datei liegt im Benutzerprofil
+
+## Projektstruktur
+
+```text
+sportpult/
+├── crates/core/          Kernlogik: SQLite-Schema, Migrationen, Secret-Handling, Hash
+│   ├── migrations/       versionierte SQL-Migrationen
+│   └── tests/            deterministische Tests (Schema, Secrets)
+├── crates/connectors/    Garmin, Concept2, Strava (nur lesend)
+├── crates/sync/          Abgleich, Aenderungserkennung, Vereinigung der Quellen
+├── crates/analysis/      Bewertung je Einheit, Ziele, Bestleistungen
+├── crates/plan/          Trainingsprofil, Auftrag an die KI, Planformat, Kalender, Feedback
+├── crates/verlauf/       FIT-Dateien lesen, Verlaeufe, Strecken
+├── crates/insights/      Stagnations-Erkennung (zurzeit nicht in der Oberflaeche)
+├── crates/digest/        Wochenbericht und Telegram (zurzeit nicht in der Oberflaeche)
+├── crates/chat/          Chat (zurzeit nicht in der Oberflaeche, siehe Issue #6)
+├── src-tauri/            Tauri-App (Commands, Config, Capabilities, Icons)
+├── frontend/             HTML, CSS, JavaScript, sauber getrennt
+├── tests/                Pruefungen mit Node, erfundene Beispieldaten
+├── werkzeuge/            Lizenzliste fuer den Installer
+└── .github/workflows/    CI-Pipeline
+```
+
+## Voraussetzungen und Start
+
+- Rust (stable) und Node.js 24
+- Unter Linux ausserdem die Pakete aus dem Job `tauri-check` in `.github/workflows/ci.yml`
+- `npm install` holt die Tauri-CLI
+- `npm run dev` startet die App
+- `npm run build` baut einen Installer fuer das eigene Betriebssystem
+
+Wer einen Installer weitergibt, muss die Lizenzen der Bausteine beilegen, so wie die CI:
+
+```text
+node werkzeuge/lizenzen.mjs
+npx tauri build --bundles nsis --config src-tauri/installer.conf.json
+```
+
+Das Skript bricht ab, wenn ein neuer Baustein eine Lizenz hat, die noch nicht als vertraeglich mit der
+AGPL-3.0 eingetragen ist.
+
+### Mit Beispieldaten starten (Linux)
+
+`tests/beispieldaten.py` und `tests/beispielplan.py` erzeugen erfundene Daten, Anleitung jeweils oben in der
+Datei. So laesst sich alles ohne eigenes Garmin-Konto ausprobieren.
+
+## Datenmodell
+
+Die wichtigsten Tabellen:
+
+- `activity`: eine Zeile pro realer Aktivitaet (Startzeit, Dauer, Sportart, Quelle-Master, Distanz, Kalorien, Trainingseffekt u. a.)
+- `activity_source_link`: alle Quell-IDs einer Aktivitaet, UNIQUE auf (source, external_id)
+- `activity_history`: alte Versionen vor jedem Ueberschreiben (Versionshistorie als JSON-Snapshot)
+- `raw_payload`: Rohdaten der Quelle inklusive SHA-256-Hash des Payloads
+- `sync_state`: Sync-Status je Quelle, ohne Secrets
+- `erg_detail`: Concept2-Erg-Details (Schlaege, Schlagfrequenz, Drag Factor, 500-m-Split u. a.)
+- `strength_set`: Kraft-Saetze (Uebung, Wiederholungen, Gewicht)
+- `exercise` und `exercise_alias`: Uebungs-Mapping und Muskelgruppen, normalisierte Namen je Quelle
+- `daily_health`: Tagesgesundheitswerte (Gewicht in Gramm, Schlaf, Stress, HRV u. a.), Schluessel (date, source)
+- `activity_samples`: optionale Messwert-Zeitreihen pro Aktivitaet
+- `training_plan_text`: Planfassungen mit der Rueckmeldung, aus der sie entstanden sind
+- `original_file`: gesicherte Originaldateien (Ordner `originale` neben der Datenbank)
+- `goals`: Ziele mit Typ Richtungsziel (direction) oder Ereignisziel (event)
+- `guidelines`: Leitlinien-Regeln als Bedingung plus Aktion (JSON)
+- `planned_workouts`: geplante Einheiten
+- `insight`: Insight mit Typ, Momentaufnahme, Meldung, Status (pending, accepted, dismissed)
+- `chat_message`: Dialoghistorie (Rolle, Inhalt, Kanal, Zeit, Insight-Verweise)
+- `secret_store`: lokaler Fallback-Speicher fuer Secrets, nie synchronisiert
+
+Konventionen: Zeitfelder sind ISO 8601 UTC als Text, Datumfelder `YYYY-MM-DD`, JSON-Spalten
+speichern JSON als Text.
+
+## Secret-Handling
+
+- API-Keys und Tokens liegen nur lokal: primaer im OS-Keychain (Windows Credential Manager,
+  macOS Keychain, Linux Secret Service), Fallback in der Tabelle `secret_store` der lokalen Datenbank.
+- Die Wahl ist automatisch (`default_store` in `crates/core/src/secrets.rs`): Keychain, wenn in der
+  Umgebung erreichbar, sonst SQLite. Es gibt keine Config-Datei dafuer. Beim ersten Wechsel werden
+  vorhandene SQLite-Secrets in den Keychain uebernommen und aus der Datenbank entfernt.
+- Niemals im Repo, niemals in Commits, niemals in Logs, niemals in Config-Dateien.
+- Der Rust-Typ `Secret` gibt den Wert in Debug und Display nicht aus.
+
+## Tests
+
+- `cargo test --workspace`: alle Crates (die Tauri-App braucht unter Linux WebKitGTK)
+- `node tests/schema_check.mjs`: wendet die Migrationen auf eine In-Memory-Datenbank an und prueft Tabellen und Constraints
+- `node tests/teilen_check.mjs`, `node tests/begriffe_check.mjs`, `node tests/icons_check.mjs`
+- Die CI laeuft bei jedem Push und Pull Request
+
+## Versionen veroeffentlichen
+
+Der Job `update-bereitstellen` legt nach jedem Merge auf main mit neuer Versionsnummer ein oeffentliches Release an,
+sobald der Signaturschluessel hinterlegt ist (`TAURI_SIGNING_PRIVATE_KEY`, `SPORTPULT_UPDATE_PUBKEY`). Ohne
+Schluessel veroeffentlicht er nichts.

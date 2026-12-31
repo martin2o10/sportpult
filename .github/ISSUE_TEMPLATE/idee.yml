@@ -1,0 +1,14 @@
+name: Idee vorschlagen
+description: Etwas, das Sportpult können sollte.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: wofuer
+    attributes:
+      label: Was möchtest du tun, das heute nicht geht?
+    validations:
+      required: true
+  - type: textarea
+    id: idee
+    attributes:
+      label: Wie könnte es aussehen?

@@ -85,7 +85,7 @@ Dieses Protokoll ist die zentrale Uebergabe-Stelle fuer alle KI-Sessions, die an
 - Offen (Vorschlaege aus dem Faktencheck, noch nicht umgesetzt): Kraft-Stagnation ueber e1RM/Wiederholungs-Bestwerte und Planphase, Kraftvolumen als harte Saetze je Muskelgruppe, Laufumfang-Warnung bei >30 % in 2 Wochen, Arbeit pro Schlag als Erg-Kennzahl, Zonen-Definition als Einstellung.
 
 ### 2026-12-20, 17:30 UTC (Claude Code)
-- Martin will nach jeder Einheit wissen, was gut war und was besser geht, allgemein und mit Blick aufs Ziel. Seine Richtung ist dauerhaft Trailrunning; 2027 ist ein Marathon die Ausnahme (Saisonziel). Persoenliche Ziele stehen nicht im Repo, nur in der lokalen DB.
+- Martin will nach jeder Einheit wissen, was gut war und was besser geht, allgemein und mit Blick aufs Ziel. Es gibt eine dauerhafte Richtung und ein zeitlich begrenztes Saisonziel. Persoenliche Ziele stehen nicht im Repo, nur in der lokalen DB.
 - Branch feature/analyse-ziele (Basis main nach PR #7/#8): (1) Neues Modul ziele.rs: Saisonziel = goals.type 'event' mit Datum, Zielzeit (metric time_s), Strecke und Wochenrahmen in config; Richtung = 'direction'. Ein vergangenes Saisonziel zaehlt nicht mehr. Speichern, Status, Liste fuer die UI. (2) bewertung.rs: Gut / Besser machen / Info, jeder Punkt mit Bezug und Quelle; Text fuer Telegram und UI, suggestions = Verbesserungen. (3) Evaluatoren: Laufumfang-Warnung >30 % in 2 Wochen, FIRST-Wochenstruktur, Anteil schneller als Zielpace, e1RM- und Wiederholungs-Bestwerte, Saetze je Muskelgruppe, Arbeit pro Schlag am Erg, eigener Wochenrahmen. Regeln und Quellen in docs/sportwissen.md, Abschnitt "Regeln der Analyse". (4) Tauri: goals_list, goal_save, goal_set_status; Push-Text "Analyse Lauf/Kraft/Erg". (5) UI: Abschnitte Analysen und Ziele. (6) Digest zeigt das Saisonziel.
 - Tests: 11 neue im analysis-Crate (ziele_bewertung.rs), alle bisherigen gruen.
 - Offen: Planbezug (welche Einheit war locker/hart gewollt) erst mit Trainingsplaenen; KI-Formulierung mit Claude (Issue #6); Pulszonen als Einstellung.
@@ -168,3 +168,11 @@ Dieses Protokoll ist die zentrale Uebergabe-Stelle fuer alle KI-Sessions, die an
 - "Tagesform" 0 bis 100 (crates/analysis/src/gesundheit.rs) ist eine eigene Rechnung mit offener Zusammensetzung, Regeln und Quellen in docs/sportwissen.md. Garmins Body Battery steht nur daneben.
 - Gesundheitswerte bleiben auf dem PC. In den Auftrag an die KI kommen Mittelwerte nur, wenn der Schalter auf der Seite an ist, anfangs ist er aus.
 - Migration 0013 wird hinten angehaengt. Weitere Migrationen immer hinter die auf main vorhandenen, auch wenn die Dateinummer kleiner ist.
+
+### 2026-12-31, 07:30 UTC (Claude Code)
+- Repo fuer Fremde aufbereitet, Branch feature/open-source, Version 0.5.1: README neu (Nutzer zuerst, Bilder mit erfundenen Daten, klare Hinweise zu Garmin und Datenschutz), Technik nach docs/entwicklung.md, dazu CONTRIBUTING.md, SECURITY.md und Vorlagen fuer Issues.
+- Der Installer enthaelt jetzt LICENSE.txt und DRITTLIZENZEN.txt (werkzeuge/lizenzen.mjs). Bisher fehlten die Lizenztexte der Bausteine, die viele davon verlangen. Alle Lizenzen vertragen sich mit der AGPL-3.0.
+- Einstellungen: Karte "Ueber Sportpult" mit Quelltext und Lizenzen.
+- Entfernt: docs/prompt-vibe-sportpult.md (erledigter Arbeitsauftrag vom November). Im Eintrag vom 20.12., 17:30 ist ein Satz zu Martins persoenlichen Zielen verallgemeinert.
+- Geprueft: keine Zugaenge und keine Gesundheitsdaten im Repo oder in der Historie.
+- Nicht gemacht, braucht Martins Entscheidung: erstes oeffentliches Release, Lizenz oder Historie aendern. Achtung: Sobald der Signaturschluessel hinterlegt ist, veroeffentlicht die CI bei jeder neuen Version selbst.
