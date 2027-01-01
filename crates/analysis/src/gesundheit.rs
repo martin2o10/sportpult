@@ -264,6 +264,70 @@ fn verdichten(r: &Reihe, ab: Option<NaiveDate>, s: Schritt) -> Vec<(NaiveDate, f
     out.into_iter().map(|(d, z)| (d, mittel(&z))).collect()
 }
 
+/// Erholung der letzten Woche fuer den Trainingszustand.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Erholung {
+    /// Es gibt genug Werte fuer eine Aussage.
+    pub gemessen: bool,
+    /// Zeichen schlechter Erholung, in Worten.
+    pub zeichen: Vec<&'static str>,
+    pub genau: Vec<String>,
+}
+
+/// Unter sechs Stunden im Wochenmittel gilt als Zeichen (eigene Festlegung).
+/// Empfohlen sind sieben, aber viele schlafen dauerhaft etwas weniger.
+const WENIG_SCHLAF_H: f64 = 6.0;
+
+/// Wochenmittel gegen den Normalbereich davor, dazu das eigene Gefuehl nach dem
+/// Training. Gefuehl zeigt Belastung oft zuverlaessiger als Messwerte [Saw 2016].
+pub(crate) fn erholung(conn: &Connection, heute: NaiveDate) -> Result<Erholung, Error> {
+    let w = Werte::laden(conn, heute - Duration::days(NORMAL_TAGE + 7))?;
+    let mut e = Erholung::default();
+    let vor = heute - Duration::days(6);
+    let woche = |k: &str| Some(w.fenster(k, heute, 7)).filter(|v| v.len() >= 4).map(|v| mittel(&v));
+    if let Some((p, (m, s))) = woche("ruhepuls").zip(w.normal("ruhepuls", vor, |x| x)) {
+        e.gemessen = true;
+        if p > m + s.max(PULS_STREUUNG) {
+            e.zeichen.push("Ruhepuls höher");
+        }
+        e.genau.push(format!("Ruhepuls: im Schnitt {} in der letzten Woche, davor {}.", de(p, 0), de(m, 0)));
+    }
+    if let Some((h, (m, s))) = woche("hrv").zip(w.normal("hrv", vor, f64::ln)) {
+        e.gemessen = true;
+        if h < (m - s).exp() {
+            e.zeichen.push("Herzratenvariabilität niedriger");
+        }
+        e.genau.push(format!("Herzratenvariabilität: im Schnitt {} Millisekunden in der letzten Woche, davor {}.", de(h, 0), de(m.exp(), 0)));
+    }
+    if let Some(h) = woche("schlaf_h") {
+        e.gemessen = true;
+        if h < WENIG_SCHLAF_H {
+            e.zeichen.push("wenig Schlaf");
+        }
+        e.genau.push(format!("Schlaf: im Schnitt {} pro Nacht.", dauer(h * 3600.0)));
+    }
+    // (schlecht oder zu hart) je Einheit der letzten 14 Tage mit einer Angabe
+    let gefuehl: Vec<bool> = conn
+        .prepare(
+            "SELECT COALESCE(w.gefuehl <= 2, 0) OR COALESCE(w.empfinden = 'hart', 0) FROM aktivitaet_eigen w JOIN activity a ON a.id = w.activity_id
+              WHERE (w.gefuehl IS NOT NULL OR w.empfinden IS NOT NULL) AND a.start_time >= ?1",
+        )?
+        .query_map([(heute - Duration::days(13)).to_string()], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    if gefuehl.len() >= 3 {
+        e.gemessen = true;
+        let n = gefuehl.iter().filter(|x| **x).count();
+        if n * 2 >= gefuehl.len() {
+            e.zeichen.push("Training fühlt sich schwer an");
+        }
+        e.genau.push(format!("Dein Gefühl: {n} von {} Einheiten der letzten 14 Tage waren zu hart oder fühlten sich schlecht an.", gefuehl.len()));
+    }
+    if !e.gemessen {
+        e.genau.push("Dafür braucht es Werte aus mindestens vier Nächten der letzten Woche oder dein Gefühl zu drei Einheiten der letzten 14 Tage.".into());
+    }
+    Ok(e)
+}
+
 /// Woche gegen den eigenen Normalbereich. Unter vier Messungen schwankt der
 /// Mittelwert zu stark (Buchheit 2014).
 fn aussagen(w: &Werte, heute: NaiveDate) -> Vec<Aussage> {

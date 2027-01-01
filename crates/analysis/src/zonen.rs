@@ -183,9 +183,19 @@ pub struct Last {
     pub geschaetzt: bool,
 }
 
+/// Beim Krafttraining steigt der Puls wenig, auch wenn es hart ist. Darum zaehlt
+/// dort die Anstrengung [Haddad 2017], ohne Angabe die uebliche eigene, sonst
+/// eine mittlere (eigene Festlegung).
+pub const KRAFT_MITTEL: f64 = 5.0;
+
+pub fn last_kraft(dauer_s: f64, anstrengung: Option<f64>, ueblich: Option<f64>) -> Last {
+    let a = anstrengung.or(ueblich).unwrap_or(KRAFT_MITTEL);
+    Last { punkte: dauer_s / 60.0 * a / 2.0, geschaetzt: anstrengung.is_none() }
+}
+
 /// Edwards: Minuten x Zone. Ohne Verlauf zaehlt der mittlere Puls, ohne Puls die
 /// eigene Angabe zur Anstrengung (1-10, halbiert auf dieselbe Skala), sonst die
-/// Dauer wie eine lockere Einheit.
+/// Dauer wie eine lockere Einheit. Fuer Krafttraining gilt `last_kraft`.
 pub fn last(dauer_s: f64, puls: Option<&[(f64, f64)]>, mittel: Option<f64>, anstrengung: Option<f64>, grenzen: Option<&[f64; 5]>) -> Last {
     let min = dauer_s / 60.0;
     let punkte = |f: f64| Last { punkte: min * f, geschaetzt: false };

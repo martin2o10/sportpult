@@ -11,7 +11,8 @@ use sportpult_core::rusqlite::{params, Connection, Error};
 use crate::evaluators::{bester_satz, wdh_grenze, median, saetze_je_gruppe, ts, HART_ANTEIL_MAX};
 use crate::text::{dauer, de, km, kurz, mmss, ortstag, und, vor, zeit};
 use crate::zonen::{self, Einteilung};
-use crate::{prognose, ziele};
+use crate::trainingszustand::{self, Leistung, Training};
+use crate::{gesundheit, prognose, ziele};
 
 /// Eine Aussage mit ihrem Thema. `ton`: "gut", "achtung" oder "neutral".
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -34,6 +35,29 @@ pub(crate) struct Tag {
 
 /// Mindestabstand, ab dem sich die Ausdauer veraendert hat (eigene Festlegung).
 const AUSDAUER_SCHWELLE: f64 = 0.02;
+/// Beim Rudern in Watt: Die Leistung waechst mit der dritten Potenz des Tempos.
+const RUDERN_SCHWELLE: f64 = 0.04;
+/// So viele Einheiten braucht jeder der beiden Zeitraeume.
+const VERGLEICH_MIN: usize = 4;
+
+/// Veraenderung der Mediane und ob sie groesser ist als das, was die eigenen
+/// Schwankungen von selbst ergeben. Die Grenze waechst mit der Streuung und sinkt
+/// mit der Zahl der Einheiten: 1,645 Standardfehler eines Medians.
+fn vergleichen(neu: &[f64], alt: &[f64], mindestens: f64) -> Option<(f64, &'static str)> {
+    if neu.len() < VERGLEICH_MIN || alt.len() < VERGLEICH_MIN {
+        return None;
+    }
+    let (n, a) = (median(neu)?, median(alt)?);
+    let quadrate = |w: &[f64]| -> f64 {
+        let m = w.iter().sum::<f64>() / w.len() as f64;
+        w.iter().map(|x| (x - m).powi(2)).sum()
+    };
+    let (k, l) = (neu.len() as f64, alt.len() as f64);
+    let streuung = ((quadrate(neu) + quadrate(alt)) / (k + l - 2.0)).sqrt() / a;
+    let grenze = mindestens.max(1.645 * 1.2533 * streuung * (1.0 / k + 1.0 / l).sqrt());
+    let d = n / a - 1.0;
+    Some((d, if d >= grenze { "steigt" } else if d <= -grenze { "sinkt" } else if d.abs() >= mindestens { "unklar" } else { "stabil" }))
+}
 
 pub fn ansicht(conn: &Connection, jetzt: DateTime<Utc>) -> Result<Value, Error> {
     let heute = jetzt.with_timezone(&Local).date_naive();
@@ -48,8 +72,13 @@ pub fn ansicht(conn: &Connection, jetzt: DateTime<Utc>) -> Result<Value, Error> 
     let ziel = ziel(conn, jetzt, &mut aussagen)?;
     let entwicklung = entwicklung(conn, heute)?;
     let zwei_wochen = letzte_14(&tage, heute);
+    let zustand = (!tage.is_empty()).then(|| -> Result<_, Error> {
+        let leistung = leistungen(conn, jetzt, &ausdauer, &kraft, hfmax.as_ref().map(|h| h.wert))?;
+        Ok(trainingszustand::bestimmen(&training(&tage, heute, &belastung), &leistung, &gesundheit::erholung(conn, heute)?))
+    });
+    let zustand = zustand.transpose()?;
     Ok(json!({
-        "tage": zwei_wochen,
+        "tage": zwei_wochen, "trainingszustand": zustand,
         "stand": heute, "aussagen": aussagen, "hfmax": hfmax, "belastung": belastung, "ausdauer": ausdauer,
         "verteilung": verteilung, "kraft": kraft, "ziel": ziel, "entwicklung": entwicklung,
     }))
@@ -65,6 +94,11 @@ pub(crate) fn tage(conn: &Connection, jetzt: DateTime<Utc>, n: i64, einteilung: 
     let zeilen: Vec<(i64, String, String, f64, Option<f64>, Option<f64>)> = stmt
         .query_map([&ab, &bis], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?
         .collect::<Result<_, _>>()?;
+    let eigene: Vec<f64> = conn
+        .prepare("SELECT w.anstrengung FROM aktivitaet_eigen w JOIN activity a ON a.id = w.activity_id WHERE a.sport_type = 'strength' AND w.anstrengung IS NOT NULL")?
+        .query_map([], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    let ueblich = median(&eigene);
     Ok(zeilen
         .into_iter()
         .filter_map(|(id, start, sport, s, mittel, rpe)| {
@@ -72,9 +106,9 @@ pub(crate) fn tage(conn: &Connection, jetzt: DateTime<Utc>, n: i64, einteilung: 
             let grenzen = einteilung.map(|e| e.grenzen(&sport));
             Some(Tag {
                 datum: ortstag(&start)?,
-                sport,
                 stunden: s / 3600.0,
-                last: zonen::last(s, p, mittel, rpe, grenzen.as_ref()),
+                last: if sport == "strength" { zonen::last_kraft(s, rpe, ueblich) } else { zonen::last(s, p, mittel, rpe, grenzen.as_ref()) },
+                sport,
                 zonen: p.zip(grenzen).map(|(p, g)| zonen::verteilen(p, &g)),
                 locker_s: p.zip(einteilung).map_or(0.0, |(p, e)| e.locker(p)),
             })
@@ -209,15 +243,15 @@ fn ausdauer(conn: &Connection, jetzt: DateTime<Utc>, hfmax: Option<f64>, out: &m
     };
     let (neu, alt) = (im(42, 0), im(126, 42));
     let mut vergleich = Value::Null;
-    if neu.len() >= 4 && alt.len() >= 4 {
+    if let Some((_, tendenz)) = vergleichen(&neu, &alt, AUSDAUER_SCHWELLE) {
         let (n, a) = (median(&neu).unwrap(), median(&alt).unwrap());
-        let d = n / a - 1.0;
-        let tendenz = if d >= AUSDAUER_SCHWELLE { "steigt" } else if d <= -AUSDAUER_SCHWELLE { "sinkt" } else { "stabil" };
         vergleich = json!({"tendenz": tendenz, "neu": tempo(n), "alt": tempo(a)});
         let zahlen = format!("bei Puls {bezug:.0} auf ebener Strecke {} pro km, in den drei Monaten davor {}", mmss(tempo(n)), mmss(tempo(a)));
-        let (ton, text) = if d >= AUSDAUER_SCHWELLE {
+        let (ton, text) = if tendenz == "steigt" {
             ("gut", format!("Deine Ausdauer beim Laufen wird besser: In den letzten sechs Wochen läufst du {zahlen}."))
-        } else if d <= -AUSDAUER_SCHWELLE {
+        } else if tendenz == "unklar" {
+            ("neutral", format!("Deine Ausdauer beim Laufen zeigt noch keine klare Richtung: {zahlen}. Deine Läufe schwanken zurzeit stärker als dieser Unterschied."))
+        } else if tendenz == "sinkt" {
             ("neutral", format!("Du läufst bei gleichem Puls zurzeit etwas langsamer: {zahlen}. Das kann an Wärme, Gelände, Müdigkeit oder weniger Training liegen."))
         } else {
             ("neutral", format!("Deine Ausdauer beim Laufen ist stabil: {zahlen}."))
@@ -238,6 +272,116 @@ fn ausdauer(conn: &Connection, jetzt: DateTime<Utc>, hfmax: Option<f64>, out: &m
     }
     let punkte: Vec<Value> = laeufe.iter().filter(|(d, _)| *d > heute - Duration::days(126)).map(|(d, e)| json!([d, tempo(*e)])).collect();
     Ok(json!({"puls": bezug, "monate": reihe, "punkte": punkte, "vergleich": vergleich, "laeufe_neu": neu.len(), "laeufe_alt": alt.len()}))
+}
+
+/// Ruhiges Rudern mit Puls: Watt je Herzschlag. Nur Einheiten ohne Pausen und mit
+/// aehnlichem Puls, sonst vergliche man lockeres mit hartem Rudern.
+struct Rudern {
+    neu: Vec<f64>,
+    alt: Vec<f64>,
+    puls: f64,
+    /// Rudereinheiten im ganzen Zeitraum, auch die nicht vergleichbaren.
+    alle: usize,
+}
+
+fn rudern(conn: &Connection, jetzt: DateTime<Utc>, hfmax: Option<f64>) -> Result<Rudern, Error> {
+    let heute = jetzt.with_timezone(&Local).date_naive();
+    type Zeile = (String, f64, Option<f64>, Option<f64>, bool);
+    let zeilen: Vec<Zeile> = conn
+        .prepare(
+            "SELECT a.start_time, a.duration_s, a.avg_heart_rate, e.avg_power_w,
+                    EXISTS (SELECT 1 FROM activity_source_link l JOIN raw_payload p ON p.source = l.source AND p.external_id = l.external_id
+                             WHERE l.activity_id = a.id AND l.source = 'concept2' AND json_valid(p.payload) AND json_extract(p.payload, '$.rest_time') > 0)
+               FROM activity a LEFT JOIN erg_detail e ON e.activity_id = a.id
+              WHERE a.sport_type = 'rowing' AND a.fraglich = 0 AND a.start_time >= ?1 AND a.start_time < ?2",
+        )?
+        .query_map([ts(jetzt - Duration::days(126)), ts(jetzt + Duration::days(1))], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
+        .collect::<Result<_, _>>()?;
+    let ruhig: Vec<(NaiveDate, f64, f64)> = zeilen
+        .iter()
+        .filter(|z| !z.4 && z.1 >= 900.0)
+        .filter_map(|z| Some((ortstag(&z.0)?, z.2?, z.3.filter(|w| *w > 0.0)?)))
+        .filter(|z| hfmax.is_some_and(|m| z.1 > 0.5 * m && z.1 < 0.87 * m))
+        .collect();
+    let neu = |d: NaiveDate| d > heute - Duration::days(42);
+    let puls = median(&ruhig.iter().filter(|z| neu(z.0)).map(|z| z.1).collect::<Vec<_>>()).unwrap_or_default();
+    let teil = |jung: bool| ruhig.iter().filter(|z| neu(z.0) == jung && (z.1 / puls - 1.0).abs() <= 0.06).map(|z| z.2 / z.1).collect();
+    Ok(Rudern { neu: teil(true), alt: teil(false), puls, alle: zeilen.len() })
+}
+
+fn training(tage: &[Tag], heute: NaiveDate, b: &Value) -> Training {
+    let v = b["verhaeltnis"].as_f64();
+    let (h7, h28) = (b["stunden_sieben"].as_f64().unwrap_or_default() * 3600.0, b["stunden_schnitt"].as_f64().unwrap_or_default() * 3600.0);
+    let genau = if v.is_some() {
+        format!("In den letzten sieben Tagen hast du {} trainiert, in den vier Wochen davor im Schnitt {} pro Woche. Verglichen werden Dauer und Anstrengung zusammen.", dauer(h7), dauer(h28))
+    } else {
+        "Für den Vergleich braucht es Einheiten aus mindestens drei der letzten fünf Wochen.".into()
+    };
+    Training { verhaeltnis: v, letzte_vor_tagen: tage.iter().map(|t| (heute - t.datum).num_days()).min(), genau }
+}
+
+/// Nur Sportarten, die in den letzten 18 Wochen vorkommen.
+fn leistungen(conn: &Connection, jetzt: DateTime<Utc>, ausdauer: &Value, kraft: &Value, hfmax: Option<f64>) -> Result<Vec<Leistung>, Error> {
+    let mut out = Vec::new();
+    let fehlt = |was: &str, neu: usize, alt: usize, n: usize| {
+        format!("{was} braucht es je {n} aus den letzten sechs Wochen (bisher {}) und aus den drei Monaten davor (bisher {}).", neu.min(n), alt.min(n))
+    };
+    let gelaufen: bool = conn.query_row("SELECT EXISTS (SELECT 1 FROM activity WHERE sport_type = 'running' AND start_time >= ?1)", [ts(jetzt - Duration::days(126))], |r| r.get(0))?;
+    if gelaufen {
+        let v = &ausdauer["vergleich"];
+        let richtung = ["steigt", "sinkt", "stabil", "unklar"].into_iter().find(|t| v["tendenz"] == *t);
+        let genau = match (richtung, ausdauer["puls"].as_f64()) {
+            (Some(_), Some(p)) => format!(
+                "Laufen: Bei Puls {p:.0} auf ebener Strecke läufst du {} pro km, in den drei Monaten davor {}.",
+                mmss(v["neu"].as_f64().unwrap_or_default()),
+                mmss(v["alt"].as_f64().unwrap_or_default())
+            ),
+            (None, Some(_)) => {
+                let n = |k: &str| ausdauer[k].as_u64().unwrap_or_default() as usize;
+                fehlt("Laufen: Ruhige Läufe mit Puls zählen, davon", n("laeufe_neu"), n("laeufe_alt"), VERGLEICH_MIN)
+            }
+            _ => "Laufen: Dafür fehlt deine maximale Herzfrequenz. Trag sie unter „Ich“, „Ziel und Zeit“ ein.".into(),
+        };
+        out.push(Leistung { sport: "Laufen", richtung, genau });
+    }
+    let r = rudern(conn, jetzt, hfmax)?;
+    if r.alle > 0 {
+        let richtung = vergleichen(&r.neu, &r.alt, RUDERN_SCHWELLE).map(|x| x.1);
+        let genau = match richtung {
+            Some(_) => format!(
+                "Rudern: Bei Puls {:.0} leistest du {} Watt, in den drei Monaten davor {}.",
+                r.puls,
+                de(median(&r.neu).unwrap_or_default() * r.puls, 0),
+                de(median(&r.alt).unwrap_or_default() * r.puls, 0)
+            ),
+            None => fehlt("Rudern: Ruhige Einheiten ab 15 Minuten mit ähnlichem Puls und ohne Pausen zählen, davon", r.neu.len(), r.alt.len(), VERGLEICH_MIN),
+        };
+        out.push(Leistung { sport: "Rudern", richtung, genau });
+    }
+    if kraft["mit_gewicht"] == true {
+        // Die mittlere Uebung, damit ein einzelner guter Satz nicht alles bestimmt.
+        let mut alle: Vec<(f64, &Value)> = kraft["uebungen"].as_array().into_iter().flatten().filter_map(|u| Some((u["veraenderung"].as_f64()?, u))).collect();
+        alle.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mitte = median(&alle.iter().map(|x| x.0).collect::<Vec<_>>());
+        let richtung = mitte.map(|m| if m >= 0.025 { "steigt" } else if m <= -0.05 { "sinkt" } else { "stabil" });
+        let genau = match mitte {
+            Some(m) => {
+                let wie = match (m * 100.0).round() {
+                    p if p >= 1.0 => format!("um {} % höher als", de(p, 0)),
+                    p if p <= -1.0 => format!("um {} % niedriger als", de(-p, 0)),
+                    _ => "so hoch wie".into(),
+                };
+                let n = alle.len();
+                format!("Kraft: Die geschätzte Maximalkraft ist {wie} in den drei Monaten davor, {}.", if n == 1 { "gemessen an einer Übung".into() } else { format!("als mittlerer Wert von {n} Übungen") })
+            }
+            None => {
+                let n = |k: &str| kraft[k].as_u64().unwrap_or_default() as usize;
+                fehlt("Kraft: Tage mit derselben Übung und Gewicht zählen, davon", n("tage_neu"), n("tage_alt"), 2)
+            }
+        };
+        out.push(Leistung { sport: "Kraft", richtung, genau });
+    }
+    Ok(out)
 }
 
 fn verteilung(tage: &[Tag], heute: NaiveDate, einteilung: Option<&Einteilung>, out: &mut Vec<Aussage>) -> Value {

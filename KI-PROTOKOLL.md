@@ -225,3 +225,9 @@ Dieses Protokoll ist die zentrale Uebergabe-Stelle fuer alle KI-Sessions, die an
 - Pulszonen aus Garmin (Martins Auftrag: "Nur Pulszonen"), Branch feature/pulszonen, Version 0.12.0, keine Migration. Aufbau:
   docs/entwicklung.md, Abschnitt "Pulszonen". Selbsteinschaetzung, Schuhe und Laufstil aus Garmin sind nicht beauftragt.
 - Mit erfundenen Antworten geprueft, nicht mit echtem Garmin-Konto und nicht unter Windows.
+
+### 2027-01-01, 17:30 UTC (Claude Code)
+- Trainingszustand (Martins Auftrag: "Ja, einbauen und Fehler beheben"), Branch feature/trainingszustand, Version 0.13.0, keine Migration.
+  Regeln in crates/analysis/src/trainingszustand.rs, Quellen in docs/sportwissen.md. Die Karte ersetzt "Deine Leistung zurzeit".
+- Behoben: Krafttraining zaehlte nach Puls und damit zu wenig. Die Ausdauer-Meldung kam bei wenigen Laeufen zu leicht.
+- Mit erfundenen Daten geprueft, nicht mit echten Konten und nicht unter Windows.

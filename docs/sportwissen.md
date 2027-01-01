@@ -108,13 +108,27 @@ Der Fokus (Muskelgruppe, Geraet) grenzt nur die Auswahl ein. Ablauf von "Aufsteh
 |---|---|
 | Pulszonen in % der maximalen Herzfrequenz: bis 72, 82, 87, 92, 100. Mit Garmin gelten stattdessen die dort eingestellten Zonen. Als locker gilt immer alles unter 82 % der maximalen Herzfrequenz, denn darauf bezieht sich der uebliche Anteil. Die maximale Herzfrequenz: eigene Angabe, sonst Garmin, sonst der zweithoechste Wert der Aufzeichnungen | [Olympiatoppen 2024] |
 | Anteil locker in 4 Wochen gegen 70 bis 90 % | [Stöggl 2015] |
-| Belastung = Minuten mal Zone; ohne Puls Minuten mal Anstrengung (1 bis 10) geteilt durch 2. Nur ein Vergleich mit den vier Wochen davor, keine Aussage zum Verletzungsrisiko, weil das Verhaeltnis von akuter zu chronischer Belastung dafuer umstritten ist | [Foster 2017], [Impellizzeri 2020] |
+| Belastung = Minuten mal Zone; ohne Puls Minuten mal Anstrengung (1 bis 10) geteilt durch 2. Krafttraining immer nach Anstrengung, weil der Puls sie dort schlecht abbildet (Zusammenhang mit Edwards nur r = 0,52); ohne Angabe der eigene uebliche Wert, sonst 5 (eigene Festlegung). Nur ein Vergleich mit den vier Wochen davor, keine Aussage zum Verletzungsrisiko, weil das Verhaeltnis von akuter zu chronischer Belastung dafuer umstritten ist | [Foster 2017], [Haddad 2017], [Impellizzeri 2020] |
 | Prognose nach Riegel mit Exponent 1,07; fuer Marathon aus kuerzeren Laeufen zusaetzlich 10 bis 20 Minuten Spanne, weil die Rechnung bei Freizeitlaeufern oft zu schnell ist | [Vickers 2016] |
 | Tempo auf der Ebene aus dem Energiebedarf je Steigung, Steigung auf 45 % begrenzt; Bergab-Vorteil hoechstens 15 % | [Minetti 2002], Grenze eigene Festlegung |
 | Renneinteilung: gleichmaessige Anstrengung nach demselben Modell | [Minetti 2002] |
 | Einsteiger am Ergometer: Hebelstufe 3 bis 5, Technik vor Tempo, Drag-Faktor ohne besten Wert | [C2-Damper], [C2-Einstieg], [C2-Tech] |
 
 Fehlen Daten, gibt es keine Aussage. Die Begriffe in der App (frontend/lexikon.js) sind Erklaerungen, keine Bewertungen. Nichts davon ersetzt aerztlichen Rat.
+
+## Regeln des Trainingszustands (Stand 2027-01-01)
+
+Ein Wort aus Training, Leistung und Erholung der letzten Wochen, keine Zahl. Die Zusammensetzung ist eine eigene Festlegung.
+
+| Regel | Quelle |
+|---|---|
+| Training nach Erholung (Herzratenvariabilitaet, Gefuehl) und Tempo bei gleichem Puls anzupassen half 30 Freizeitlaeufern mehr als ein fester Plan (10 km: 6,2 gegen 2,9 %). Das stuetzt die Auswahl der Zeichen, nicht die einzelnen Woerter | [Nuuttila 2022] |
+| Schlechte Erholung erst ab zwei Zeichen: Ruhepuls hoeher, Herzratenvariabilitaet niedriger (Wochenmittel gegen den Normalbereich), unter sechs Stunden Schlaf, Training fuehlt sich schwer an. Kein einzelner Wert belegt Ermuedung | [Buchheit 2014]; Gefuehl [Saw 2016]; Grenzen eigene Festlegung |
+| Leistung: Median von mindestens vier Einheiten der letzten sechs Wochen gegen mindestens vier der drei Monate davor. Die Aenderung muss 2 % (Rudern 4 % in Watt) und 1,645 Standardfehler der eigenen Streuung uebersteigen. In einer Simulation mit 3 % Streuung und je vier Laeufen sinken Fehlmeldungen so von 39 auf etwa 10 % | Streuung [Buchheit 2014], Grenzen eigene Festlegung |
+| Rudern: Watt je Herzschlag, nur ab 15 Minuten, ohne Pausen, Puls unter 87 % des Maximums und hoechstens 6 % neben dem ueblichen | eigene Festlegung |
+| Kraft: mittlere Aenderung der geschaetzten Maximalkraft ueber alle vergleichbaren Uebungen, ab +2,5 oder -5 % | eigene Festlegung |
+| Rad ohne Wattmesser: keine Aussage. VO2max wird nicht selbst geschaetzt | - |
+| Kein Fitness-Ermuedungs-Modell, weil es instabil ist und schlecht vorhersagt | [Imbach 2022] |
 
 ## Regeln der Seite "Gesundheit" (Stand 2026-12-30)
 
@@ -162,6 +176,10 @@ Garmins eigene Werte (Body Battery, Stress, Trainingsbereitschaft) stehen unvera
 - [Olympiatoppen 2024] https://olt-skala.nif.no/olt_2024_en.pdf
 - [Minetti 2002] https://air.unimi.it/handle/2434/14705
 - [Foster 2017] https://doi.org/10.3389/fnins.2017.00612
+- [Haddad 2017] https://pmc.ncbi.nlm.nih.gov/articles/PMC5673663/
+- [Nuuttila 2022] https://pmc.ncbi.nlm.nih.gov/articles/PMC9473708
+- [Saw 2016] https://pmc.ncbi.nlm.nih.gov/articles/PMC4789708
+- [Imbach 2022] https://pmc.ncbi.nlm.nih.gov/articles/PMC8799698
 - [Impellizzeri 2020] https://pmc.ncbi.nlm.nih.gov/articles/PMC7534938/
 - [C2-Einstieg] https://concept2.co.uk/node/109
 - [Frandsen 2025] https://pmc.ncbi.nlm.nih.gov/articles/PMC12421110/

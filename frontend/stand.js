@@ -144,8 +144,8 @@ function ausdauerTeil(a) {
     ablesen(g, 'Ruhige Läufe', x.map(px), (i) => [datum(a.punkte[i][0]), `${uhrzeit(a.punkte[i][1])} pro km bei Puls ${a.puls}`], (i) => { ring.setAttribute('visibility', 'visible'); ring.setAttribute('cx', px(x[i])); ring.setAttribute('cy', py(a.punkte[i][1])); }, () => ring.setAttribute('visibility', 'hidden'));
     return g;
   });
-  return { knoten: el('div', {}, el('h3', {}, 'Ausdauer'), el('p', { className: 'urteil' }, tendenz === 'steigt' ? `${s} Sekunden schneller pro km` : tendenz === 'sinkt' ? `${s} Sekunden langsamer pro km` : 'Stabil'),
-    el('p', {}, `Bei Puls ${a.puls} auf ebener Strecke, verglichen mit den drei Monaten davor. Jeder Punkt ist ein ruhiger Lauf, weiter oben ist schneller.${tendenz === 'sinkt' ? ' Langsamer kann an Wärme, Gelände, Müdigkeit oder weniger Training liegen.' : ''}`), bild, begriffe(['tempo_bei_puls'])) };
+  return { knoten: el('div', {}, el('h3', {}, 'Ausdauer'), el('p', { className: 'urteil' }, tendenz === 'steigt' ? `${s} Sekunden schneller pro km` : tendenz === 'sinkt' ? `${s} Sekunden langsamer pro km` : tendenz === 'unklar' ? 'Noch keine klare Richtung' : 'Stabil'),
+    el('p', {}, `Bei Puls ${a.puls} auf ebener Strecke, verglichen mit den drei Monaten davor. Jeder Punkt ist ein ruhiger Lauf, weiter oben ist schneller.${tendenz === 'sinkt' ? ' Langsamer kann an Wärme, Gelände, Müdigkeit oder weniger Training liegen.' : tendenz === 'unklar' ? ' Deine Läufe schwanken zurzeit stärker als der Unterschied.' : ''}`), bild, begriffe(['tempo_bei_puls'])) };
 }
 
 function mischungTeil(v) {
