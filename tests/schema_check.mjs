@@ -27,7 +27,7 @@ const expected = [
   'raw_payload_history', 'sync_state', 'erg_detail', 'strength_set',
   'exercise', 'exercise_alias', 'daily_health', 'activity_samples',
   'goals', 'guidelines', 'planned_workouts', 'insight', 'chat_message',
-  'secret_store', 'source_priority', 'merge_review', 'app_meta', 'activity_analysis', 'training_plan_text', 'plan_feedback', 'original_file',
+  'secret_store', 'source_priority', 'merge_review', 'app_meta', 'activity_analysis', 'training_plan_text', 'plan_feedback', 'original_file', 'plausibel',
   'datei_auswertung', 'original_fehler', 'aktivitaet_eigen', 'ziel_strecke',
   'gesundheit_tag', 'gesundheit_verlauf', 'gesundheit_abruf',
   'uebung_wunsch', 'schwachstelle', 'schwachstelle_eintrag',
@@ -50,6 +50,7 @@ const uniques = [
   ['raw_payload', ['source', 'external_id']],
   ['exercise', ['canonical_name']],
   ['exercise_alias', ['source', 'raw_name']],
+  ['plausibel', ['activity_id', 'art', 'satz']],
   ['merge_review', ['activity_id', 'candidate_source', 'candidate_external_id']],
   ['source_priority', ['sport_type', 'source']],
 ];
