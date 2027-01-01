@@ -186,12 +186,20 @@ async function verlasseZiele() {
   if (profilVorher && $('#profil-form').checkValidity() && (await profilSpeichern())) melde('Deine Angaben sind gespeichert.');
 }
 
+/// Deutlich hoehere Messungen heissen: Der Wert in Garmin ist vermutlich nur aus dem Alter berechnet.
+function pulsHinweis({ garmin, gemessen }) {
+  if (!garmin) return 'Leer lassen, wenn du sie nicht kennst. Dann nimmt Sportpult den Wert aus Garmin oder schätzt sie aus deinen Aufzeichnungen.';
+  const satz = `In Garmin steht ${zahl(garmin)}. Lass das Feld leer, dann gelten dieser Wert und deine Pulszonen aus Garmin.`;
+  return gemessen > garmin + 3 ? `${satz} Gemessen wurden aber schon ${zahl(gemessen)}. Prüf den Wert am besten in Garmin.` : satz;
+}
+
 async function ladeProfil() {
-  const p = await invoke('profile_get');
+  const [p, puls] = await Promise.all([invoke('profile_get'), invoke('max_pulse_hint')]);
   $('#p-von').value = p.stunden_von ?? '';
   $('#p-bis').value = p.stunden_bis ?? '';
   $('#p-einheiten').value = p.einheiten ?? '';
   $('#p-hfmax').value = p.hfmax ?? '';
+  $('#p-hfmax-hinweis').textContent = pulsHinweis(puls);
   $('#p-einschraenkungen').value = p.einschraenkungen;
   $('#p-ausruestung').value = p.ausruestung;
   $('#p-sonstiges').value = p.sonstiges;

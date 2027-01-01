@@ -528,3 +528,25 @@ fn gesundheit_sperrt_nach_einer_stoerung_nichts() {
     assert_eq!(gesperrt, 0);
     assert_eq!(lauf(jetzt + chrono::Duration::hours(1)), Ok(10));
 }
+
+#[test]
+fn pulszonen_landen_in_der_datenbank_und_bleiben_bei_leerer_antwort() {
+    use sportpult_connectors::gesundheit::paket;
+    const API: &str = "https://connectapi.garmin.com";
+    let conn = db::open_in_memory().unwrap();
+    let dir = std::env::temp_dir().join(format!("sportpult-pulszonen-{}", std::process::id()));
+    let jetzt = Utc.with_ymd_and_hms(2026, 2, 25, 8, 0, 0).unwrap();
+    let lauf = |antwort: &str, jetzt: chrono::DateTime<Utc>| {
+        let mock = MockHttp::new();
+        login_routes(&mock);
+        mock.route(&format!("{API}/biometric-service/heartRateZones/v2"), vec![(200, antwort)]);
+        mock.route(API, vec![]);
+        let c = GarminConnector::new(Box::new(mock), tokens());
+        paket(&conn, &c, &dir, jetzt.date_naive(), jetzt, 60, std::time::Duration::ZERO).unwrap();
+        conn.query_row("SELECT value FROM app_meta WHERE key = 'garmin_pulszonen'", [], |r| r.get::<_, String>(0)).unwrap()
+    };
+    let erst = lauf(r#"[{"sport": "RUNNING", "trainingMethod": "HR_MAX", "maxHeartRateUsed": 190, "zone1Floor": 95, "zone2Floor": 114, "zone3Floor": 133, "zone4Floor": 152, "zone5Floor": 171}]"#, jetzt);
+    assert!(erst.contains("RUNNING") && erst.contains("133"), "{erst}");
+    assert_eq!(lauf("[]", jetzt + chrono::Duration::hours(3)), erst);
+    std::fs::remove_dir_all(&dir).unwrap();
+}

@@ -10,7 +10,8 @@ use sportpult_core::rusqlite::{params, Connection, Error};
 
 use crate::evaluators::{bester_satz, wdh_grenze, median, saetze_je_gruppe, ts, HART_ANTEIL_MAX};
 use crate::text::{dauer, de, km, kurz, mmss, ortstag, und, vor, zeit};
-use crate::{prognose, ziele, zonen};
+use crate::zonen::{self, Einteilung};
+use crate::{prognose, ziele};
 
 /// Eine Aussage mit ihrem Thema. `ton`: "gut", "achtung" oder "neutral".
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -28,6 +29,7 @@ pub(crate) struct Tag {
     stunden: f64,
     pub(crate) last: zonen::Last,
     zonen: Option<[f64; 5]>,
+    locker_s: f64,
 }
 
 /// Mindestabstand, ab dem sich die Ausdauer veraendert hat (eigene Festlegung).
@@ -35,12 +37,13 @@ const AUSDAUER_SCHWELLE: f64 = 0.02;
 
 pub fn ansicht(conn: &Connection, jetzt: DateTime<Utc>) -> Result<Value, Error> {
     let heute = jetzt.with_timezone(&Local).date_naive();
-    let hfmax = zonen::hfmax(conn, jetzt)?;
+    let einteilung = zonen::einteilung(conn, jetzt)?;
+    let hfmax = einteilung.as_ref().map(|e| e.hfmax.clone());
     let mut aussagen = Vec::new();
-    let tage = tage(conn, jetzt, 16 * 7 + 1, hfmax.as_ref().map(|h| h.wert))?;
+    let tage = tage(conn, jetzt, 16 * 7 + 1, einteilung.as_ref())?;
     let belastung = belastung(&tage, heute, &mut aussagen);
     let ausdauer = ausdauer(conn, jetzt, hfmax.as_ref().map(|h| h.wert), &mut aussagen)?;
-    let verteilung = verteilung(&tage, heute, &mut aussagen);
+    let verteilung = verteilung(&tage, heute, einteilung.as_ref(), &mut aussagen);
     let kraft = kraft(conn, jetzt, &mut aussagen)?;
     let ziel = ziel(conn, jetzt, &mut aussagen)?;
     let entwicklung = entwicklung(conn, heute)?;
@@ -52,7 +55,7 @@ pub fn ansicht(conn: &Connection, jetzt: DateTime<Utc>) -> Result<Value, Error> 
     }))
 }
 
-pub(crate) fn tage(conn: &Connection, jetzt: DateTime<Utc>, n: i64, hfmax: Option<f64>) -> Result<Vec<Tag>, Error> {
+pub(crate) fn tage(conn: &Connection, jetzt: DateTime<Utc>, n: i64, einteilung: Option<&Einteilung>) -> Result<Vec<Tag>, Error> {
     let (ab, bis) = (ts(jetzt - Duration::days(n)), ts(jetzt + Duration::days(1)));
     let puls = zonen::pulsverteilungen(conn, &ab, &bis)?;
     let mut stmt = conn.prepare(
@@ -66,12 +69,14 @@ pub(crate) fn tage(conn: &Connection, jetzt: DateTime<Utc>, n: i64, hfmax: Optio
         .into_iter()
         .filter_map(|(id, start, sport, s, mittel, rpe)| {
             let p = puls.get(&id).map(Vec::as_slice);
+            let grenzen = einteilung.map(|e| e.grenzen(&sport));
             Some(Tag {
                 datum: ortstag(&start)?,
                 sport,
                 stunden: s / 3600.0,
-                last: zonen::last(s, p, mittel, rpe, hfmax),
-                zonen: p.zip(hfmax).map(|(p, h)| zonen::verteilen(p, h)),
+                last: zonen::last(s, p, mittel, rpe, grenzen.as_ref()),
+                zonen: p.zip(grenzen).map(|(p, g)| zonen::verteilen(p, &g)),
+                locker_s: p.zip(einteilung).map_or(0.0, |(p, e)| e.locker(p)),
             })
         })
         .collect())
@@ -235,12 +240,12 @@ fn ausdauer(conn: &Connection, jetzt: DateTime<Utc>, hfmax: Option<f64>, out: &m
     Ok(json!({"puls": bezug, "monate": reihe, "punkte": punkte, "vergleich": vergleich, "laeufe_neu": neu.len(), "laeufe_alt": alt.len()}))
 }
 
-fn verteilung(tage: &[Tag], heute: NaiveDate, out: &mut Vec<Aussage>) -> Value {
+fn verteilung(tage: &[Tag], heute: NaiveDate, einteilung: Option<&Einteilung>, out: &mut Vec<Aussage>) -> Value {
     let ab = heute - Duration::days(28);
     let letzte: Vec<&Tag> = tage.iter().filter(|t| t.datum > ab).collect();
     let mut sport: BTreeMap<&str, (f64, u32)> = BTreeMap::new();
     let mut z = [0.0; 5];
-    let mut ausdauer_h = 0.0;
+    let (mut ausdauer_h, mut locker_s) = (0.0, 0.0);
     for t in &letzte {
         let e = sport.entry(&t.sport).or_default();
         e.0 += t.stunden;
@@ -248,6 +253,7 @@ fn verteilung(tage: &[Tag], heute: NaiveDate, out: &mut Vec<Aussage>) -> Value {
         // Bei Kraft und Yoga sagt der Puls nichts ueber die Verteilung.
         if ["running", "cycling", "rowing"].contains(&t.sport.as_str()) {
             ausdauer_h += t.stunden;
+            locker_s += t.locker_s;
             if let Some(tz) = t.zonen {
                 z.iter_mut().zip(tz).for_each(|(a, b)| *a += b);
             }
@@ -258,7 +264,7 @@ fn verteilung(tage: &[Tag], heute: NaiveDate, out: &mut Vec<Aussage>) -> Value {
     let noetig = (0.6 * ausdauer_h * 3600.0).max(3.0 * 3600.0);
     let genug = gemessen >= noetig;
     if genug {
-        let locker = (z[0] + z[1]) / gemessen;
+        let locker = locker_s / gemessen;
         let anteil = de(locker * 100.0, 0);
         let (ton, text) = if locker < 1.0 - HART_ANTEIL_MAX {
             (
@@ -280,7 +286,7 @@ fn verteilung(tage: &[Tag], heute: NaiveDate, out: &mut Vec<Aussage>) -> Value {
             quelle: None,
         });
     }
-    json!({"zonen": genug.then_some(z), "gemessen_s": gemessen, "noetig_s": noetig, "ausdauer_s": ausdauer_h * 3600.0, "namen": zonen::ZONEN.map(|z| z.0), "grenzen": zonen::ZONEN.map(|z| z.1),
+    json!({"zonen": genug.then_some(z), "gemessen_s": gemessen, "noetig_s": noetig, "ausdauer_s": ausdauer_h * 3600.0, "locker": genug.then(|| locker_s / gemessen), "namen": einteilung.map(Einteilung::namen), "aus_garmin": einteilung.is_some_and(Einteilung::aus_garmin),
            "sport": sport.iter().map(|(s, (h, n))| json!({"sport": s, "stunden": h, "anzahl": n})).collect::<Vec<_>>()})
 }
 

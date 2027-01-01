@@ -170,9 +170,9 @@ fn tagesform(w: &Werte, last: &Last, d: NaiveDate) -> Option<Tagesform> {
 }
 
 fn last_je_tag(conn: &Connection, jetzt: DateTime<Utc>, tage: i64) -> Result<Last, Error> {
-    let hfmax = zonen::hfmax(conn, jetzt)?.map(|h| h.wert);
+    let einteilung = zonen::einteilung(conn, jetzt)?;
     let mut out = Last::new();
-    for t in zustand::tage(conn, jetzt, tage, hfmax)? {
+    for t in zustand::tage(conn, jetzt, tage, einteilung.as_ref())? {
         *out.entry(t.datum).or_default() += t.last.punkte;
     }
     Ok(out)

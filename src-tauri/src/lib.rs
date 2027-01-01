@@ -1147,6 +1147,16 @@ fn profile_get(app: AppHandle) -> Result<sportpult_plan::Trainingsprofil, String
     sportpult_plan::profil::laden(&*state_conn(&app)?).map_err(|e| e.to_string())
 }
 
+/// Maximalpuls laut Garmin und hoechster glaubhafter Wert der Aufzeichnungen,
+/// fuer den Hinweis neben dem Eingabefeld.
+#[tauri::command]
+fn max_pulse_hint(app: AppHandle) -> Result<serde_json::Value, String> {
+    use sportpult_analysis::zonen;
+    let conn = state_conn(&app)?;
+    let gemessen = zonen::geschaetzt(&conn, chrono::Utc::now()).map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({"garmin": zonen::garmin_hfmax(&conn), "gemessen": gemessen}))
+}
+
 #[tauri::command]
 fn profile_save(app: AppHandle, profile: sportpult_plan::Trainingsprofil) -> Result<(), String> {
     sportpult_plan::profil::speichern(&*state_conn(&app)?, &profile).map_err(|e| e.to_string())
@@ -1446,6 +1456,7 @@ pub fn run() {
             connections,
             open_link,
             profile_get,
+            max_pulse_hint,
             profile_save,
             weeks_overview,
             plan_state,

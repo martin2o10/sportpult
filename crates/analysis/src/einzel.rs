@@ -249,9 +249,9 @@ pub fn ansicht(conn: &Connection, id: i64, datei: Option<&Verlauf>, jetzt: DateT
     } else {
         Vec::new()
     };
-    let hfmax = zonen::hfmax(conn, start)?;
+    let einteilung = zonen::einteilung(conn, start)?;
     let puls: Vec<(f64, f64)> = rechnen::pulsverteilung(punkte).iter().map(|p| (p.0 as f64, p.1)).collect();
-    let zonen_s = hfmax.as_ref().filter(|_| !puls.is_empty()).map(|h| zonen::verteilen(&puls, h.wert));
+    let einteilung = einteilung.filter(|_| !puls.is_empty());
 
     let bewertung = evaluators::evaluate(conn, &a, jetzt)?;
     let anzahl_rudern: i64 = conn.query_row(
@@ -263,7 +263,8 @@ pub fn ansicht(conn: &Connection, id: i64, datei: Option<&Verlauf>, jetzt: DateT
     let tipps = match a.sport_type.as_str() {
         "rowing" => tipps::rudern(anzahl_rudern, grund["erg"]["drag"].as_f64(), grund["erg"]["schlagzahl"].as_f64(), a.duration_s),
         "running" => {
-            let locker = zonen_s.map(|z| (z, z.iter().sum::<f64>())).filter(|(_, s)| *s >= 900.0).map(|(z, s)| (z[0] + z[1]) / s);
+            let gemessen: f64 = puls.iter().map(|p| p.1).sum();
+            let locker = einteilung.as_ref().filter(|_| gemessen >= 900.0).map(|e| e.locker(&puls) / gemessen);
             let hm_km = a.elevation_gain_m.unwrap_or(0.0) / (a.distance_m.unwrap_or(0.0) / 1000.0).max(1.0);
             tipps::laufen(kennwerte.as_ref().and_then(|k| k.drift_pct), locker, hm_km)
         }
@@ -285,7 +286,10 @@ pub fn ansicht(conn: &Connection, id: i64, datei: Option<&Verlauf>, jetzt: DateT
         "kcal": a.calories_kcal, "puls": a.avg_heart_rate, "puls_max": a.max_heart_rate,
         "verlauf": rechnen::verdichten(punkte, BILDPUNKTE), "abschnitte": abschnitte, "runden": runden, "kennwerte": kennwerte,
         "bestzeiten": bestzeiten,
-        "zonen": zonen_s.map(|z| json!({"sekunden": z, "hfmax": hfmax, "grenzen": zonen::ZONEN})),
+        "zonen": einteilung.map(|e| {
+            let ab = e.grenzen(&a.sport_type);
+            json!({"sekunden": zonen::verteilen(&puls, &ab), "hfmax": e.hfmax, "namen": e.namen(), "ab": ab})
+        }),
         "erg_stuecke": if rudern { erg_stuecke(conn, id)? } else { Value::Null },
         "uebungen": kraft, "aehnliche": aehnliche(conn, &a, start)?,
         "bewertung": bewertung.basis["bewertung"], "kopf": bewertung.basis["kopf"], "zielzeile": bewertung.basis["zielzeile"],
