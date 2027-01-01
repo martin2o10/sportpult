@@ -78,4 +78,10 @@ der Zusammenhang von 0,86 auf 0,94. Die Daten wurden zeitlich geteilt; beide Hae
 Belastung und geschaetzte maximale Herzfrequenz, und damit Wochenvergleich, Trainingszustand und Tagesform. Bestzeiten kommen zuerst aus
 der eigenen Rechnung. Die uebrigen Werte sind fertig und geprueft, aber noch in keiner Ansicht.
 
-Abgleich selbst ausfuehren (liest nur): `cargo run --release -p sportpult-rechenkern --example abgleich`, Hinweise im Kopf der Datei.
+## 7. Abgleich in der App
+
+Unter "Einstellungen", "Rechnet Sportpult wie Garmin?". Er laeuft nur auf Knopfdruck und nur auf dem eigenen PC, liest die
+Originaldateien der letzten zwei Jahre und speichert nichts. Gezeigt werden Abweichungen, keine persoenlichen Werte. Urteil nach der
+ueblichen Abweichung: unter 2 % fast gleich, unter 8 % nah dran, unter 25 % grob aehnlich (eigene Festlegung).
+Code: `crates/analysis/src/abgleich.rs`. Ohne App: `cargo run --release -p sportpult-analysis --example abgleich`. Die Tabelle in
+Abschnitt 4 stammt aus einem frueheren Lauf ueber alle Jahre, mit einigen Werten mehr.

@@ -520,6 +520,7 @@ async function ladeOriginale() {
   const o = await invoke('originals_status');
   const box = $('#originale');
   box.textContent = '';
+  $('#v-vergleich').hidden = !o.files;
   if (!o.total) return;
   const fertig = o.done >= o.total;
   const text = fertig
@@ -564,6 +565,7 @@ function verdrahteVerbindungen() {
   };
   $('#btn-ordner').onclick = (ev) => tue(ev.currentTarget, () => invoke('open_data_folder'));
   verdrahteSicherung();
+  verdrahteVergleich();
 }
 
 /// Rueckfrage vor einem Schritt, der sich nicht zuruecknehmen laesst.

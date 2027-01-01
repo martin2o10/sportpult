@@ -6,6 +6,7 @@
 //! ist, eine Quelle aus docs/sportwissen.md. Regelbasiert immer vollstaendig;
 //! KI darf spaeter nur formulieren (Issue #6), alle Zahlen kommen aus der DB.
 
+pub mod abgleich;
 pub mod bestleistungen;
 pub mod bewertung;
 pub mod dateien;
