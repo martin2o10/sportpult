@@ -21,7 +21,7 @@ async function ladeUebersicht() {
   $('#uebersicht-raster').hidden = !letzte.length && !ziele.length && !hatPlan && !ohneUhrAktiv();
   // Die Seite steht, die Rechnungen kommen nach.
   const [a, stand] = await Promise.all([letzte.length ? invoke('activity_detail', { id: letzte[0].id }) : null, letzte.length ? invoke('analysis_overview') : null]);
-  zeigeTendenz(stand);
+  zeigeTrainingszustand(stand?.trainingszustand);
   await ladeTagesform($('#tagesform'));
   await zeigeNachfragen($('#nachfragen'));
   await zeigeSicherungFehlt($('#sicherung-fehlt'));
@@ -100,48 +100,21 @@ function zeigeLetzte(a) {
     : [el('p', { className: 'hinweis' }, 'Für eine Bewertung fehlen noch ähnliche Einheiten oder ein Ziel.')]), el('p', {}, el('a', { href: '#aktivitaet/' + a.id }, 'Ganze Auswertung ansehen')))));
 }
 
-// --- Tendenz der Leistung: gerechnet wird in der Analyse, hier nur gezeigt ------
+// --- Trainingszustand: gerechnet wird in der Analyse, hier nur gezeigt ---------
 
-const RICHTUNG = { steigt: ['hoch', 'ok', 'steigt'], sinkt: ['runter', 'warnung', 'lässt etwas nach'], stabil: ['gleich', '', 'ist stabil'], gemischt: ['gleich', '', 'je nach Übung verschieden'] };
+const ZUSTANDSTON = { gut: ['hoch', 'ok'], achtung: ['achtung', 'warnung'], neutral: ['gleich', ''], offen: ['neutral', ''] };
+const ZEILENBILD = { hoch: 'hoch', runter: 'runter', gleich: 'gleich' };
 
-/// Kleine Kurve ohne Achsen: ein Punkt je Training, zwei Linien fuer die
-/// verglichenen Zeitraeume. Die Zahlen stehen daneben als Text.
-function minikurve(punkte, v, farbe, umgekehrt) {
-  if (punkte.length < 2) return null;
-  const grenze = tagText(plusTage(new Date(), -42));
-  const x = punkte.map(([d]) => +alsTag(d)), y = punkte.map(([, w]) => w), H = 56;
-  const [min, max] = [Math.min(...y), Math.max(...y)];
-  const bild = breitbild((B) => {
-    const px = (t) => 5 + ((t - x[0]) / (x.at(-1) - x[0] || 1)) * (B - 10);
-    const py = (w) => { const t = (w - min) / (max - min || 1); return 6 + (H - 12) * (umgekehrt ? t : 1 - t); };
-    const s = svg('svg', { width: B, height: H, class: 'diagramm' }, ...punkte.map(([, w], i) => svg('circle', { cx: px(x[i]), cy: py(w), r: 2.5, class: 'f-other' })));
-    const g = Math.max(x[0], Math.min(x.at(-1), +alsTag(grenze)));
-    if (v) for (const [w, a, b] of [[v.alt, x[0], g], [v.neu, g, x.at(-1)]]) s.append(svg('line', { x1: px(a), x2: px(b), y1: py(w), y2: py(w), class: `linie s-${farbe}` }));
-    return s;
-  });
-  bild.setAttribute('aria-hidden', 'true');
-  return bild;
-}
-
-function zeigeTendenz(stand) {
-  $('#tendenz').hidden = !stand;
-  if (!stand) return;
-  const ab = tagText(plusTage(new Date(), -126));
-  const teil = (name, t, satz, bild, fehlt) => el('section', { className: 'tendenz', 'aria-label': name }, el('div', {},
-    el('h3', { className: 'richtung' }, t ? symbol(RICHTUNG[t][0], RICHTUNG[t][1]) : null, t ? `${name} ${RICHTUNG[t][2]}` : `${name}: noch keine Aussage`), el('p', { className: 'hinweis' }, t ? satz : fehlt)), t ? bild : null);
-  const a = stand.ausdauer, v = a?.vergleich;
-  // Die Uebung, an der man die Aussage am besten sieht.
-  const seite = stand.kraft.tendenz === 'sinkt' ? -1 : 1;
-  const u = stand.kraft.uebungen.filter((x) => x.neu != null).sort((x, y) => seite * (y.veraenderung - x.veraenderung))[0];
-  // Ohne Uhr fehlen dafuer die Messwerte, die leere Karte hilft dann niemandem.
-  if (ohneUhrAktiv() && !v?.tendenz && !stand.kraft.tendenz) return ($('#tendenz').hidden = true);
-  const wort = [v?.tendenz && `Ausdauer ${RICHTUNG[v.tendenz][2]}`, stand.kraft.tendenz && `Kraft ${RICHTUNG[stand.kraft.tendenz][2]}`].filter(Boolean).join(', ');
-  $('#tendenz-kurz').textContent = wort || 'noch keine Aussage';
-  const text = (thema) => stand.aussagen.find((x) => x.thema === thema)?.text;
-  $('#tendenz-inhalt').replaceChildren(
-    teil('Ausdauer', v?.tendenz, v && `${tempoKm(v.neu)} bei gleichem Puls, davor ${tempoKm(v.alt)}`, minikurve(a?.punkte || [], v, 'running', true), text('Ausdauer') || 'Dafür braucht Sportpult ruhige Läufe mit Puls.'),
-    teil('Kraft', stand.kraft.tendenz, u && `${u.name}: geschätzt ${zahl(u.neu)} kg, davor ${zahl(u.alt)} kg`, minikurve((u?.reihe || []).filter((x) => x.datum > ab).map((x) => [x.datum, x.kraft_kg]), u, 'strength'), text('Kraft') || 'Dafür braucht Sportpult Krafttraining mit Übungen und Gewichten.'),
-    el('p', { className: 'hinweis' }, 'Verglichen sind die letzten sechs Wochen mit den drei Monaten davor. ', el('a', { href: '#analyse' }, 'Mehr in der Analyse')));
+function zeigeTrainingszustand(z) {
+  const box = $('#trainingszustand');
+  // Ohne Uhr fehlen meist die Messwerte, eine leere Karte hilft dann niemandem.
+  box.hidden = !z || (ohneUhrAktiv() && z.art === 'offen');
+  if (box.hidden) return;
+  const [zeichen, klasse] = z.art === 'offen' ? ZUSTANDSTON.offen : ZUSTANDSTON[z.ton];
+  const zeile = (x) => el('div', {}, el('dt', {}, x.name), el('dd', {}, symbol(ZEILENBILD[x.richtung] || (x.ton === 'gut' ? 'haken' : 'neutral'), ZUSTANDSTON[x.ton][1]), el('span', {}, x.text)));
+  box.replaceChildren(el('h2', {}, 'Dein Trainingszustand'), el('p', { className: 'zustandswort' }, symbol(zeichen, klasse), z.wort), el('p', {}, z.satz),
+    el('dl', { className: 'zustandszeilen' }, ...z.zeilen.map(zeile)),
+    el('details', { className: 'zustand-genau' }, el('summary', {}, 'Woraus sich das ergibt'), ...z.zeilen.flatMap((x) => x.genau.map((t) => el('p', {}, t))), begriffe(['trainingszustand']), el('p', {}, el('a', { href: '#analyse' }, 'Mehr in der Analyse'))));
 }
 
 /// Der Weg vom ersten Start bis zum Plan. Nur der naechste Schritt hat einen

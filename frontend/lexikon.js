@@ -31,7 +31,7 @@ const BEGRIFFE = {
   maximalkraft: ['Geschätzte Maximalkraft', 'Das Gewicht, das du vermutlich genau einmal schaffen würdest.',
     'Sportpult schätzt es aus deinem Satz, zum Beispiel aus 8 Wiederholungen mit 50 kg. So lassen sich Sätze mit verschiedenem Gewicht vergleichen. Du musst es nicht ausprobieren. Ab elf Wiederholungen wird die Schätzung ungenau. Solche Sätze zählen nur bei Übungen, die du meistens mit so vielen Wiederholungen machst, und höchstens bis 20.', null, 'LeSuer 1997'],
   belastung: ['Belastung', 'Die Belastung verbindet, wie lange und wie hart du trainiert hast.',
-    'Jede Minute zählt so viele Punkte wie ihre Pulszone: eine sehr lockere Minute einen Punkt, eine sehr harte fünf. Ohne Puls zählt deine Angabe zur Anstrengung, sonst nur die Dauer.',
+    'Jede Minute zählt so viele Punkte wie ihre Pulszone: eine sehr lockere Minute einen Punkt, eine sehr harte fünf. Ohne Puls zählt deine Angabe zur Anstrengung, sonst nur die Dauer. Beim Krafttraining steigt der Puls wenig, auch wenn es hart ist. Dort zählt immer deine Angabe, und wenn sie fehlt, dein üblicher Wert.',
     'Der Wert hilft beim Vergleich mit deinen eigenen Wochen. Er sagt keine Verletzung voraus.', 'Edwards 1993'],
   prognose: ['Prognose', 'Aus deiner besten Laufzeit der letzten 16 Wochen rechnet Sportpult hoch, was auf einer anderen Strecke möglich wäre.',
     'Für einen Marathon ist diese Rechnung bei Freizeitläufern oft zu schnell, im Mittel um etwa zehn Minuten. Sportpult zeigt deshalb eine Spanne. Lange Läufe, Verpflegung und Wetter entscheiden mit.', null, 'Riegel, Vickers 2016'],
@@ -40,6 +40,9 @@ const BEGRIFFE = {
   tagesform: ['Tagesform', 'Eine Zahl von 0 bis 100 dafür, wie erholt du heute wirkst.',
     'Sie vergleicht die letzte Nacht mit deinen eigenen letzten 60 Tagen. Es zählen Herzratenvariabilität (35 %), Schlaf (25 %), Ruhepuls (20 %) und das Training der letzten drei Tage (20 %). Fehlt ein Teil, zählen die anderen mehr. Eine ganz normale Nacht ergibt etwa 75.',
     'Ab 70 passt hartes Training, von 45 bis 69 lieber locker, darunter Erholung. Die Gewichte und Grenzen hat Sportpult selbst festgelegt. Es ist kein medizinischer Wert.', 'Rechnung von Sportpult nach Buchheit 2014 und Watson 2015'],
+  trainingszustand: ['Trainingszustand', 'Ein Wort dafür, wohin sich dein Training in den letzten Wochen entwickelt.',
+    'Sportpult sieht sich drei Dinge an: wie viel du trainierst, ob du besser wirst und wie gut du dich erholst. „Ermüdet“ steht dort nur, wenn mindestens zwei Zeichen zusammenkommen, zum Beispiel ein höherer Ruhepuls und wenig Schlaf. Jede Sportart wird nur mit dir selbst verglichen. Beim Radfahren gibt es ohne Wattmesser keine Aussage zur Leistung.',
+    'Die Tagesform sagt dir, was heute passt, der Trainingszustand beschreibt die letzten Wochen. Die Regeln hat Sportpult selbst festgelegt. Es ist kein medizinischer Wert.', 'Rechnung von Sportpult, angelehnt an Nuuttila 2022 und Saw 2016'],
   hrv: ['Herzratenvariabilität (HRV)', 'Dein Herz schlägt nicht ganz gleichmäßig. Die Herzratenvariabilität misst, wie stark die Abstände zwischen den Schlägen schwanken.',
     'Sie ist bei jedem Menschen anders, vergleiche sie deshalb nur mit dir selbst. Ein Wert unter deinem Normalbereich kann auf Müdigkeit, Stress oder einen Infekt hindeuten. Von Tag zu Tag schwankt sie um 10 bis 20 %, darum ist der Schnitt mehrerer Nächte aussagekräftiger.', null, 'Buchheit 2014'],
   ruhepuls: ['Ruhepuls', 'So oft schlägt dein Herz pro Minute, wenn du ganz ruhig bist.',
@@ -83,7 +86,7 @@ const begriffText = ([titel, kurz, lang, tipp, quelle], stufe) => [
 const LEXIKON_GRUPPEN = [
   ['Rudern', ['drag', 'damper', 'schlagzahl', 'zug', 'freilauf', 'tempo500', 'watt']],
   ['Laufen', ['ebenes_tempo', 'tempo_bei_puls', 'drift', 'prognose']],
-  ['Puls und Belastung', ['hfmax', 'pulszonen', 'locker', 'belastung', 'anstrengung']],
+  ['Puls und Belastung', ['hfmax', 'pulszonen', 'locker', 'belastung', 'anstrengung', 'trainingszustand']],
   ['Kraft', ['maximalkraft']],
   ['Gesundheit', ['tagesform', 'hrv', 'ruhepuls', 'schlafphasen', 'body_battery', 'stress', 'bereitschaft', 'vo2max', 'spo2', 'koerperwaage']],
 ];

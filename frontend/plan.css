@@ -794,24 +794,47 @@ dialog a {
   margin-top: 0.5rem;
 }
 
-.tendenz {
-  display: grid;
-  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
-  gap: 0.25rem 1rem;
+.zustandswort {
+  display: flex;
   align-items: center;
-  margin-top: 0.8rem;
+  gap: 0.5rem;
+  margin: 0.2rem 0 0.4rem;
+  color: var(--akzent-gross);
+  font-size: 1.6rem;
+  font-weight: 700;
 }
 
-.tendenz .richtung {
+.zustandszeilen {
+  margin: 0.9rem 0;
+}
+
+.zustandszeilen > div {
+  display: grid;
+  grid-template-columns: 5.5rem minmax(0, 1fr);
+  gap: 0.6rem;
+  padding: 0.55rem 0;
+  border-top: 1px solid var(--linie);
+}
+
+.zustandszeilen dt {
+  font-weight: 600;
+}
+
+.zustandszeilen dd {
+  display: flex;
+  gap: 0.5rem;
   margin: 0;
 }
 
-.tendenz .hinweis {
-  margin: 0.15rem 0 0;
+.zustandszeilen .symbol {
+  flex: none;
+  margin-top: 0.1rem;
 }
 
-.tendenz > :only-child {
-  grid-column: 1 / -1;
+.zustand-genau > summary {
+  color: var(--akzent-text);
+  text-decoration: underline;
+  cursor: pointer;
 }
 
 .letztekarte {

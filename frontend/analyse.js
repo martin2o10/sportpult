@@ -65,7 +65,7 @@ function zielBild(z) {
 function belastungBild(b) {
   const w = b.wochen;
   if (w.every((x) => !x.punkte)) return null;
-  return figur('Belastung pro Woche', `In den letzten sieben Tagen ${zahl(b.sieben_tage)} Punkte, im Schnitt der vier Wochen davor ${zahl(b.schnitt_vier_wochen)}.${b.geschaetzt_anteil > 0.3 ? ' Ein größerer Teil ist ohne Puls nur aus der Dauer geschätzt.' : ''}`,
+  return figur('Belastung pro Woche', `In den letzten sieben Tagen ${zahl(b.sieben_tage)} Punkte, im Schnitt der vier Wochen davor ${zahl(b.schnitt_vier_wochen)}.${b.geschaetzt_anteil > 0.3 ? ' Ein größerer Teil ist geschätzt, weil der Puls oder deine Angabe zur Anstrengung fehlt.' : ''}`,
     balkendiagramm({ titel: 'Belastung pro Woche', beschriftung: (i) => (i % 3 === 0 || i === w.length - 1 ? tagKurz(w[i].montag) : ''), lang: (i) => [`Woche ab ${datum(w[i].montag)}`, `${zahl(w[i].punkte)} Punkte`, dauer(w[i].stunden * 3600)],
       werte: w.map((x) => ({ last: x.punkte })), reihen: [['last', 'Belastung']], text: (v) => zahl(v), hoehe: 230 }),
     { tabelle: [['Woche ab', 'Punkte', 'Zeit'], () => w.map((x) => [datum(x.montag), zahl(x.punkte), dauer(x.stunden * 3600)]).reverse()], begriff: ['belastung'] });

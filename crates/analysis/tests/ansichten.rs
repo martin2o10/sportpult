@@ -327,3 +327,89 @@ fn liste_sucht_filtert_und_summiert() {
     assert_eq!((v["total"].as_i64(), v["distance_m"].as_f64()), (Some(3), Some(18000.0)));
     assert_eq!((v["items"][0]["sets"].as_i64(), v["items"][0]["volume_kg"].as_f64()), (Some(2), Some(800.0)));
 }
+
+/// Eine Zeile des Trainingszustands.
+fn zeile<'a>(v: &'a Value, name: &str) -> &'a Value {
+    v["trainingszustand"]["zeilen"].as_array().unwrap().iter().find(|z| z["name"] == name).unwrap()
+}
+
+#[test]
+fn trainingszustand_aus_laeufen() {
+    let conn = db::open_in_memory().unwrap();
+    assert!(zustand::ansicht(&conn, jetzt()).unwrap()["trainingszustand"].is_null());
+    hfmax(&conn, 190);
+    halbes_jahr(&conn);
+    let v = zustand::ansicht(&conn, jetzt()).unwrap();
+    assert_eq!(v["trainingszustand"]["wort"], "Im Aufbau", "{}", v["trainingszustand"]);
+    assert_eq!(zeile(&v, "Leistung")["text"], "Laufen besser");
+    assert_eq!(zeile(&v, "Erholung")["ton"], "offen");
+}
+
+/// Schwanken die Laeufe staerker als der Unterschied, ist das kein Fortschritt.
+#[test]
+fn schwankende_laeufe_sind_keine_tendenz() {
+    let conn = db::open_in_memory().unwrap();
+    hfmax(&conn, 190);
+    for (i, (tag, tempo)) in [(3, 330.0), (12, 372.0), (20, 338.0), (30, 361.0), (50, 340.0), (65, 382.0), (80, 352.0), (100, 369.0)].into_iter().enumerate() {
+        lauf(&conn, i as i64 + 1, jetzt() - Duration::days(tag), 8.0, tempo, 140.0);
+    }
+    let v = zustand::ansicht(&conn, jetzt()).unwrap();
+    assert_eq!(v["ausdauer"]["vergleich"]["tendenz"], "unklar", "{}", v["ausdauer"]["vergleich"]);
+    assert_eq!(v["trainingszustand"]["art"], "stabil");
+}
+
+#[test]
+fn krafttraining_zaehlt_nach_anstrengung_nicht_nach_puls() {
+    let conn = db::open_in_memory().unwrap();
+    hfmax(&conn, 190);
+    let punkte = |conn: &Connection| zustand::ansicht(conn, jetzt()).unwrap()["belastung"]["sieben_tage"].as_f64().unwrap();
+    conn.execute("INSERT INTO activity (id, start_time, duration_s, sport_type, source_master, avg_heart_rate) VALUES (1, ?1, 3600, 'strength', 'garmin', 112)", [iso(jetzt() - Duration::days(1))]).unwrap();
+    assert_eq!(punkte(&conn), 150.0, "ohne Angabe mittlere Anstrengung");
+    conn.execute("INSERT INTO aktivitaet_eigen (activity_id, anstrengung) VALUES (1, 8)", []).unwrap();
+    assert_eq!(punkte(&conn), 240.0);
+    conn.execute("INSERT INTO activity (id, start_time, duration_s, sport_type, source_master, avg_heart_rate) VALUES (2, ?1, 3600, 'strength', 'garmin', 112)", [iso(jetzt() - Duration::days(2))]).unwrap();
+    assert_eq!(punkte(&conn), 480.0, "ohne Angabe gilt der uebliche eigene Wert");
+}
+
+#[test]
+fn rudern_bei_aehnlichem_puls() {
+    let conn = db::open_in_memory().unwrap();
+    hfmax(&conn, 190);
+    let mut id = 0;
+    let mut rudern = |tag: i64, watt: f64, puls: Option<i64>, pause: i64| {
+        id += 1;
+        conn.execute("INSERT INTO activity (id, start_time, duration_s, sport_type, source_master, avg_heart_rate) VALUES (?1, ?2, 1800, 'rowing', 'concept2', ?3)", params![id, iso(jetzt() - Duration::days(tag)), puls]).unwrap();
+        conn.execute("INSERT INTO activity_source_link (activity_id, source, external_id) VALUES (?1, 'concept2', ?1)", [id]).unwrap();
+        conn.execute("INSERT INTO erg_detail (activity_id, source, external_id, avg_power_w) VALUES (?1, 'concept2', ?1, ?2)", params![id, watt]).unwrap();
+        conn.execute("INSERT INTO raw_payload (source, external_id, hash, payload) VALUES ('concept2', ?1, 'h', ?2)", params![id, json!({"rest_time": pause}).to_string()]).unwrap();
+    };
+    for w in 0..4 {
+        rudern(w * 7 + 1, 132.0, Some(140), 0);
+        rudern(w * 7 + 50, 120.0, Some(141), 0);
+    }
+    // Ohne Puls, mit Pausen oder deutlich haerter: zaehlt nicht mit.
+    rudern(3, 60.0, None, 0);
+    rudern(4, 300.0, Some(140), 600);
+    rudern(5, 220.0, Some(163), 0);
+    let v = zustand::ansicht(&conn, jetzt()).unwrap();
+    let z = zeile(&v, "Leistung");
+    assert_eq!(z["text"], "Rudern besser");
+    assert_eq!(z["genau"][0], "Rudern: Bei Puls 140 leistest du 132 Watt, in den drei Monaten davor 119.");
+}
+
+#[test]
+fn ermuedet_braucht_zwei_zeichen() {
+    let conn = db::open_in_memory().unwrap();
+    hfmax(&conn, 190);
+    halbes_jahr(&conn);
+    for i in 0..60 {
+        let d = (jetzt() - Duration::days(i)).date_naive().to_string();
+        for (wert, zahl) in [("ruhepuls", if i < 7 { 58.0 } else { 50.0 }), ("hrv", 50.0 + (i % 5) as f64)] {
+            conn.execute("INSERT INTO gesundheit_tag VALUES (?1, ?2, ?3)", params![d, wert, zahl]).unwrap();
+        }
+    }
+    let wort = |c: &Connection| zustand::ansicht(c, jetzt()).unwrap()["trainingszustand"]["wort"].clone();
+    assert_eq!(wort(&conn), "Im Aufbau");
+    conn.execute("UPDATE gesundheit_tag SET zahl = 35 WHERE wert = 'hrv' AND datum > ?1", [(jetzt() - Duration::days(7)).date_naive().to_string()]).unwrap();
+    assert_eq!(wort(&conn), "Ermüdet");
+}

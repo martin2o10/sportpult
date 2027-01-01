@@ -22,6 +22,7 @@ pub mod rueckblick;
 pub mod teilen;
 pub mod text;
 pub mod tipps;
+pub mod trainingszustand;
 pub mod ziele;
 pub mod zonen;
 pub mod zustand;
