@@ -27,8 +27,10 @@ async function ladeOhneUhr() {
   $('#ohne-uhr').checked = ohneUhr;
   // Bestleistungen und Analyse erst, wenn etwas darin steht.
   const [rekorde, da] = aktiv ? await Promise.all([invoke('records_list'), invoke('activities_list', { filter: { limit: 1 } })]) : [[1], { total: 1 }];
-  $('.leiste > a[href="#bestleistungen"]').hidden = !rekorde.length;
-  for (const n of ['analyse', 'teilen']) $(`.leiste > a[href="#${n}"]`).hidden = !da.total;
+  leereSeiten.clear();
+  if (!rekorde.length) leereSeiten.add('bestleistungen');
+  if (!da.total) for (const n of ['analyse', 'teilen']) leereSeiten.add(n);
+  zeigeReiter(aktuelleAnsicht() === 'aktivitaet' ? 'aktivitaeten' : aktuelleAnsicht());
 }
 
 async function setzeOhneUhr(an) {
@@ -200,7 +202,7 @@ function wochenzielWahl(profil) {
   wahl.onchange = () => tue(wahl, async () => {
     await invoke('profile_save', { profile: { ...profil, einheiten: Number(wahl.value) } });
     await ladeUebersicht();
-    melde('Wochenziel gespeichert. Ändern kannst du es unter „Mein Plan“ bei „Ziel und Rahmen“.');
+    melde('Wochenziel gespeichert. Ändern kannst du es unter „Ich“, „Ziel und Zeit“.');
   });
   return wahl;
 }

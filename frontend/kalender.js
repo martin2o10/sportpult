@@ -139,8 +139,7 @@ async function kalenderNeu(text) {
 }
 
 async function verschiebe(x, auf) {
-  await invoke('calendar_move', { id: x.id, to: auf });
-  await kalenderNeu(`„${x.titel}“ steht jetzt ${planStand?.profil?.freie_tage ? `in der Woche ab ${tagMonat(montagVon(alsTag(auf)))}` : `am ${tagLang(auf)}`}.`);
+  await aendere(() => invoke('calendar_move', { id: x.id, to: auf }), `„${x.titel}“ steht jetzt ${planStand?.profil?.freie_tage ? `in der Woche ab ${tagMonat(montagVon(alsTag(auf)))}` : `am ${tagLang(auf)}`}.`);
 }
 
 // --- Eine Einheit im Einzelnen -----------------------------------------------
@@ -186,20 +185,30 @@ function abweichung(x, ist) {
   return v < 0.8 ? 'Kürzer als geplant.' : v > 1.2 ? 'Länger als geplant.' : 'Wie geplant erledigt.';
 }
 
+/// Kopf, Umfang, Grund und Aufbau: gleich im Kalender und im Vorschlag.
+function einheitTeile(x, wann) {
+  const e = x.einheit || {};
+  const teile = [
+    el('div', { className: 'kopf' }, sportzeichen(x.sport), el('div', {}, el('h2', { id: 'einheit-titel', tabIndex: -1 }, x.titel), el('p', { className: 'hinweis' }, [wann, SPORTNAME[x.sport] || 'Andere', e.zweck || (x.einheit ? '' : x.kurz)].filter(Boolean).join(' · ')))),
+    el('dl', { className: 'messwerte klein' }, ...[['Dauer', x.dauer_s && dauer(x.dauer_s)], ['Strecke', km(x.distanz_m)], ['Intensität', e.intensitaet && stufe(e.intensitaet)]].filter(([, w]) => w).map(([n, w]) => el('div', {}, el('dt', {}, n), el('dd', {}, w)))),
+  ];
+  if (e.warum) teile.push(el('p', {}, el('b', {}, 'Warum diese Einheit? '), e.warum));
+  if (e.aufbau?.length) teile.push(el('h3', {}, 'So läuft die Einheit ab'), aufbauBild(e.aufbau) || '', aufbauListe(e.aufbau));
+  return teile;
+}
+
 async function zeigeEinheit(x, ist) {
   const e = x.einheit || {};
   const heute = tagText(new Date()), frei = (await invoke('profile_get')).freie_tage;
   const box = $('#einheit-inhalt'), dialog = $('#einheit-dialog');
   const zu = (fn) => (ev) => tue(ev?.currentTarget, async () => { await fn(); dialog.close(); });
   const knopf = (text, fn, klasse = 'leise') => { const b = el('button', { type: 'button', className: klasse }, text); b.onclick = fn; return b; };
-  const teile = [
-    el('div', { className: 'kopf' }, sportzeichen(x.sport), el('div', {}, el('h2', { id: 'einheit-titel', tabIndex: -1 }, x.titel), el('p', { className: 'hinweis' }, [frei && x.status !== 'done' ? `Woche ab ${tagMonat(montagVon(alsTag(x.datum)))}` : tagLang(x.datum), SPORTNAME[x.sport] || 'Andere', e.zweck || (x.einheit ? '' : x.kurz)].filter(Boolean).join(' · ')))),
-    el('dl', { className: 'messwerte klein' }, ...[['Dauer', x.dauer_s && dauer(x.dauer_s)], ['Strecke', km(x.distanz_m)], ['Intensität', e.intensitaet && stufe(e.intensitaet)]].filter(([, w]) => w).map(([n, w]) => el('div', {}, el('dt', {}, n), el('dd', {}, w)))),
-  ];
-  if (e.warum) teile.push(el('p', {}, el('b', {}, 'Warum diese Einheit? '), e.warum));
-  if (e.aufbau?.length) teile.push(el('h3', {}, 'So läuft die Einheit ab'), aufbauBild(e.aufbau) || '', aufbauListe(e.aufbau));
-  if (e.uebungen?.length) teile.push(el('h3', {}, 'Übungen'), uebungsListe(e.uebungen));
-  if (x.plan_titel) teile.push(el('p', { className: 'hinweis' }, `In deinem Plan heißt diese Einheit „${x.plan_titel}“.${e.uebungen?.length ? ' Die Übungen stammen aus der Beschreibung im Plantext.' : ' Welche Übungen dazugehören, ließ sich aus dem Plan nicht ablesen. Unter „Mein Plan“, „Mehr zum Plan“ kann die KI sie ergänzen.'}`));
+  const teile = einheitTeile(x, frei && x.status !== 'done' ? `Woche ab ${tagMonat(montagVon(alsTag(x.datum)))}` : tagLang(x.datum));
+  if (x.status === 'planned') teile.push(await schwachHinweis(x) || '');
+  // Kommendes laesst sich aendern, Erledigtes nur noch ansehen.
+  if (x.status === 'planned' && x.sport === 'strength') teile.push(el('h3', {}, 'Übungen'), uebungsKarten(e.uebungen || [], { unit: x.id }));
+  else if (e.uebungen?.length) teile.push(el('h3', {}, 'Übungen'), uebungsListe(e.uebungen));
+  if (x.plan_titel) teile.push(el('p', { className: 'hinweis' }, `In deinem Plan heißt diese Einheit „${x.plan_titel}“.${e.uebungen?.length ? ' Die Übungen stammen aus der Beschreibung im Plantext.' : ' Welche Übungen dazugehören, ließ sich aus dem Plan nicht ablesen. Unter „Plan“, „Mehr zum Plan“ kann die KI sie ergänzen.'}`));
   else if (!x.einheit && !x.beschreibung) teile.push(el('p', { className: 'hinweis' }, 'Zu dieser Einheit ist kein Aufbau hinterlegt.'));
   const istBox = el('div', {});
   teile.push(istBox);
@@ -224,16 +233,17 @@ async function zeigeEinheit(x, ist) {
   if (abhaken) aktionen.append(knopf('Erledigt', () => { dialog.close(); hakeAb(frei ? { ...x, datum: heute } : x); }, ohneUhrAktiv() ? '' : 'leise'));
   if (x.status !== 'done') {
     const aus = x.status === 'skipped';
-    aktionen.append(knopf(aus ? 'Findet doch statt' : 'Fällt aus', zu(async () => { await invoke('calendar_skip', { id: x.id, skip: !aus }); await kalenderNeu(aus ? 'Die Einheit steht wieder im Plan.' : 'Die Einheit fällt aus. Der übrige Plan bleibt, wie er ist.'); })));
+    aktionen.append(knopf(aus ? 'Findet doch statt' : 'Fällt aus', zu(() => aendere(() => invoke('calendar_skip', { id: x.id, skip: !aus }), aus ? 'Die Einheit steht wieder im Plan.' : 'Die Einheit fällt aus. Der übrige Plan bleibt, wie er ist.'))));
     aktionen.append(knopf('Bearbeiten', () => { dialog.close(); oeffneEintrag(x); }));
   }
   aktionen.append(knopf('Feedback dazu geben', () => { dialog.close(); feedbackZu(x); }));
   aktionen.append(knopf('Schließen', () => dialog.close(), abhaken && ohneUhrAktiv() ? 'leise' : ''));
   teile.push(aktionen);
   box.replaceChildren(...teile);
-  if (!dialog.open) dialog.showModal();
-  $('#einheit-titel').focus();
-  dialog.scrollTop = 0;
+  oeffneEinheitDialog(async () => {
+    const neu = (await invoke('calendar_range', { from: x.datum, to: x.datum })).planned.find((p) => p.id === x.id);
+    await (neu ? zeigeEinheit(neu) : dialog.close());
+  });
   await tue(null, () => zeigeIst(x, ist, istBox, zu));
 }
 
@@ -257,7 +267,7 @@ async function zeigeIst(x, ist, box, zu) {
   if (!moeglich.length) return;
   const wahl = el('select', { id: 'einheit-ist' }, el('option', { value: 'auto' }, 'Automatisch zuordnen'), ...moeglich.map((d) => el('option', { value: d.id }, `${tagLang(d.datum)}: ${d.art}, ${dauer(d.zeit_s)}`)), el('option', { value: 'keine' }, 'Keine davon'));
   wahl.value = x.zuordnung === 'fest' ? x.activity_id : x.zuordnung;
-  wahl.onchange = zu(async () => { await invoke('calendar_match', { id: x.id, activity: wahl.value }); await kalenderNeu('Zuordnung gespeichert.'); });
+  wahl.onchange = zu(() => aendere(() => invoke('calendar_match', { id: x.id, activity: wahl.value }), 'Zuordnung gespeichert.'));
   box.append(el('div', { className: 'zeile links' }, el('label', { htmlFor: 'einheit-ist' }, 'Dazu gehört diese Aktivität'), wahl));
 }
 
@@ -294,9 +304,8 @@ function verdrahteKalender() {
   for (const r of document.querySelectorAll('[name=kal-ansicht]')) r.onchange = () => { kalAnsicht = r.value; tue(null, ladeKalender); };
   $('#kal-planen').onclick = () => oeffneEintrag({ datum: tagText(new Date()) });
   $('#k-loeschen').onclick = (ev) => tue(ev.currentTarget, async () => {
-    await invoke('calendar_delete', { id: $('#kal-form').eintrag.id });
+    await aendere(() => invoke('calendar_delete', { id: $('#kal-form').eintrag.id }), 'Eintrag gelöscht.');
     $('#kal-dialog').close();
-    await kalenderNeu('Eintrag gelöscht.');
   });
   $('#kal-form').onsubmit = (ev) => {
     ev.preventDefault();
@@ -305,10 +314,9 @@ function verdrahteKalender() {
       const min = $('#k-minuten').value ? Number($('#k-minuten').value) : null, sport = $('#k-sport').value;
       // Der Aufbau passt nur, solange Sportart und Dauer gleich bleiben.
       const passt = alt.sport === sport && Math.round((alt.dauer_s || 0) / 60) === (min || 0);
-      await invoke('calendar_save', { entry: { id: alt.id ?? null, datum: $('#k-datum').value, sport, titel: $('#k-titel').value, beschreibung: $('#k-text').value.trim() || null, dauer_s: min ? min * 60 : null,
-        distanz_m: passt ? alt.distanz_m ?? null : null, status: alt.status === 'skipped' ? 'skipped' : 'planned', einheit: passt ? alt.einheit ?? null : null } });
+      await aendere(() => invoke('calendar_save', { entry: { id: alt.id ?? null, datum: $('#k-datum').value, sport, titel: $('#k-titel').value, beschreibung: $('#k-text').value.trim() || null, dauer_s: min ? min * 60 : null,
+        distanz_m: passt ? alt.distanz_m ?? null : null, status: alt.status === 'skipped' ? 'skipped' : 'planned', einheit: passt ? alt.einheit ?? null : null } }), 'Eintrag gespeichert.');
       $('#kal-dialog').close();
-      await kalenderNeu('Eintrag gespeichert.');
     });
   };
 }

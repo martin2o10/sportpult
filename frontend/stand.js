@@ -73,7 +73,7 @@ function wegBild({ belastung, ziel }) {
       (i) => { lot.setAttribute('visibility', 'visible'); lot.setAttribute('x1', orte[i][0]); lot.setAttribute('x2', orte[i][0]); lot.setAttribute('y1', orte[i][1]); }, () => lot.setAttribute('visibility', 'hidden'));
     return g;
   });
-  kopf.append(...(z ? zielText(z, p) : [el('h2', {}, 'Deine letzten 16 Wochen'), el('p', {}, 'Trag unter „Mein Plan“ ein Ziel mit Termin ein, dann zeigt Sportpult hier deinen Weg dorthin.')]).filter(Boolean));
+  kopf.append(...(z ? zielText(z, p) : [el('h2', {}, 'Deine letzten 16 Wochen'), el('p', {}, 'Trag unter „Ich“ ein Ziel mit Termin ein, dann zeigt Sportpult hier deinen Weg dorthin.')]).filter(Boolean));
   return el('div', { className: 'weg-teil' }, bild, kopf);
 }
 
@@ -126,7 +126,7 @@ const luecke = (titel, satz, begriff, ...reihen) => ({ fehlt: true, knoten: el('
 const nurMitUhr = (l) => ({ ...l, uhr: true });
 
 function ausdauerTeil(a) {
-  if (!a) return nurMitUhr(luecke('Ausdauer', 'Dafür fehlt deine maximale Herzfrequenz. Trag sie unter „Mein Plan“ ein, oder warte, bis zehn Einheiten mit Puls da sind.', ['hfmax']));
+  if (!a) return nurMitUhr(luecke('Ausdauer', 'Dafür fehlt deine maximale Herzfrequenz. Trag sie unter „Ich“, „Ziel und Zeit“ ein, oder warte, bis zehn Einheiten mit Puls da sind.', ['hfmax']));
   if (!a.vergleich) return nurMitUhr(luecke('Ausdauer', 'Ob du bei gleichem Puls schneller wirst. Gezählt werden ruhige Läufe mit Puls.', ['tempo_bei_puls'], platzreihe('Letzte sechs Wochen', a.laeufe_neu, 4), platzreihe('Drei Monate davor', a.laeufe_alt, 4)));
   const { tendenz, neu, alt } = a.vergleich, x = a.punkte.map((p) => +new Date(p[0]));
   const s = Math.abs(Math.round(alt - neu));

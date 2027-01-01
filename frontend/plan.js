@@ -25,6 +25,7 @@ async function ladePlan() {
   zeigeWeg();
   zeigeAbschnitt();
   zeigeOffeneWoche();
+  zeigeRat();
   zeigePlanSchritt();
   for (const id of ['#feedback', '#btn-feedback', '#plan-mehr']) $(id).hidden = !da;
   $('#plan-kalender').hidden = !da && !s.letzter_tag;
@@ -60,7 +61,7 @@ function zeigeWeg() {
   box.replaceChildren(el('summary', {}, el('h2', {}, zuerst.title), el('span', { className: 'kurztext immer' }, zuerst.target_date >= heute ? wannZiel(zuerst) : ''), balken),
     ...kommend.map((z) => el('p', { className: 'zielzeile' }, symbol('flagge'), el('span', {}, el('b', {}, z.title), ` ${bisZiel(z)}`))),
     ...ohneTermin.map((z) => el('p', { className: 'zielzeile' }, symbol('ziele'), el('span', {}, el('b', {}, z.title)))),
-    el('p', { className: 'zeile' }, el('span', { className: 'hinweis' }, zeile || 'Noch keine Zeit pro Woche angegeben.'), el('a', { href: '#ziele' }, 'Ziel und Rahmen ändern')));
+    el('p', { className: 'zeile' }, el('span', { className: 'hinweis' }, zeile || 'Noch keine Zeit pro Woche angegeben.'), el('a', { href: '#ziele' }, 'Ziel und Zeit ändern')));
 }
 
 const wannZiel = (z) => bisZiel(z).split(',')[0];
@@ -112,9 +113,7 @@ function zeigeOffeneWoche() {
   const teile = [];
   if (zeigen) {
     const alle = async () => {
-      for (const o of offen) await (o.auf ? invoke('calendar_move', { id: o.id, to: o.auf }) : invoke('calendar_skip', { id: o.id, skip: true }));
-      await ladePlan();
-      melde('Der Rest der Woche ist angepasst.');
+      await aendere(async () => { for (const o of offen) await (o.auf ? invoke('calendar_move', { id: o.id, to: o.auf }) : invoke('calendar_skip', { id: o.id, skip: true })); }, 'Der Rest der Woche ist angepasst.');
     };
     const lassen = async () => { merker.merken('woche-offen', kennung); box.hidden = true; await ladePlan(); };
     teile.push(el('h2', {}, offen.length === 1 ? 'Eine Einheit ist offen geblieben' : `${offen.length} Einheiten sind offen geblieben`),
@@ -152,6 +151,7 @@ const neuesFeedback = () => {
 /// Was als Naechstes dran ist: Art der Aufgabe oder null.
 function naechsteAufgabe() {
   const s = planStand;
+  if (s.vorschlag) return 'vorschlag';
   if (!s.ziele.length && s.offen?.art !== 'umwandeln') return s.plan && !neuesFeedback().length ? null : 'ziel';
   if (s.offen) return s.offen.art;
   if (!s.plan) return 'neu';
@@ -166,19 +166,20 @@ function naechsteAufgabe() {
 function offenerSchritt() {
   const offen = planStand.woche.offen.map((o) => o.id).join(',');
   const a = naechsteAufgabe() || (offen && merker.lesen('woche-offen') !== offen ? 'woche' : null);
-  if (!a || a === 'ziel' || !planStand.plan) return null;
+  if (!a || a === 'ziel' || (!planStand.plan && a !== 'vorschlag')) return null;
   if (planErstelltSeit) return null;
-  const wartet = planStand.offen && !hatKey();
+  const wartet = a !== 'vorschlag' && planStand.offen && !hatKey();
   const vorbei = !planStand.letzter_tag || planStand.letzter_tag < tagText(new Date());
-  const [text, tun, knopf] = wartet ? ['Die Antwort der KI fehlt noch.', 'Hol sie aus claude.ai und füge sie unter „Mein Plan“ ein. Dort kannst du auch abbrechen.', 'Antwort einfügen'] : {
-    anpassen: ['Dein Feedback ist noch nicht im Plan.', 'Unter „Mein Plan“ lässt du es in den Plan einarbeiten.', 'Plan anpassen'],
-    umwandeln: ['Dein Plan steht noch nicht im Kalender.', 'Bisher ist er nur ein Text. Unter „Mein Plan“ machst du daraus einzelne Einheiten.', 'Zur Umwandlung'],
-    woche: ['Diese Woche ist noch etwas offen.', 'Unter „Mein Plan“ steht, wie der Rest der Woche gut zusammenpasst.', 'Vorschlag ansehen'],
-    weiter: [vorbei ? 'Im Kalender stehen keine Einheiten mehr.' : 'Dein Plan endet bald.', 'Unter „Mein Plan“ lässt du die nächsten vier Wochen planen.', 'Nächste Wochen planen'],
-    neu: ['Ein neuer Plan ist angefangen.', 'Unter „Mein Plan“ machst du ihn fertig.', 'Weitermachen'],
+  const [text, tun, knopf] = wartet ? ['Die Antwort der KI fehlt noch.', 'Hol sie aus claude.ai und füge sie unter „Plan“ ein. Dort kannst du auch abbrechen.', 'Antwort einfügen'] : {
+    anpassen: ['Dein Feedback ist noch nicht im Plan.', 'Unter „Plan“ lässt du es in den Plan einarbeiten.', 'Plan anpassen'],
+    umwandeln: ['Dein Plan steht noch nicht im Kalender.', 'Bisher ist er nur ein Text. Unter „Plan“ machst du daraus einzelne Einheiten.', 'Zur Umwandlung'],
+    woche: ['Diese Woche ist noch etwas offen.', 'Unter „Plan“ steht, wie der Rest der Woche gut zusammenpasst.', 'Vorschlag ansehen'],
+    weiter: [vorbei ? 'Im Kalender stehen keine Einheiten mehr.' : 'Dein Plan endet bald.', 'Unter „Plan“ lässt du die nächsten vier Wochen planen.', 'Nächste Wochen planen'],
+    neu: ['Ein neuer Plan ist angefangen.', 'Unter „Plan“ machst du ihn fertig.', 'Weitermachen'],
+    vorschlag: ['Dein neuer Plan ist fertig.', 'Schau ihn dir an. Er gilt erst, wenn du ihn übernimmst.', 'Plan ansehen'],
   }[a];
   // Kommt etwas Neues dazu, aendert sich die Kennung und die Meldung erscheint wieder.
-  const kennung = [a, planStand.plan.id, planStand.offen?.seit, a === 'weiter' && vorbei, ...(a === 'woche' ? [offen] : []), ...neuesFeedback().map((f) => f.id)].join('|');
+  const kennung = [a, planStand.plan?.id, planStand.vorschlag?.seit, planStand.offen?.seit, a === 'weiter' && vorbei, ...(a === 'woche' ? [offen] : []), ...neuesFeedback().map((f) => f.id)].join('|');
   return { text, tun, knopf, kennung };
 }
 
@@ -186,6 +187,7 @@ function zeigePlanSchritt() {
   const box = $('#plan-schritt'), art = naechsteAufgabe();
   box.hidden = !art;
   if (!art) return box.replaceChildren();
+  if (art === 'vorschlag') return box.replaceChildren(...vorschlagSchritt());
   if (art === 'ziel') return box.replaceChildren(...ersteSchritte(1));
   if (planErstelltSeit) return box.replaceChildren(titel('Die KI schreibt gerade'), feedbackNeu(), el('p', { id: 'plan-laeuft' }));
   if (planStand.offen && !hatKey()) return box.replaceChildren(...warteSchritt(art));
@@ -196,14 +198,14 @@ function zeigePlanSchritt() {
 const titel = (t) => el('h2', { tabIndex: -1 }, t);
 
 function einleitung(art) {
-  if (art === 'anpassen') return [el('p', {}, hatKey() ? 'Ein Klick genügt. Die KI schreibt den Plan um, der Kalender ändert sich danach von selbst.' : 'Der Plan ändert sich erst, wenn die KI dein Feedback eingearbeitet hat. Das sind drei kurze Schritte, Sportpult führt dich durch.')];
+  if (art === 'anpassen') return [el('p', {}, hatKey() ? 'Ein Klick genügt. Die KI schreibt den Plan um und du siehst ihn dir an, bevor er gilt.' : 'Der Plan ändert sich erst, wenn die KI dein Feedback eingearbeitet hat. Das sind drei kurze Schritte, Sportpult führt dich durch.')];
   if (art === 'umwandeln') {
     const n = planStand.aus_text;
     if (planStand.ist_antwort) return [el('p', {}, 'Dein eingefügter Text ist schon ein fertiger Plan von der KI. Sportpult kann ihn sofort eintragen.'),
       planKnopf('In den Kalender eintragen', async () => ergebnis(await invoke('plan_reuse', { id: planStand.plan.id }), planStand.fassungen[0].text)), el('p', { className: 'hinweis' }, 'Klappt das nicht, lass ihn dir von der KI neu schreiben:')];
     return [el('p', {}, 'Dein eingefügter Plan ist noch Fließtext. Die KI überträgt ihn in einzelne Einheiten mit Aufbau und Übungen, ohne ihn inhaltlich zu ändern. Der Text bleibt unter „Frühere Fassungen“ erhalten.'),
       n ? el('p', {}, `Ohne KI geht es auch: Sportpult hat im Text ${n} kommende ${n === 1 ? 'Einheit' : 'Einheiten'} mit Tag und Sportart gefunden, allerdings ohne Aufbau. `,
-        planKnopf('Direkt eintragen', async () => fertigMelden(await invoke('plan_reuse', { id: planStand.plan.id })), 'text')) : null].filter(Boolean);
+        planKnopf('Direkt eintragen', async () => ergebnis(await invoke('plan_reuse', { id: planStand.plan.id })), 'text')) : null].filter(Boolean);
   }
   if (art === 'weiter') return [el('p', {}, `${planStand.letzter_tag ? `Genau geplant ist bis ${tagLang(planStand.letzter_tag)}.` : 'Im Kalender stehen keine Einheiten mehr.'} Für die nächsten vier Wochen schaut die KI auch darauf, was du zuletzt wirklich gemacht hast.`)];
   return [el('p', {}, 'Die KI schreibt einen ganz neuen Plan. Er ersetzt die kommenden Einheiten, was du selbst eingetragen hast, bleibt.')];
@@ -264,7 +266,7 @@ function warteSchritt(art) {
   return [titel(`${AUFGABE[art][0]}: Die Antwort der KI fehlt noch`), feedbackNeu(), el('ol', { className: 'planschritte' },
     el('li', { className: 'fertig' }, el('h3', {}, 'Auftrag kopiert'), el('p', {}, `Er liegt in der Zwischenablage${seit}. `, planKnopf('Noch einmal kopieren', async () => { await navigator.clipboard.writeText(await invoke('plan_prompt', { kind: art })); melde('Der Auftrag ist wieder in der Zwischenablage.'); }, 'text'))),
     el('li', { className: 'dran' }, el('h3', {}, 'In claude.ai einfügen und abschicken'), el('p', {}, 'Klick dort in das Textfeld, drück Strg + V und dann Enter. Warte, bis die Antwort fertig ist. ', planKnopf('claude.ai öffnen', () => invoke('open_link', { ziel: 'claude' }), 'text'))),
-    el('li', { className: 'dran' }, el('h3', {}, 'Antwort kopieren und hier einfügen'), el('p', { id: 'plan-antwort-hilfe' }, 'Kopiere die ganze Antwort mit dem Kopieren-Zeichen darunter, klick in dieses Feld und drück Strg + V. Sportpult trägt den Plan dann von selbst in den Kalender ein.'),
+    el('li', { className: 'dran' }, el('h3', {}, 'Antwort kopieren und hier einfügen'), el('p', { id: 'plan-antwort-hilfe' }, 'Kopiere die ganze Antwort mit dem Kopieren-Zeichen darunter, klick in dieses Feld und drück Strg + V. Sportpult zeigt dir den Plan dann zum Ansehen.'),
       el('label', { htmlFor: 'plan-antwort' }, 'Antwort der KI'), feld, ...(planAbgelehnt ? [fehlerKasten()] : []),
       el('div', { className: 'zeile links' }, pruefen, planKnopf('Abbrechen', async () => { await invoke('plan_request_cancel'); planAbgelehnt = null; await ladePlan(); melde('Abgebrochen. An deinem Plan hat sich nichts geändert.'); }, 'leise')))),
   el('p', { className: 'hinweis' }, 'Du kannst die Seite wechseln oder Sportpult schließen, dieser Schritt bleibt stehen. Der Umweg ist nötig, weil Sportpult ohne API-Key nicht selbst auf die KI zugreifen darf. Mit einem Key unter ', el('a', { href: '#verbindungen' }, 'Einstellungen'), ' entfällt er.')];
@@ -275,12 +277,19 @@ async function uebernehmen(text, trotzdem = false) {
 }
 
 async function ergebnis(r, text) {
+  if (r.vorschlag) {
+    planAbgelehnt = null;
+    if (aktuelleAnsicht() !== 'plan') return melde('Dein neuer Plan ist fertig. Unter „Plan“ kannst du ihn ansehen und übernehmen.');
+    await ladePlan();
+    window.scrollTo(0, 0);
+    return $('#plan-schritt h2').focus({ preventScroll: true });
+  }
   if (r.gespeichert) {
     planAbgelehnt = null;
     return fertigMelden(r);
   }
   planAbgelehnt = { ...r, text };
-  if (aktuelleAnsicht() !== 'plan') return melde('Die Antwort der KI ließ sich nicht ganz lesen. Unter „Mein Plan“ steht, was fehlt.', true);
+  if (aktuelleAnsicht() !== 'plan') return melde('Die Antwort der KI ließ sich nicht ganz lesen. Unter „Plan“ steht, was fehlt.', true);
   await ladePlan();
   $('#plan-fehler').focus();
 }
@@ -316,7 +325,7 @@ function ersteSchritte(dran) {
         angabe('Bisheriges Training', planStand.trainiert ? 'aus deinen Aktivitäten der letzten acht Wochen' : 'noch nichts geladen, die KI beginnt dann vorsichtig'), el('li', {}, el('a', { href: '#ziele/rahmen' }, 'Ändern')))
         : el('a', { href: '#ziele/rahmen', className: 'knopf' }, 'Zeit und Ausrüstung angeben')),
     li(3, 'Plan erstellen', ...(dran < 3 ? [el('p', {}, 'Die KI macht daraus Phasen bis zum Ziel und genaue Einheiten für vier Wochen.')]
-      : [el('p', {}, hatKey() ? 'Die KI schreibt den Plan direkt in deinen Kalender.' : 'Sportpult hat den Auftrag an die KI schon geschrieben. Du fügst ihn in claude.ai nur ein und holst die Antwort hierher.'), auftragKnopf('neu'), ...(planAbgelehnt ? [fehlerKasten()] : []), wohin()]))),
+      : [el('p', {}, hatKey() ? 'Die KI schreibt den Plan, und du siehst ihn dir an, bevor er gilt.' : 'Sportpult hat den Auftrag an die KI schon geschrieben. Du fügst ihn in claude.ai nur ein und holst die Antwort hierher.'), auftragKnopf('neu'), ...(planAbgelehnt ? [fehlerKasten()] : []), wohin()]))),
   el('p', {}, 'Du hast schon einen fertigen Plan? ', planKnopf('Eigenen Plan einfügen', eigenerPlan, 'text'))];
 }
 
@@ -336,9 +345,7 @@ const nochOffen = (f) => ['neu', 'wartet'].includes(feedbackStatus(f)[0]);
 function feedbackEintrag(f) {
   const [klasse, text] = feedbackStatus(f);
   const weg = f.beendet_at ? null : planKnopf(f.plan_id ? 'Gilt nicht mehr' : 'Löschen', async () => {
-    await invoke('feedback_remove', { id: f.id });
-    await ladePlan();
-    melde(f.plan_id ? 'Beim nächsten Anpassen gilt dieses Feedback nicht mehr.' : 'Feedback gelöscht.');
+    await aendere(() => invoke('feedback_remove', { id: f.id }), f.plan_id ? 'Beim nächsten Anpassen gilt dieses Feedback nicht mehr.' : 'Feedback gelöscht.');
   }, 'text');
   weg?.setAttribute('aria-label', `${weg.textContent}: ${f.text.slice(0, 40)}`);
   return el('li', { className: klasse }, el('div', { className: 'zeile' }, el('time', { dateTime: f.created_at }, zeitpunkt(f.created_at)), el('span', { className: `schild ${klasse}` }, symbol(klasse === 'drin' ? 'haken' : 'neutral'), text)),
@@ -502,6 +509,7 @@ function verdrahtePlan() {
     tue(ev.submitter, async () => {
       const r = await invoke('plan_own', { content: $('#plan-eigen-text').value });
       $('#eigen-dialog').close();
+      if (r.vorschlag) { $('#plan-eigen-text').value = ''; return ergebnis(r, ''); }
       if (!r.gespeichert) return melde(`Der Plan ist noch nicht gespeichert. ${r.fehler[0]} Dein Text steht noch im Feld.`, true);
       $('#plan-eigen-text').value = '';
       await ladePlan();

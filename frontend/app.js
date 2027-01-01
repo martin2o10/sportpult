@@ -73,21 +73,25 @@ function verstaendlich(fehler) {
   const name = QUELLEN[quelle[1]] || quelle[1];
   const status = Number(quelle[2].match(/HTTP (\d{3})/)?.[1]);
   if (quelle[2].includes('Transportfehler')) return `${name} ist gerade nicht erreichbar. Prüfe deine Internetverbindung und versuche es noch einmal.`;
-  if (status === 401 || status === 403) return quelle[1] === 'concept2' ? 'Concept2 hat den Token nicht angenommen. Kopiere ihn noch einmal vollständig aus dem Logbook oder erzeuge dort einen neuen.' : `${name} hat den Zugang abgelehnt. Melde dich unter „Einstellungen“ neu an.`;
+  if (status === 401 || status === 403) return quelle[1] === 'concept2' ? 'Concept2 hat den Token nicht angenommen. Kopiere ihn noch einmal vollständig aus dem Logbook oder erzeuge dort einen neuen.' : `${name} hat den Zugang abgelehnt. Melde dich unter „Ich“, „Einstellungen“ neu an.`;
   if (status === 429) return `${name} lässt gerade keine weiteren Abfragen zu. Versuche es in einer Stunde noch einmal.`;
   if (status >= 500) return `Bei ${name} gibt es gerade eine Störung. Versuche es später noch einmal.`;
   return `${name}: ${quelle[2]}`;
 }
 
 let meldungTimer;
-function melde(text, fehler = false) {
-  const m = $('#meldung');
+/// `zurueck`: die Aenderung laesst sich mit einem Klick zuruecknehmen.
+function melde(text, fehler = false, zurueck = false) {
+  const m = $('#meldung'), dialog = document.querySelector('dialog[open]');
+  // Hinter einem offenen Dialog waere die Meldung nicht zu sehen.
+  if (dialog && m.parentElement !== dialog) dialog.prepend(m);
+  $('#meldung-zurueck').hidden = !zurueck;
   m.setAttribute('role', fehler ? 'alert' : 'status');
   m.classList.toggle('fehler', fehler);
   $('#meldung-text').textContent = text;
   m.hidden = false;
   clearTimeout(meldungTimer);
-  if (!fehler) meldungTimer = setTimeout(() => (m.hidden = true), 6000);
+  if (!fehler) meldungTimer = setTimeout(() => (m.hidden = true), zurueck ? 15000 : 6000);
 }
 
 /// Fuehrt eine Aktion aus, sperrt solange den Knopf und zeigt Fehler an.
@@ -128,6 +132,8 @@ const ansichten = {
   analyse: ladeAnalyse,
   gesundheit: ladeGesundheit,
   lexikon: ladeLexikon,
+  uebungen: ladeUebungen,
+  schwachstellen: ladeSchwachstellen,
   aktivitaeten: () => ladeAktivitaeten(true),
   bestleistungen: ladeBestleistungen,
   teilen: ladeTeilen,
@@ -150,16 +156,19 @@ const parameter = () => Number(location.hash.split('/')[1]) || 0;
 const BEREICHE = [
   { seiten: [['uebersicht', 'Heute']] },
   { seiten: [['plan', 'Mein Plan'], ['kalender', 'Kalender']] },
-  { seiten: [['aktivitaeten', 'Alle Trainings'], ['analyse', 'Analyse'], ['bestleistungen', 'Bestleistungen'], ['teilen', 'Bilder teilen']] },
-  { seiten: [['ziele', 'Ziel und Zeit'], ['gesundheit', 'Gesundheit', 'uhr'], ['lexikon', 'Begriffe'], ['verbindungen', 'Einstellungen']] },
+  { seiten: [['aktivitaeten', 'Alle Trainings'], ['analyse', 'Analyse'], ['bestleistungen', 'Bestleistungen'], ['uebungen', 'Übungen'], ['teilen', 'Bilder teilen']] },
+  { seiten: [['ziele', 'Ziel und Zeit'], ['schwachstellen', 'Schwachstellen'], ['gesundheit', 'Gesundheit', 'uhr'], ['lexikon', 'Begriffe'], ['verbindungen', 'Einstellungen']] },
 ];
 const bereichVon = (name) => BEREICHE.find((b) => b.seiten.some(([s]) => s === name)) || BEREICHE[0];
+
+/// Seiten, in denen beim Training ohne Uhr noch nichts steht.
+const leereSeiten = new Set();
 
 /// Reiter oben auf der Seite, `name` ist die offene Seite.
 function zeigeReiter(name) {
   const { seiten } = bereichVon(name), box = $('#reiter');
   box.hidden = seiten.length < 2;
-  box.replaceChildren(...seiten.map(([s, text, uhr]) => {
+  box.replaceChildren(...seiten.filter(([s]) => !leereSeiten.has(s)).map(([s, text, uhr]) => {
     const a = el('a', { href: '#' + s, className: uhr ? 'mit-uhr' : '' }, text);
     if (s === name) a.setAttribute('aria-current', 'page');
     return a;
@@ -631,6 +640,10 @@ window.addEventListener('DOMContentLoaded', async () => {
   for (const b of document.querySelectorAll('[data-schliessen]')) b.onclick = () => b.closest('dialog').close();
   verdrahteKalender();
   verdrahteEintragen();
+  verdrahteMitreden();
+  verdrahteUebungen();
+  verdrahteJetzt();
+  verdrahteSchwachstellen();
   verdrahteKlapp();
   tue(null, verdrahteVersion);
   const designKnopf = () => {
