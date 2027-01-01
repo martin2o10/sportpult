@@ -4,7 +4,7 @@
 //! Rechnung nimmt das Beste, was da ist. Fehlt etwas, sagt `Guete`, wie grob das
 //! Ergebnis ist, oder es gibt keines. Welche Daten wofuer reichen, steht in
 //! `katalog`. Fertige Werte einer Uhr (Belastung, VO2max, Schwelle) gehoeren
-//! nicht hierher, sie dienen nur zum Vergleich (`examples/abgleich.rs`).
+//! nicht hierher, sie dienen nur zum Vergleich (`crates/analysis/src/abgleich.rs`).
 //!
 //! Formeln, Quellen und gemessene Abweichungen: docs/rechenkern.md.
 

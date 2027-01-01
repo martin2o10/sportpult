@@ -865,6 +865,17 @@ fn originals_status(app: AppHandle) -> Result<serde_json::Value, String> {
     }))
 }
 
+/// Wie nah die eigene Rechnung an Garmins Werten liegt. Liest nur.
+#[tauri::command]
+async fn garmin_compare(app: AppHandle) -> Result<sportpult_analysis::abgleich::Abgleich, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let (conn, basis) = (eigene_verbindung(&app)?, daten_ordner(&app)?.join(sicherung::ORIGINALE));
+        sportpult_analysis::abgleich::berechnen(&conn, chrono::Utc::now(), |pfad| sportpult_verlauf::aus_zip(&std::fs::read(basis.join(pfad)).ok()?).ok()).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 fn open_data_folder(app: AppHandle) -> Result<(), String> {
     use tauri_plugin_opener::OpenerExt;
@@ -1470,6 +1481,7 @@ pub fn run() {
             plan_generate,
             plan_export,
             originals_status,
+            garmin_compare,
             open_data_folder,
             backup_create,
             backup_last,

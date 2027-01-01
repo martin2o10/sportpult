@@ -245,3 +245,8 @@ Dieses Protokoll ist die zentrale Uebergabe-Stelle fuer alle KI-Sessions, die an
   Bestzeiten zuerst selbst berechnet (mit Pausen).
 - Gegen Garmin geprueft mit den Originaldaten einer Person auf deren PC, nur lesend. Persoenliche Werte stehen nicht im Repo.
 - Naechster Schritt (Martins Wunsch): den Abgleich in Sportpult selbst einbauen.
+
+### 2027-01-01, 18:30 UTC (Claude Code)
+- Abgleich mit Garmin in der App (Martins Auftrag: "Der Abgleich soll in sportpult selbst eingebaut werden"), Branch
+  feature/abgleich-garmin, Version 0.16.0, keine Migration. Aufbau: docs/rechenkern.md, Abschnitt 7.
+- Mit erfundenen Daten geprueft, nicht unter Windows.
