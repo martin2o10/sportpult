@@ -14,6 +14,7 @@ use tauri::{AppHandle, Emitter, Manager};
 mod ansichten;
 mod benutzer;
 mod gesundheit;
+mod mitreden;
 mod scheduler;
 mod sicherung;
 
@@ -1140,10 +1141,10 @@ fn plan_request_cancel(app: AppHandle) -> Result<(), String> {
 
 type Ergebnis = sportpult_plan::ablauf::Ergebnis;
 
-/// Prueft die eingefuegte Antwort und traegt sie in den Kalender ein.
+/// Prueft die eingefuegte Antwort und legt sie als Vorschlag hin.
 #[tauri::command]
 fn plan_answer(app: AppHandle, content: String, partial: bool) -> Result<Ergebnis, String> {
-    sportpult_plan::ablauf::antwort(&*state_conn(&app)?, &content, "eingefuegt", partial, heute()).map_err(|e| e.to_string())
+    sportpult_plan::ablauf::vorschlagen(&*state_conn(&app)?, &content, "eingefuegt", partial, heute()).map_err(|e| e.to_string())
 }
 
 /// Ein fertiger Plan von anderswo.
@@ -1179,8 +1180,8 @@ async fn plan_generate(app: AppHandle, kind: sportpult_plan::feedback::Art) -> R
             return Err(e.to_string());
         }
     };
-    let r = sportpult_plan::ablauf::antwort(&conn, &plan, "claude", false, heute()).map_err(|e| e.to_string())?;
-    let text = (!r.gespeichert).then_some(plan);
+    let r = sportpult_plan::ablauf::vorschlagen(&conn, &plan, "claude", false, heute()).map_err(|e| e.to_string())?;
+    let text = (!r.vorschlag).then_some(plan);
     Ok((r, text))
 }
 
@@ -1422,6 +1423,32 @@ pub fn run() {
             gesundheit::health_today,
             gesundheit::health_plan_set,
             goal_delete,
+            mitreden::undo_mark,
+            mitreden::undo,
+            mitreden::exercise_options,
+            mitreden::exercise_change,
+            mitreden::exercise_dislike,
+            mitreden::exercise_allow,
+            mitreden::exercise_wishes,
+            mitreden::exercise_wish_remove,
+            mitreden::exercises_list,
+            mitreden::exercise_week,
+            mitreden::exercise_plan,
+            mitreden::exercise_video,
+            mitreden::proposal_change,
+            mitreden::proposal_accept,
+            mitreden::proposal_discard,
+            mitreden::pause_done,
+            mitreden::holiday_set,
+            mitreden::now_options,
+            mitreden::now_take,
+            mitreden::weak_list,
+            mitreden::weak_save,
+            mitreden::weak_delete,
+            mitreden::weak_end,
+            mitreden::weak_question,
+            mitreden::weak_answer,
+            mitreden::weak_plan_set,
             ansichten::activity_detail,
             ansichten::activity_own_save,
             ansichten::activity_manual_get,

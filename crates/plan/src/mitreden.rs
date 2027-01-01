@@ -7,7 +7,7 @@ use sportpult_core::rusqlite::{params, Connection, OptionalExtension};
 
 use crate::struktur::{Einheit, Uebung};
 use crate::uebungen::{self, einheit_setzen};
-use crate::{kalender, profil, PlanFehler};
+use crate::{ablauf, kalender, profil, PlanFehler};
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 pub struct Wunsch {
@@ -44,6 +44,12 @@ pub fn sperren(conn: &Connection, name: &str, gesperrt: bool) -> Result<(), Plan
     for n in gesperrte(conn)?.iter().filter(|n| gleich(n, name)) {
         conn.execute("UPDATE uebung_wunsch SET gesperrt = 0 WHERE name = ?1", [n])?;
     }
+    Ok(())
+}
+
+/// Vergisst feste Werte, eine Sperre bleibt.
+pub fn aufheben(conn: &Connection, name: &str) -> Result<(), PlanFehler> {
+    conn.execute("UPDATE uebung_wunsch SET saetze = NULL, wiederholungen = NULL, gewicht_kg = NULL WHERE name = ?1", [name])?;
     Ok(())
 }
 
@@ -139,13 +145,7 @@ pub fn aendern(conn: &Connection, id: i64, nr: usize, neu: Option<&Uebung>, imme
     einheit_setzen(conn, id, &e)?;
     let mut n = 1;
     let (true, Some(alt)) = (immer, alt) else { return Ok(n) };
-    if let Some(u) = neu.filter(|u| u.name.to_lowercase() == alt.name.to_lowercase()) {
-        conn.execute(
-            "INSERT INTO uebung_wunsch (name, saetze, wiederholungen, gewicht_kg) VALUES (?1, ?2, NULLIF(?3, ''), ?4)
-             ON CONFLICT(name) DO UPDATE SET saetze = excluded.saetze, wiederholungen = excluded.wiederholungen, gewicht_kg = excluded.gewicht_kg",
-            params![u.name.trim(), u.saetze, u.wiederholungen.trim(), u.gewicht_kg],
-        )?;
-    }
+    festlegen(conn, &alt, neu)?;
     let (kommend, _) = kalender::zeitraum_am(conn, heute, heute + Duration::days(400), heute)?;
     for k in kommend.iter().filter(|k| k.status == "planned" && k.id != Some(id)) {
         let mut e = k.als_einheit();
@@ -162,9 +162,55 @@ pub fn aendern(conn: &Connection, id: i64, nr: usize, neu: Option<&Uebung>, imme
     Ok(n)
 }
 
+/// Haelt feste Werte fuer jeden neuen Plan fest, wenn es dieselbe Uebung bleibt.
+fn festlegen(conn: &Connection, alt: &Uebung, neu: Option<&Uebung>) -> Result<(), PlanFehler> {
+    if let Some(u) = neu.filter(|u| u.name.to_lowercase() == alt.name.to_lowercase()) {
+        conn.execute(
+            "INSERT INTO uebung_wunsch (name, saetze, wiederholungen, gewicht_kg) VALUES (?1, ?2, NULLIF(?3, ''), ?4)
+             ON CONFLICT(name) DO UPDATE SET saetze = excluded.saetze, wiederholungen = excluded.wiederholungen, gewicht_kg = excluded.gewicht_kg",
+            params![u.name.trim(), u.saetze, u.wiederholungen.trim(), u.gewicht_kg],
+        )?;
+    }
+    Ok(())
+}
+
+/// Wie `aendern`, aber im Vorschlag. `einheit`: Stelle im Plan.
+pub fn im_vorschlag(conn: &Connection, einheit: usize, nr: usize, neu: Option<&Uebung>, immer: bool) -> Result<(), PlanFehler> {
+    if let Some(u) = neu {
+        pruefen(u)?;
+    }
+    let weg = || PlanFehler::Eingabe("Diese Übung steht nicht mehr im Vorschlag".into());
+    let mut alle = ablauf::vorschlag(conn)?.ok_or_else(weg)?.plan.einheiten;
+    let liste = &mut alle.get_mut(einheit).ok_or_else(weg)?.uebungen;
+    let alt = liste.get(nr).cloned();
+    match (neu, &alt) {
+        (Some(u), Some(_)) => liste[nr] = u.clone(),
+        (Some(u), None) => liste.push(u.clone()),
+        (None, Some(_)) => {
+            liste.remove(nr);
+        }
+        (None, None) => return Err(weg()),
+    }
+    if let (true, Some(alt)) = (immer, alt) {
+        festlegen(conn, &alt, neu)?;
+        for e in &mut alle {
+            match neu {
+                Some(u) => e.uebungen.iter_mut().filter(|x| x.name.to_lowercase() == alt.name.to_lowercase()).for_each(|x| *x = u.clone()),
+                None => e.uebungen.retain(|x| x.name.to_lowercase() != alt.name.to_lowercase()),
+            }
+        }
+    }
+    ablauf::vorschlag_aendern(conn, alle)
+}
+
 /// "Mag ich nicht": sperrt die Uebung und tauscht sie ueberall, wo sie noch kommt.
 pub fn nicht_moegen(conn: &Connection, name: &str, heute: NaiveDate) -> Result<Vec<String>, PlanFehler> {
     sperren(conn, name, true)?;
+    if let Some(v) = ablauf::vorschlag(conn)? {
+        let mut e = v.plan.einheiten;
+        anwenden(conn, &mut e)?;
+        ablauf::vorschlag_aendern(conn, e)?;
+    }
     let (kommend, _) = kalender::zeitraum_am(conn, heute, heute + Duration::days(400), heute)?;
     let mut saetze = Vec::new();
     for k in kommend.iter().filter(|k| k.status == "planned" && k.einheit.is_some()) {

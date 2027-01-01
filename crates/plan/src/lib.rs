@@ -13,6 +13,7 @@ pub mod beine;
 pub mod claude;
 pub mod fassungen;
 pub mod feedback;
+pub mod jetzt;
 pub mod kalender;
 pub mod klartext;
 pub mod mitreden;
