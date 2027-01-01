@@ -231,3 +231,9 @@ Dieses Protokoll ist die zentrale Uebergabe-Stelle fuer alle KI-Sessions, die an
   Regeln in crates/analysis/src/trainingszustand.rs, Quellen in docs/sportwissen.md. Die Karte ersetzt "Deine Leistung zurzeit".
 - Behoben: Krafttraining zaehlte nach Puls und damit zu wenig. Die Ausdauer-Meldung kam bei wenigen Laeufen zu leicht.
 - Mit erfundenen Daten geprueft, nicht mit echten Konten und nicht unter Windows.
+
+### 2027-01-01, 18:15 UTC (Claude Code)
+- Rudertipps je Einheit (Martins Auftrag: "Zum Rudern möchte ich Tipps für jede Aktivität erhalten"), Branch feature/rudertipps,
+  Version 0.14.0, keine Migration. Regeln in crates/analysis/src/rudertipps.rs, Quellen in docs/sportwissen.md.
+- Die Schwelle "Ruhiger rudern" liegt jetzt bei 28,5 statt 26,5 Schlaegen, passend zu Concept2.
+- Mit erfundenen Daten geprueft, nicht mit echtem Concept2-Konto und nicht unter Windows.

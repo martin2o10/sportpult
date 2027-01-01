@@ -24,48 +24,37 @@ const RUDERN_NAECHSTE: &[&str] = &[
     "Rudere 30 Minuten am Stück und merke dir die Strecke. Wiederhole das alle paar Wochen, dann siehst du deinen Fortschritt.",
 ];
 
-/// `einheiten`: Rudereinheiten der letzten zwoelf Monate.
-pub fn rudern(einheiten: i64, drag: Option<f64>, schlagzahl: Option<f64>, dauer_s: f64) -> Vec<Tipp> {
-    let mut t = Vec::new();
-    if let Some(d) = drag {
-        t.push(Tipp {
-            titel: "Widerstand einstellen",
-            text: format!(
-                "Dein Drag-Faktor lag bei {}. Er sagt, wie stark das Schwungrad zwischen den Schlägen abbremst. Einen besten Wert gibt es nicht. Concept2 rät Einsteigern zu Hebelstufe 3 bis 5, denn ein hoher Widerstand ermüdet die Muskeln schnell. Bleib bei einer Einstellung, dann kannst du deine Einheiten vergleichen.",
-                de(d, 0)
-            ),
-            begriffe: &["drag", "damper"],
-            quelle: Some("C2-Damper"),
-        });
+pub(crate) fn ablauf() -> Tipp {
+    Tipp {
+        titel: "Der Ablauf",
+        text: "Zug: erst die Beine, dann der Oberkörper, zuletzt die Arme. Zurück genau umgekehrt: Arme, Oberkörper, Beine. Das Zurückrollen darf etwa doppelt so lange dauern wie der Zug.".into(),
+        begriffe: &["zug", "freilauf"],
+        quelle: Some("BR-Tech"),
     }
-    if let Some(s) = schlagzahl.filter(|s| *s > 26.5 && dauer_s >= 1200.0) {
-        t.push(Tipp {
-            titel: "Ruhiger rudern",
-            text: format!(
-                "Du hattest im Schnitt {} Schläge pro Minute. Für längere Einheiten schlägt Concept2 Einsteigern 22 bis 26 vor. Drück die Beine kräftig weg und lass dir beim Vorrollen Zeit, das bringt mehr als schnelle Schläge.",
-                de(s, 0)
-            ),
-            begriffe: &["schlagzahl"],
-            quelle: Some("C2-Einstieg"),
-        });
+}
+
+/// Alle vier Einheiten die naechste Stufe. Der Rest steht in `rudertipps`.
+pub(crate) fn rudern_naechste(einheiten: i64) -> Tipp {
+    let stufe = (einheiten.max(1) as usize - 1) / 4;
+    Tipp {
+        titel: "Vorschlag für die nächste Rudereinheit",
+        text: RUDERN_NAECHSTE[stufe.min(RUDERN_NAECHSTE.len() - 1)].into(),
+        begriffe: &["schlagzahl", "tempo500"],
+        quelle: Some("C2-Einstieg"),
     }
-    if einheiten <= 30 {
-        t.push(Tipp {
-            titel: "Der Ablauf",
-            text: "Zug: erst die Beine, dann der Oberkörper, zuletzt die Arme. Zurück genau umgekehrt: Arme, Oberkörper, Beine. Das Zurückrollen darf etwa doppelt so lange dauern wie der Zug.".into(),
-            begriffe: &["zug", "freilauf"],
-            quelle: Some("BR-Tech"),
-        });
-        // Alle vier Einheiten die naechste Stufe
-        let stufe = (einheiten.max(1) as usize - 1) / 4;
-        t.push(Tipp {
-            titel: "Vorschlag für die nächste Rudereinheit",
-            text: RUDERN_NAECHSTE[stufe.min(RUDERN_NAECHSTE.len() - 1)].into(),
-            begriffe: &["schlagzahl", "tempo500"],
-            quelle: Some("C2-Einstieg"),
-        });
-    }
-    t
+}
+
+pub(crate) fn harte_einheit(anteil_locker: Option<f64>) -> Option<Tipp> {
+    let a = anteil_locker.filter(|a| *a < 0.3)?;
+    Some(Tipp {
+        titel: "Nach harten Einheiten locker weitermachen",
+        text: format!(
+            "Im lockeren Bereich warst du nur {} % der Zeit, das war also eine harte Einheit. Über die Woche gesehen sollten 70 bis 90 % der Ausdauerzeit locker sein. Plane die nächste Einheit ruhig.",
+            de(a * 100.0, 0)
+        ),
+        begriffe: &["pulszonen", "locker"],
+        quelle: Some("Stöggl 2015"),
+    })
 }
 
 /// `drift`: Rueckgang der Meter je Herzschlag in der zweiten Haelfte, in Prozent.
@@ -82,17 +71,7 @@ pub fn laufen(drift: Option<f64>, anteil_locker: Option<f64>, hoehenmeter_je_km:
             quelle: None,
         });
     }
-    if let Some(a) = anteil_locker.filter(|a| *a < 0.3) {
-        t.push(Tipp {
-            titel: "Nach harten Einheiten locker weitermachen",
-            text: format!(
-                "Im lockeren Bereich warst du nur {} % der Zeit, das war also eine harte Einheit. Über die Woche gesehen sollten 70 bis 90 % der Ausdauerzeit locker sein. Plane die nächste Einheit ruhig.",
-                de(a * 100.0, 0)
-            ),
-            begriffe: &["pulszonen", "locker"],
-            quelle: Some("Stöggl 2015"),
-        });
-    }
+    t.extend(harte_einheit(anteil_locker));
     if hoehenmeter_je_km >= 15.0 {
         t.push(Tipp {
             titel: "Bergauf nach Anstrengung laufen",
