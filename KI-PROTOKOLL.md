@@ -220,3 +220,8 @@ Dieses Protokoll ist die zentrale Uebergabe-Stelle fuer alle KI-Sessions, die an
   automatische Sicherung mit Auswahl, Nachfragen bei unstimmigen Werten, Abgleich aelterer Kraftsaetze.
 - Kraftverlauf: Uebungen mit ueberwiegend mehr als zehn Wiederholungen bekommen eine grobe Schaetzung bis 20 Wiederholungen [Reynolds 2006].
 - Grenzen der Nachfragen sind eigene Festlegungen. Unter Linux mit erfundenen Daten geprueft, nicht unter Windows und nicht mit echtem Garmin-Konto.
+
+### 2027-01-01, 15:45 UTC (Claude Code)
+- Pulszonen aus Garmin (Martins Auftrag: "Nur Pulszonen"), Branch feature/pulszonen, Version 0.12.0, keine Migration. Aufbau:
+  docs/entwicklung.md, Abschnitt "Pulszonen". Selbsteinschaetzung, Schuhe und Laufstil aus Garmin sind nicht beauftragt.
+- Mit erfundenen Antworten geprueft, nicht mit echtem Garmin-Konto und nicht unter Windows.

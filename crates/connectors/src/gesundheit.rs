@@ -40,7 +40,7 @@ struct Art {
 
 /// Reihenfolge = Rang bei gleichem Datum. "ruhepuls" steht vorn, weil er zeigt,
 /// an welchen Tagen die Uhr getragen wurde.
-const ARTEN: [Art; 13] = [
+const ARTEN: [Art; 14] = [
     Art { name: "ruhepuls", schritt: 365, zurueck: ZURUECK, je_tag: false, mit_name: true, pfad: |n, a, b| format!("/userstats-service/wellness/daily/{n}?fromDate={a}&untilDate={b}&metricId=60") },
     Art { name: "schlaf", schritt: 1, zurueck: ZURUECK, je_tag: true, mit_name: true, pfad: |n, _, b| format!("/wellness-service/wellness/dailySleepData/{n}?date={b}&nonSleepBufferMinutes=60") },
     Art { name: "tag", schritt: 1, zurueck: ZURUECK, je_tag: true, mit_name: true, pfad: |n, _, b| format!("/usersummary-service/usersummary/daily/{n}?calendarDate={b}") },
@@ -54,6 +54,8 @@ const ARTEN: [Art; 13] = [
     Art { name: "berg", schritt: 28, zurueck: ZURUECK, je_tag: false, mit_name: false, pfad: |_, a, b| format!("/metrics-service/metrics/hillscore/stats?startDate={a}&endDate={b}&aggregation=daily") },
     Art { name: "fitnessalter", schritt: 7, zurueck: 364, je_tag: false, mit_name: false, pfad: |_, _, b| format!("/fitnessage-service/fitnessage/{b}") },
     Art { name: "trainingsstatus", schritt: 1, zurueck: 28, je_tag: true, mit_name: false, pfad: |_, _, b| format!("/metrics-service/metrics/trainingstatus/aggregated/{b}") },
+    // Gilt immer fuer jetzt, darum nur der laufende Abschnitt.
+    Art { name: "pulszonen", schritt: 7, zurueck: 0, je_tag: false, mit_name: false, pfad: |_, _, _| "/biometric-service/heartRateZones/v2".to_string() },
 ];
 
 /// Was von einem Abruf in die Datenbank kommt.
@@ -61,6 +63,8 @@ const ARTEN: [Art; 13] = [
 pub struct Gelesen {
     pub werte: BTreeMap<(String, &'static str), f64>,
     pub verlaeufe: Vec<(String, &'static str, Vec<(i64, f64)>)>,
+    /// JSON [{"sport", "max", "ab": [fuenf Untergrenzen]}], siehe sportpult_analysis::zonen.
+    pub pulszonen: Option<String>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -158,6 +162,9 @@ fn speichern(conn: &Connection, art: &str, bis: NaiveDate, path: Option<String>,
     }
     for (datum, name, punkte) in &g.verlaeufe {
         tx.execute("INSERT OR REPLACE INTO gesundheit_verlauf (datum, art, punkte) VALUES (?1, ?2, ?3)", params![datum, name, serde_json::json!(punkte).to_string()])?;
+    }
+    if let Some(z) = &g.pulszonen {
+        tx.execute("INSERT INTO app_meta (key, value) VALUES ('garmin_pulszonen', ?1) ON CONFLICT(key) DO UPDATE SET value = excluded.value", [z])?;
     }
     // Eine spaetere leere Antwort verdraengt nichts Gesichertes.
     tx.execute(
@@ -381,10 +388,23 @@ pub fn lesen(art: &str, v: &Value, tag: NaiveDate) -> Gelesen {
         "ausdauer" => besuchen(v, None, &mut |d, o| felder(d, o, &[("ausdauerwert", "groupAverage", 1.0), ("ausdauerwert", "overallScore", 1.0)])),
         "berg" => besuchen(v, None, &mut |d, o| felder(d, o, &[("bergwert", "overallScore", 1.0)])),
         "fitnessalter" => felder(&tag, v, &[("fitnessalter", "fitnessAge", 1.0)]),
+        "pulszonen" => {
+            let sportarten: Vec<Value> = v.as_array().into_iter().flatten().filter_map(pulszonen).collect();
+            if !sportarten.is_empty() {
+                g.pulszonen = Some(Value::from(sportarten).to_string());
+            }
+        }
         // Der Trainingsstatus ist Garmins eigene Deutung. Er bleibt in der Rohdatei.
         _ => {}
     }
     g
+}
+
+/// Zonen einer Sportart in Schlaegen pro Minute. Unstimmige Angaben zaehlen nicht.
+fn pulszonen(z: &Value) -> Option<Value> {
+    let max = zahl(z, "maxHeartRateUsed").filter(|m| (120.0..=230.0).contains(m))?;
+    let ab = ["zone1Floor", "zone2Floor", "zone3Floor", "zone4Floor", "zone5Floor"].iter().map(|f| zahl(z, f)).collect::<Option<Vec<f64>>>()?;
+    (ab.windows(2).all(|p| p[0] < p[1]) && ab[4] < max).then(|| serde_json::json!({"sport": z["sport"].as_str().unwrap_or("DEFAULT"), "max": max, "ab": ab}))
 }
 
 fn zeit_aus_text(t: &str) -> Option<NaiveDateTime> {
@@ -445,6 +465,14 @@ mod tests {
         let g = lesen("stress", &v, d("2026-01-05"));
         assert_eq!(g.verlaeufe[0], ("2026-01-05".into(), "stress", vec![(0, 20.0), (20, 30.0)]));
         assert_eq!(g.verlaeufe[1], ("2026-01-05".into(), "akku", vec![(0, 60.0), (60, 66.0)]));
+    }
+
+    #[test]
+    fn pulszonen_nur_wenn_sie_stimmig_sind() {
+        let z = |sport: &str, max: i64, vier: i64| json!({"sport": sport, "trainingMethod": "HR_MAX", "maxHeartRateUsed": max, "zone1Floor": 95, "zone2Floor": 114, "zone3Floor": 133, "zone4Floor": vier, "zone5Floor": 171});
+        let g = lesen("pulszonen", &json!([z("DEFAULT", 190, 152), z("RUNNING", 0, 152), z("CYCLING", 190, 120)]), d("2026-01-05"));
+        assert_eq!(serde_json::from_str::<Value>(&g.pulszonen.unwrap()).unwrap(), json!([{"sport": "DEFAULT", "max": 190.0, "ab": [95.0, 114.0, 133.0, 152.0, 171.0]}]));
+        assert_eq!(lesen("pulszonen", &json!([]), d("2026-01-05")), Gelesen::default());
     }
 
     #[test]

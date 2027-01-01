@@ -116,6 +116,12 @@ speichern JSON als Text.
   ohne Internet in einer Liste von GeoNames (werkzeuge/plz.py), weil Open-Meteo viele Postleitzahlen nicht kennt. Nur bei
   "Anderes Land" geht der Ortsname an Open-Meteo.
 
+## Pulszonen
+
+Die Art `pulszonen` in `gesundheit.rs` (Connectors) holt Garmins Zonen je Sportart und legt sie als `garmin_pulszonen` in
+`app_meta` ab. `zonen::einteilung` entscheidet, was gilt: eigene Angabe im Profil, dann Garmin, dann Schaetzung. Zonen und
+Belastung nehmen die Grenzen daraus, "locker" bleibt fest bei 82 % der maximalen Herzfrequenz.
+
 ## Nachfragen, Korrekturen und automatische Sicherung
 
 - **Korrekturen in Garmin:** Der Listeneintrag enthaelt alles ausser den Kraftsaetzen und wird bei jedem Abgleich verglichen

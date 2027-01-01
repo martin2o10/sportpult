@@ -106,7 +106,7 @@ Der Fokus (Muskelgruppe, Geraet) grenzt nur die Auswahl ein. Ablauf von "Aufsteh
 
 | Regel | Quelle |
 |---|---|
-| Pulszonen in % der maximalen Herzfrequenz: bis 72, 82, 87, 92, 100. Zonen 1 und 2 gelten als locker. Die maximale Herzfrequenz traegt der Nutzer ein, sonst zaehlt der hoechste glaubhafte Wert der Aufzeichnungen | [Olympiatoppen 2024] |
+| Pulszonen in % der maximalen Herzfrequenz: bis 72, 82, 87, 92, 100. Mit Garmin gelten stattdessen die dort eingestellten Zonen. Als locker gilt immer alles unter 82 % der maximalen Herzfrequenz, denn darauf bezieht sich der uebliche Anteil. Die maximale Herzfrequenz: eigene Angabe, sonst Garmin, sonst der zweithoechste Wert der Aufzeichnungen | [Olympiatoppen 2024] |
 | Anteil locker in 4 Wochen gegen 70 bis 90 % | [Stöggl 2015] |
 | Belastung = Minuten mal Zone; ohne Puls Minuten mal Anstrengung (1 bis 10) geteilt durch 2. Nur ein Vergleich mit den vier Wochen davor, keine Aussage zum Verletzungsrisiko, weil das Verhaeltnis von akuter zu chronischer Belastung dafuer umstritten ist | [Foster 2017], [Impellizzeri 2020] |
 | Prognose nach Riegel mit Exponent 1,07; fuer Marathon aus kuerzeren Laeufen zusaetzlich 10 bis 20 Minuten Spanne, weil die Rechnung bei Freizeitlaeufern oft zu schnell ist | [Vickers 2016] |

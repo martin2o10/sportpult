@@ -188,6 +188,27 @@ fn aktivitaetsseite_eines_laufs() {
 }
 
 #[test]
+fn pulszonen_aus_garmin_ohne_eigene_angabe() {
+    let conn = db::open_in_memory().unwrap();
+    halbes_jahr(&conn);
+    let zonen = json!([{"sport": "DEFAULT", "max": 185.0, "ab": [90.0, 110.0, 130.0, 150.0, 170.0]}, {"sport": "RUNNING", "max": 190.0, "ab": [95.0, 114.0, 133.0, 152.0, 171.0]}]);
+    conn.execute("INSERT INTO app_meta (key, value) VALUES ('garmin_pulszonen', ?1)", [zonen.to_string()]).unwrap();
+    let seite = |c: &Connection| einzel::ansicht(c, 1, Some(&verlauf(8.0, 342.0, 140.0)), jetzt()).unwrap().unwrap()["zonen"].clone();
+    let z = seite(&conn);
+    assert_eq!((&z["hfmax"]["herkunft"], &z["hfmax"]["wert"]), (&json!("garmin"), &json!(185.0)));
+    assert_eq!((&z["ab"][2], &z["namen"][2]), (&json!(133.0), &json!("Zone 3")), "Laufen hat eigene Grenzen");
+    assert_eq!(z["sekunden"][2].as_f64().unwrap().round(), 2736.0);
+    // 140 von 185 sind 76 %: Zone 3 in Garmin, trotzdem locker
+    let v = zustand::ansicht(&conn, jetzt()).unwrap();
+    assert_eq!((&v["verteilung"]["locker"], &v["verteilung"]["namen"][0]), (&json!(1.0), &json!("Zone 1")));
+    assert!(v["verteilung"]["zonen"][2].as_f64().unwrap() > 10800.0);
+    // Die eigene Angabe geht vor.
+    hfmax(&conn, 200);
+    let z = seite(&conn);
+    assert_eq!((&z["hfmax"]["herkunft"], &z["ab"][1]), (&json!("eigen"), &json!(144.0)));
+}
+
+#[test]
 fn rudern_mit_intervallen_und_tipps() {
     let conn = db::open_in_memory().unwrap();
     hfmax(&conn, 190);
@@ -264,12 +285,13 @@ fn hfmax_braucht_genug_werte() -> rusqlite::Result<()> {
     for i in 0..9 {
         lauf(&conn, i + 1, jetzt() - Duration::days(i), 1.0, 330.0, 160.0 + i as f64);
     }
-    assert!(zonen::hfmax(&conn, jetzt())?.is_none());
+    assert!(zonen::einteilung(&conn, jetzt())?.is_none());
     lauf(&conn, 10, jetzt(), 1.0, 330.0, 205.0);
     // Der einzelne Ausreisser 215 zaehlt nicht, sondern der zweithoechste Wert
-    assert_eq!(zonen::hfmax(&conn, jetzt())?.unwrap().wert, 178.0);
-    assert_eq!(zonen::zone(100.0, 200.0), 0);
-    assert_eq!(zonen::zone(164.0, 200.0), 2);
+    assert_eq!(zonen::einteilung(&conn, jetzt())?.unwrap().hfmax.wert, 178.0);
+    hfmax(&conn, 200);
+    let grenzen = zonen::einteilung(&conn, jetzt())?.unwrap().grenzen("running");
+    assert_eq!(zonen::verteilen(&[(100.0, 1.0), (164.0, 2.0)], &grenzen), [1.0, 0.0, 2.0, 0.0, 0.0]);
     Ok(())
 }
 

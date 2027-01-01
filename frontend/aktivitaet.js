@@ -234,14 +234,16 @@ function aehnlicheEinheiten(a) {
 
 function zonenKarte(a) {
   if (!a.zonen) return null;
-  const { sekunden: s, hfmax, grenzen } = a.zonen;
+  const { sekunden: s, hfmax, namen, ab } = a.zonen;
   const summe = s.reduce((x, y) => x + y, 0);
   if (summe < 60) return null;
-  const bis = (i) => Math.round(hfmax.wert * (grenzen[i + 1]?.[1] ?? 1));
+  const von = (i) => Math.round(ab[i]), bis = (i) => von(i + 1) - 1;
+  const herkunft = { eigen: `Bezug ist eine maximale Herzfrequenz von ${zahl(hfmax.wert)} (deine Angabe).`, garmin: 'Die Grenzen sind deine Pulszonen aus Garmin.',
+    geschaetzt: `Bezug ist eine maximale Herzfrequenz von ${zahl(hfmax.wert)} (aus deinen Aufzeichnungen geschätzt).` }[hfmax.herkunft];
   return el('div', { className: 'karte' }, el('h2', {}, 'Pulszonen'), zeilenbalken(s.map((w, i) => ({
-    name: grenzen[i][0], unter: i === 0 ? `bis ${bis(0)}` : i === 4 ? `ab ${Math.round(hfmax.wert * grenzen[4][1])}` : `${Math.round(hfmax.wert * grenzen[i][1])} bis ${bis(i)}`,
+    name: namen[i], unter: i === 0 ? `bis ${bis(0)}` : i === 4 ? `ab ${von(4)}` : `${von(i)} bis ${bis(i)}`,
     wert: w, farbe: 'zone' + (i + 1), text: `${zahl((w / summe) * 100)} %, ${dauer(w)}` })).reverse()),
-  el('p', { className: 'hinweis' }, `Bezug ist eine maximale Herzfrequenz von ${zahl(hfmax.wert)}${hfmax.eigene_angabe ? ' (deine Angabe)' : ' (aus deinen Aufzeichnungen geschätzt)'}.`), begriffe(['pulszonen', 'hfmax']));
+  el('p', { className: 'hinweis' }, herkunft), begriffe(['pulszonen', 'hfmax']));
 }
 
 function bestKarte(a) {
