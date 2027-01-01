@@ -1,5 +1,5 @@
-//! Pulszonen und Trainingsbelastung. Grenzen nach der norwegischen Skala
-//! [Olympiatoppen 2024], Belastung nach Edwards: Minuten mal Zonennummer.
+//! Pulszonen nach der norwegischen Skala [Olympiatoppen 2024] und was der
+//! Rechenkern ueber den Nutzer wissen muss.
 
 use std::collections::BTreeMap;
 
@@ -7,8 +7,9 @@ use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sportpult_core::rusqlite::{Connection, Error};
+use sportpult_rechenkern::{puls, Koerper};
 
-use crate::evaluators::ts;
+use crate::evaluators::{median, ts};
 
 /// (Name, untere Grenze in Anteil der maximalen Herzfrequenz)
 pub const ZONEN: [(&str, f64); 5] = [("Sehr locker", 0.0), ("Locker", 0.72), ("Zügig", 0.82), ("Hart", 0.87), ("Sehr hart", 0.92)];
@@ -96,16 +97,28 @@ pub fn einteilung(conn: &Connection, heute: DateTime<Utc>) -> Result<Option<Eint
     Ok(geschaetzt(conn, heute)?.map(|wert| Einteilung { hfmax: Hfmax { wert, herkunft: "geschaetzt" }, garmin: Vec::new() }))
 }
 
-/// Der zweithoechste Hoechstwert der letzten zwei Jahre. Der allerhoechste ist
-/// oft ein Messfehler. Unter zehn Einheiten mit Puls gibt es keine Schaetzung.
+/// Schaetzung aus den Hoechstwerten des letzten Jahres, bei zu wenigen Einheiten
+/// aus zwei Jahren.
 pub fn geschaetzt(conn: &Connection, heute: DateTime<Utc>) -> Result<Option<f64>, Error> {
-    let mut werte: Vec<f64> = conn
-        .prepare("SELECT max_heart_rate FROM activity a WHERE NOT EXISTS (SELECT 1 FROM plausibel p WHERE p.activity_id = a.id AND p.art = 'puls_max' AND COALESCE(p.antwort, 'nicht') = 'nicht') AND start_time >= ?1 AND max_heart_rate BETWEEN 100 AND 225 ORDER BY max_heart_rate DESC")?
-        .query_map([ts(heute - Duration::days(730))], |r| r.get(0))?
+    let werte: Vec<(String, f64)> = conn
+        .prepare("SELECT start_time, max_heart_rate FROM activity a WHERE NOT EXISTS (SELECT 1 FROM plausibel p WHERE p.activity_id = a.id AND p.art = 'puls_max' AND COALESCE(p.antwort, 'nicht') = 'nicht') AND start_time >= ?1 AND max_heart_rate IS NOT NULL")?
+        .query_map([ts(heute - Duration::days(730))], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<Result<_, _>>()?;
-    let genug = werte.len() >= 10;
-    werte.truncate(2);
-    Ok(werte.last().copied().filter(|w| genug && *w >= 140.0))
+    let seit = |tage: i64| {
+        let ab = ts(heute - Duration::days(tage));
+        puls::hfmax(&werte.iter().filter(|w| w.0 >= ab).map(|w| w.1).collect::<Vec<_>>())
+    };
+    Ok(seit(365).or_else(|| seit(730)))
+}
+
+/// Angaben fuer den Rechenkern. Der Ruhepuls ist der mittlere der letzten 60 Tage.
+pub fn koerper(conn: &Connection, heute: DateTime<Utc>, e: Option<&Einteilung>) -> Result<Koerper, Error> {
+    let ab = (heute - Duration::days(60)).date_naive().to_string();
+    let ruhe: Vec<f64> = conn
+        .prepare("SELECT zahl FROM gesundheit_tag WHERE wert = 'ruhepuls' AND datum >= ?1 AND zahl BETWEEN 25 AND 110")?
+        .query_map([ab], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    Ok(Koerper { hfmax: e.map(|e| e.hfmax.wert), ruhepuls: median(&ruhe), gewicht_kg: None })
 }
 
 fn zone(puls: f64, grenzen: &[f64; 5]) -> usize {
@@ -174,38 +187,4 @@ pub fn anteil_locker(conn: &Connection, start: DateTime<Utc>, sport: &[&str], ta
         }
     }
     Ok((gemessen >= 3600.0 && gemessen >= 0.6 * zeit).then(|| locker / gemessen))
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Last {
-    pub punkte: f64,
-    /// Ohne Puls und ohne eigene Angabe nur aus der Dauer geschaetzt.
-    pub geschaetzt: bool,
-}
-
-/// Beim Krafttraining steigt der Puls wenig, auch wenn es hart ist. Darum zaehlt
-/// dort die Anstrengung [Haddad 2017], ohne Angabe die uebliche eigene, sonst
-/// eine mittlere (eigene Festlegung).
-pub const KRAFT_MITTEL: f64 = 5.0;
-
-pub fn last_kraft(dauer_s: f64, anstrengung: Option<f64>, ueblich: Option<f64>) -> Last {
-    let a = anstrengung.or(ueblich).unwrap_or(KRAFT_MITTEL);
-    Last { punkte: dauer_s / 60.0 * a / 2.0, geschaetzt: anstrengung.is_none() }
-}
-
-/// Edwards: Minuten x Zone. Ohne Verlauf zaehlt der mittlere Puls, ohne Puls die
-/// eigene Angabe zur Anstrengung (1-10, halbiert auf dieselbe Skala), sonst die
-/// Dauer wie eine lockere Einheit. Fuer Krafttraining gilt `last_kraft`.
-pub fn last(dauer_s: f64, puls: Option<&[(f64, f64)]>, mittel: Option<f64>, anstrengung: Option<f64>, grenzen: Option<&[f64; 5]>) -> Last {
-    let min = dauer_s / 60.0;
-    let punkte = |f: f64| Last { punkte: min * f, geschaetzt: false };
-    match (grenzen, puls, mittel, anstrengung) {
-        (Some(g), Some(p), ..) if p.iter().map(|x| x.1).sum::<f64>() >= 0.5 * dauer_s => {
-            let z = verteilen(p, g);
-            Last { punkte: z.iter().enumerate().map(|(i, s)| s / 60.0 * (i + 1) as f64).sum(), geschaetzt: false }
-        }
-        (Some(g), _, Some(m), _) => punkte((zone(m, g) + 1) as f64),
-        (_, _, _, Some(a)) => punkte(a / 2.0),
-        _ => Last { punkte: min * 2.0, geschaetzt: true },
-    }
 }

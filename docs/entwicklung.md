@@ -20,6 +20,7 @@ sportpult/
 ├── crates/analysis/      Bewertung je Einheit, Ziele, Bestleistungen
 ├── crates/plan/          Trainingsprofil, Auftrag an die KI, Planformat, Kalender, Feedback
 ├── crates/verlauf/       FIT-Dateien lesen, Verlaeufe, Strecken
+├── crates/rechenkern/    Kennwerte aus Standarddaten jeder Quelle (docs/rechenkern.md)
 ├── crates/insights/      Stagnations-Erkennung (zurzeit nicht in der Oberflaeche)
 ├── crates/digest/        Wochenbericht und Telegram (zurzeit nicht in der Oberflaeche)
 ├── crates/chat/          Chat (zurzeit nicht in der Oberflaeche, siehe Issue #6)
@@ -119,8 +120,8 @@ speichern JSON als Text.
 ## Pulszonen
 
 Die Art `pulszonen` in `gesundheit.rs` (Connectors) holt Garmins Zonen je Sportart und legt sie als `garmin_pulszonen` in
-`app_meta` ab. `zonen::einteilung` entscheidet, was gilt: eigene Angabe im Profil, dann Garmin, dann Schaetzung. Zonen und
-Belastung nehmen die Grenzen daraus, "locker" bleibt fest bei 82 % der maximalen Herzfrequenz.
+`app_meta` ab. `zonen::einteilung` entscheidet, was gilt: eigene Angabe im Profil, dann Garmin, dann Schaetzung. Die
+Belastung rechnet `crates/rechenkern` aus Pulsreserve und Dauer, "locker" bleibt fest bei 82 % der maximalen Herzfrequenz.
 
 ## Nachfragen, Korrekturen und automatische Sicherung
 

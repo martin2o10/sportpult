@@ -237,3 +237,11 @@ Dieses Protokoll ist die zentrale Uebergabe-Stelle fuer alle KI-Sessions, die an
   Version 0.14.0, keine Migration. Regeln in crates/analysis/src/rudertipps.rs, Quellen in docs/sportwissen.md.
 - Die Schwelle "Ruhiger rudern" liegt jetzt bei 28,5 statt 26,5 Schlaegen, passend zu Concept2.
 - Mit erfundenen Daten geprueft, nicht mit echtem Concept2-Konto und nicht unter Windows.
+
+### 2027-01-01, 18:00 UTC (Claude Code)
+- Rechenkern ohne Herstellerwerte (Martins Auftrag in vier Schritten), Branch feature/rechenkern, Version 0.15.0, keine Migration.
+  Neues Crate crates/rechenkern; Datenlage, Formeln, Quellen, Abweichungen und Grenzen in docs/rechenkern.md.
+- In der App: neue Belastung statt Edwards (auch rueckwirkend), geschaetzte maximale Herzfrequenz aus dem dritthoechsten Wert,
+  Bestzeiten zuerst selbst berechnet (mit Pausen).
+- Gegen Garmin geprueft mit den Originaldaten einer Person auf deren PC, nur lesend. Persoenliche Werte stehen nicht im Repo.
+- Naechster Schritt (Martins Wunsch): den Abgleich in Sportpult selbst einbauen.

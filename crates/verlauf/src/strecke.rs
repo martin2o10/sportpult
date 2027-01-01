@@ -75,7 +75,7 @@ pub fn aus_gpx(text: &str) -> Result<Strecke, Fehler> {
         ));
     }
     let hoehen: Vec<f64> = punkte.iter().filter_map(|x| x.1).collect();
-    let (auf_m, ab_m) = auf_ab(&hoehen);
+    let (auf_m, ab_m) = auf_ab(&hoehen, 2.0);
     let name = xml
         .descendants()
         .find(|n| n.tag_name().name() == "name" && n.parent().is_some_and(|e| ["trk", "rte", "metadata"].contains(&e.tag_name().name())))
@@ -129,7 +129,7 @@ pub fn einteilung(s: &Strecke, zielzeit_s: f64, offiziell_m: Option<f64>, laenge
         let dauer = zielzeit_s * last / summe;
         zeit += dauer;
         let hoehen: Vec<f64> = punkte.iter().filter(|p| p.m.unwrap() >= von - 1.0 && p.m.unwrap() <= bis + 1.0).filter_map(|p| p.hoehe).collect();
-        let (auf_m, ab_m) = auf_ab(&hoehen);
+        let (auf_m, ab_m) = auf_ab(&hoehen, 2.0);
         out.push(Rennabschnitt { von_m: von, bis_m: bis, auf_m, ab_m, s_km: dauer / (bis - von) * 1000.0, durchgang_s: zeit });
         von = bis;
     }

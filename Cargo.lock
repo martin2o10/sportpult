@@ -3903,6 +3903,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sportpult-core",
+ "sportpult-rechenkern",
  "sportpult-verlauf",
  "tempfile",
  "thiserror 2.0.21",
@@ -3988,6 +3989,17 @@ dependencies = [
  "sportpult-verlauf",
  "thiserror 2.0.21",
  "tokio",
+]
+
+[[package]]
+name = "sportpult-rechenkern"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "serde",
+ "serde_json",
+ "sportpult-core",
+ "sportpult-verlauf",
 ]
 
 [[package]]
