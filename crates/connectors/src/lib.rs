@@ -11,6 +11,7 @@ pub mod http;
 pub mod originale;
 pub mod sanitize;
 pub mod strava;
+pub mod wetter;
 pub mod zugang;
 
 pub use http::{HttpClient, HttpError, HttpResponse, UreqClient};

@@ -24,6 +24,8 @@ function zeigeBenutzer() {
   const ich = aktiverNutzer(), knopf = $('#btn-benutzer');
   knopf.replaceChildren(zeichenFuer(ich), el('span', { className: 'name' }, ich?.name || 'Benutzer'));
   knopf.setAttribute('aria-label', ich?.name ? `Benutzer: ${ich.name}. Wechseln oder anlegen` : 'Benutzer anlegen');
+  // Solange nur einer Sportpult nutzt, genuegt der Eintrag unter den Einstellungen.
+  knopf.hidden = nutzer.users.length < 2;
   knopf.title = nutzer.users.length > 1 ? 'Benutzer wechseln' : 'Weiteren Benutzer anlegen';
 
   $('#nutzer-wahl').replaceChildren(...nutzer.users.map((u) => {

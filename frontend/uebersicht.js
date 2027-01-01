@@ -67,7 +67,7 @@ function zeigeHeute(heute, kommend, termine, hatPlan, frei) {
       ...(hatPlan || n ? [] : [el('a', { href: '#plan' }, 'Plan erstellen')]));
   }
   // Mit Uhr kommt das Training von selbst, ohne sie traegt man es hier ein.
-  box.append(el('p', { className: 'eintragen-zeile zeile links' }, jetztKnopf(heute.length ? 'leise' : ''), ohneUhrAktiv() ? eintragenKnopf('leise') : null));
+  box.append(el('p', { className: 'eintragen-zeile zeile links' }, jetztKnopf(heute.length || !$('#offener-schritt').hidden || !$('#start-schritte').hidden ? 'leise' : ''), ohneUhrAktiv() ? eintragenKnopf('leise') : null));
   const naechste = kommend.slice(0, frei ? Math.max(3, Math.min(5, kommend.filter((x) => x.datum <= sonntag).length)) : 3);
   $('#naechste').hidden = !naechste.length && !hatPlan;
   const zeile = (x) => {

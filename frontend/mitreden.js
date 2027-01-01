@@ -146,6 +146,7 @@ function oeffneEinheitDialog(neuZeichnen) {
   offeneEinheit = neuZeichnen;
   if (war) return;
   d.showModal();
+  if (!$('#meldung').hidden) d.prepend($('#meldung'));
   $('#einheit-titel').focus();
   d.scrollTop = 0;
 }

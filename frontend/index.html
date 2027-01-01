@@ -41,6 +41,7 @@
             <div class="karte" id="heute"></div>
             <div class="karte" id="schwach-frage" hidden></div>
             <details class="karte klapp" id="naechste" data-klapp open><summary><h2>Als Nächstes</h2></summary><div id="naechste-liste"></div></details>
+            <div class="karte" id="wochen-uebung" hidden></div>
           </div>
           <div>
             <div class="karte" id="tagesform" hidden></div>
@@ -48,7 +49,6 @@
               <div class="karte kennzahl"><h2>Bis zum Ziel</h2><div id="countdown"></div></div>
               <div class="karte kennzahl"><h2>Diese Woche</h2><div id="diese-woche"></div></div>
             </div>
-            <div class="karte" id="wochen-uebung" hidden></div>
             <details class="karte klapp" id="tendenz" data-klapp><summary><h2>Deine Leistung zurzeit</h2><span class="kurztext" id="tendenz-kurz"></span></summary><div id="tendenz-inhalt"></div></details>
           </div>
         </div>
@@ -222,7 +222,6 @@
         <details class="karte klapp" id="plan-geaendert" hidden></details>
         <details class="karte klapp" id="plan-weg" data-klapp hidden></details>
         <section class="karte" id="plan-rat" aria-label="Vorschlag für deine Woche" hidden></section>
-        <section class="karte" id="plan-abschnitt" aria-label="Dein Trainingsabschnitt" hidden></section>
         <section class="karte" id="plan-woche" aria-label="Rest der Woche" hidden></section>
         <section id="plan-kalender" aria-labelledby="h-wochen" hidden>
           <div class="zeile">
@@ -233,6 +232,7 @@
           <p id="plan-frei-hinweis" class="hinweis" hidden>Du entscheidest, an welchem Tag du was machst. Was du trainierst, hakt Sportpult bei der passenden Einheit ab.</p>
           <div id="plan-gitter" class="rollen gitterplatz" tabindex="0" role="group" aria-label="Diese und nächste Woche"></div>
         </section>
+        <section class="karte" id="plan-abschnitt" aria-label="Dein Trainingsabschnitt" hidden></section>
         <details class="karte klapp" id="feedback" data-klapp hidden>
           <summary><h2>Feedback</h2><span class="kurztext" id="feedback-kurz"></span></summary>
           <p class="hinweis">Schreib, was nicht passt oder anders sein soll. Sportpult speichert es mit Uhrzeit. Oben auf der Seite steht dann, wie es in den Plan kommt.</p>

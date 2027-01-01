@@ -155,7 +155,7 @@ pub fn alternativen(name: &str, g: &Geraete, gesperrt: &[String], schon: &[Strin
             let gleich = e.bereich == bereich;
             // Mit Gewicht bleibt mit Gewicht, sofern es passt.
             let art = selbst.is_some_and(|s| s.gewicht == e.gewicht) as u32;
-            (muster || gleich || stellen > 1).then_some((muster as u32 * 8 + gleich as u32 * 4 + stellen * 2 + art, e))
+            (muster || gleich || stellen > 1).then_some((muster as u32 * 8 + gleich as u32 * 4 + stellen * 2 + art * 7, e))
         })
         .collect();
     v.sort_by(|a, b| b.0.cmp(&a.0));

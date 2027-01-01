@@ -241,7 +241,7 @@ async function zeigeEinheit(x, ist) {
   teile.push(aktionen);
   box.replaceChildren(...teile);
   oeffneEinheitDialog(async () => {
-    const neu = (await invoke('calendar_range', { from: x.datum, to: x.datum })).planned.find((p) => p.id === x.id);
+    const neu = (await invoke('calendar_range', { from: tagText(plusTage(alsTag(x.datum), -7)), to: tagText(plusTage(alsTag(x.datum), 7)) })).planned.find((p) => p.id === x.id);
     await (neu ? zeigeEinheit(neu) : dialog.close());
   });
   await tue(null, () => zeigeIst(x, ist, istBox, zu));

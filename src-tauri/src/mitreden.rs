@@ -137,7 +137,7 @@ pub fn now_options(app: AppHandle, minutes: u32, mood: jetzt::Laune) -> R<Vec<je
 pub fn now_take(app: AppHandle, unit: Einheit, plan: Option<i64>) -> R<Option<kalender::Eintrag>> {
     let conn = state_conn(&app)?;
     let id = jetzt::machen(&conn, &unit, plan).map_err(e2s)?;
-    let (g, _) = kalender::zeitraum(&conn, heute(), heute()).map_err(e2s)?;
+    let (g, _) = kalender::zeitraum(&conn, heute() - chrono::Duration::days(7), heute() + chrono::Duration::days(7)).map_err(e2s)?;
     Ok(g.into_iter().find(|e| e.id == Some(id)))
 }
 

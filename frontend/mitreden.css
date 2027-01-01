@@ -163,3 +163,16 @@ dialog > #meldung {
     grid-template-columns: 1fr;
   }
 }
+
+/* Der Reiter nennt die Seite schon, die Ueberschrift bleibt fuer Vorleser. */
+#reiter:not([hidden]) ~ section h1 {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+#reiter:not([hidden]) ~ section > .seitenkopf {
+  justify-content: flex-end;
+}

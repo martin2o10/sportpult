@@ -98,8 +98,8 @@ function zeigeAbschnitt() {
   const woche = p.typische_woche.length ? `${p.typische_woche.join(', ')}${p.stunden_pro_woche ? `, zusammen etwa ${zahl(p.stunden_pro_woche, p.stunden_pro_woche % 1 ? 1 : 0)} Stunden` : ''}` : '';
   box.replaceChildren(el('h2', {}, `${p.von > heute ? 'Als Nächstes' : 'Jetzt'}: ${p.name}`), el('p', { className: 'wann' }, wann), p.schwerpunkt ? el('p', {}, p.schwerpunkt) : '',
     el('dl', { className: 'inhalt' }, ...[['Ausdauer', p.ausdauer], ['Kraft', p.kraft], ['Typische Woche', woche]].filter(([, t]) => t).flatMap(([n, t]) => [el('dt', {}, n), el('dd', {}, t)])),
-    ...(spaeter.length ? [el('h3', {}, 'Danach'), el('ol', { className: 'danach' }, ...spaeter.map((x) => el('li', {}, el('span', { className: 'dauer' }, wochenZahl(tageBis(x.von, x.bis))),
-      el('span', {}, el('b', {}, x.name), el('small', {}, `ab ${tagMonat(alsTag(x.von))}`), el('span', {}, [x.schwerpunkt, x.kraft && `Kraft: ${x.kraft}`].filter(Boolean).join(' ')))))),] : []));
+    ...(spaeter.length ? [el('details', {}, el('summary', {}, `Danach: ${spaeter.map((x) => x.name).join(', ')}`), el('ol', { className: 'danach' }, ...spaeter.map((x) => el('li', {}, el('span', { className: 'dauer' }, wochenZahl(tageBis(x.von, x.bis))),
+      el('span', {}, el('b', {}, x.name), el('small', {}, `ab ${tagMonat(alsTag(x.von))}`), el('span', {}, [x.schwerpunkt, x.kraft && `Kraft: ${x.kraft}`].filter(Boolean).join(' ')))))))] : []));
 }
 
 /// Was diese Woche offen blieb und ob der Plan noch zum Training passt.

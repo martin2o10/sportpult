@@ -109,7 +109,7 @@ pub fn sanfter(e: &Einheit, anteil: f64) -> Einheit {
             teil: "Ganz ruhig".into(),
             dauer_min: n.dauer_min,
             intensitaet: "locker".into(),
-            vorgabe: "Du kannst die ganze Zeit in Sätzen reden. Gehpausen sind in Ordnung.".into(),
+            vorgabe: format!("Du kannst die ganze Zeit in Sätzen reden.{}", if e.sport == "running" { " Gehpausen sind in Ordnung." } else { "" }),
             ..Default::default()
         }];
     }

@@ -42,7 +42,9 @@ struct Lage {
 pub fn vorschlaege(conn: &Connection, minuten: u32, laune: Laune, form: Option<&str>, heute: NaiveDate) -> Result<Vec<Vorschlag>, PlanFehler> {
     let minuten = minuten.clamp(10, 180) as f64;
     let p = profil::laden(conn)?;
-    let (um, _) = kalender::zeitraum_am(conn, heute, heute + Duration::days(1), heute)?;
+    // Eine Woche herum, sonst fehlt, was an einem anderen Tag schon erledigt ist.
+    let (um, _) = kalender::zeitraum_am(conn, heute - Duration::days(7), heute + Duration::days(7), heute)?;
+    let um: Vec<_> = um.into_iter().filter(|e| e.datum == heute || e.datum == heute + Duration::days(1)).collect();
     let morgen: Vec<Einheit> = um.iter().filter(|e| e.datum > heute && e.status == "planned").map(|e| e.als_einheit()).collect();
     let trainiert: Vec<(NaiveDate, String)> = conn
         .prepare("SELECT start_time, sport_type FROM einheit WHERE start_time >= ?1")?
@@ -91,8 +93,10 @@ fn geplantes(e: &Einheit, id: Option<i64>, l: &Lage) -> Option<Vorschlag> {
         kurz.titel = format!("{}, kurze Fassung", e.titel);
         kurz.intensitaet = e.intensitaet.clone();
         kurz.warum = "Kurz ist besser als gar nicht. Die Einheit von heute zählt damit als gemacht.".into();
+        kurz.aufbau = e.aufbau.clone();
         for a in &mut kurz.aufbau {
-            a.dauer_min = Some(l.minuten);
+            a.dauer_min = a.dauer_min.map(|m| (m * anteil).round().max(1.0));
+            a.strecke_km = None;
         }
         for (u, alt) in kurz.uebungen.iter_mut().zip(&e.uebungen) {
             (u.gewicht_kg, u.hinweis) = (alt.gewicht_kg, alt.hinweis.clone());
