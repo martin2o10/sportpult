@@ -13,6 +13,7 @@ pub mod beine;
 pub mod claude;
 pub mod fassungen;
 pub mod feedback;
+pub mod blatt;
 pub mod hinweise;
 pub mod hitze;
 pub mod jetzt;
@@ -20,6 +21,7 @@ pub mod kalender;
 pub mod klartext;
 pub mod mitreden;
 pub mod pause;
+pub mod pdf;
 pub mod profil;
 pub mod pruefen;
 pub mod rueckgaengig;
@@ -28,6 +30,7 @@ pub mod struktur;
 pub mod uebungen;
 pub mod woche;
 pub mod wochen;
+pub mod zettel;
 
 pub use profil::Trainingsprofil;
 

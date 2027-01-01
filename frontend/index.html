@@ -39,6 +39,7 @@
         <div class="uebersicht-raster" id="uebersicht-raster">
           <div>
             <div class="karte" id="heute"></div>
+            <div class="karte" id="wetter-heute" hidden></div>
             <div class="karte" id="schwach-frage" hidden></div>
             <details class="karte klapp" id="naechste" data-klapp open><summary><h2>Als Nächstes</h2></summary><div id="naechste-liste"></div></details>
             <div class="karte" id="wochen-uebung" hidden></div>
@@ -161,6 +162,11 @@
         <div id="pb"></div>
       </section>
 
+      <section id="rueckblick" aria-labelledby="h-rueck" hidden>
+        <h1 id="h-rueck">Jahresrückblick</h1>
+        <div id="rueckblick-inhalt"></div>
+      </section>
+
       <section id="teilen" aria-labelledby="h-teilen" hidden>
         <h1 id="h-teilen">Bilder teilen</h1>
         <div class="teilen">
@@ -231,6 +237,10 @@
           </div>
           <p id="plan-frei-hinweis" class="hinweis" hidden>Du entscheidest, an welchem Tag du was machst. Was du trainierst, hakt Sportpult bei der passenden Einheit ab.</p>
           <div id="plan-gitter" class="rollen gitterplatz" tabindex="0" role="group" aria-label="Diese und nächste Woche"></div>
+          <div class="zeile links papier">
+            <button type="button" id="btn-pdf" class="leise">Plan drucken (PDF)</button>
+            <button type="button" id="btn-blatt" class="leise">Ausgefülltes Blatt einlesen</button>
+          </div>
         </section>
         <section class="karte" id="plan-abschnitt" aria-label="Dein Trainingsabschnitt" hidden></section>
         <details class="karte klapp" id="feedback" data-klapp hidden>
@@ -405,6 +415,17 @@
         </form>
         <h2 class="jahr">Die App</h2>
         <div class="karte">
+          <h2>Benachrichtigungen</h2>
+          <p>Sportpult meldet sich höchstens einmal am Tag und nie nach 21 Uhr.</p>
+          <div id="hinweis-karte"></div>
+        </div>
+        <div class="karte">
+          <h2>Wetter (freiwillig)</h2>
+          <p>Wird es heiß, sagt dir Sportpult, wann es am kühlsten ist und wie viel langsamer du laufen solltest.</p>
+          <div id="wetter-karte"></div>
+          <p class="hinweis">Für die Vorhersage gehen nur der Ort und seine ungefähre Lage an den Wetterdienst Open-Meteo, keine Trainings. Wetterdaten von Open-Meteo.com, Lizenz CC BY 4.0.</p>
+        </div>
+        <div class="karte">
           <h2>Benutzer</h2>
           <p class="hinweis">Jeder Benutzer hat eigene Trainings, Gesundheitswerte, Ziele, Pläne und Anmeldungen. Es gibt kein Passwort: Wer diesen PC benutzt, kann zu jedem Benutzer wechseln.</p>
           <ul id="nutzer-verwalten" class="nutzerliste"></ul>
@@ -463,6 +484,11 @@
         <label><input type="radio" name="jetzt-lust" value="fit" /> Fit</label>
       </fieldset>
       <div id="jetzt-vorschlag" aria-live="polite"></div>
+      <div class="zeile links"><button type="button" class="text" data-schliessen>Schließen</button></div>
+    </dialog>
+    <dialog id="blatt-dialog" class="weit" aria-labelledby="blatt-titel">
+      <h2 id="blatt-titel">Ausgefülltes Blatt einlesen</h2>
+      <div id="blatt-inhalt"></div>
       <div class="zeile links"><button type="button" class="text" data-schliessen>Schließen</button></div>
     </dialog>
     <dialog id="urlaub-dialog" aria-labelledby="urlaub-titel">
@@ -582,6 +608,10 @@
     <script src="uebungen.js"></script>
     <script src="jetzt.js"></script>
     <script src="schwachstellen.js"></script>
+    <script src="wetter.js"></script>
+    <script src="hinweise.js"></script>
+    <script src="blaetter.js"></script>
+    <script src="rueckblick.js"></script>
     <script src="benutzer.js"></script>
     <script src="app.js"></script>
   </body>

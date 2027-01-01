@@ -26,6 +26,7 @@ async function ladeUebersicht() {
   await zeigeSchwachFrage($('#schwach-frage'));
   await zeigeWochenUebung($('#wochen-uebung'));
   zeigeLetzte(a);
+  tue(null, () => zeigeWetterHeute($('#wetter-heute'), offen));
   const achtung = stand?.aussagen.filter((x) => x.ton === 'achtung') || [];
   $('#achtung').hidden = !achtung.length;
   $('#achtung').replaceChildren(klappKopf('Darauf solltest du achten', achtung.map((x) => x.thema).join(', ')), ...achtung.map(aussageKarte));

@@ -176,3 +176,67 @@ dialog > #meldung {
 #reiter:not([hidden]) ~ section > .seitenkopf {
   justify-content: flex-end;
 }
+
+.wetterrat {
+  display: flex;
+  gap: 0.5rem;
+  align-items: flex-start;
+}
+
+.papier {
+  margin-top: 0.75rem;
+}
+
+#hinweis-karte > .zeile {
+  margin: 0.75rem 0;
+}
+
+.funde {
+  padding: 0;
+  list-style: none;
+}
+
+.funde > li {
+  padding: 0.75rem 0;
+  border-bottom: 1px solid var(--linie);
+}
+
+.funde .minuten input {
+  width: 6rem;
+}
+
+.jahreswahl {
+  margin-bottom: 1rem;
+}
+
+.jahreswahl [aria-pressed='true'] {
+  border-color: var(--akzent-rand);
+  color: var(--tinte);
+  font-weight: 650;
+}
+
+.jahressatz > h2 {
+  font-size: clamp(1.35rem, 2.6vw, 1.9rem);
+}
+
+.besonderheiten {
+  margin: 1rem 0;
+}
+
+.besonderes {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  margin: 0;
+  color: var(--tinte);
+  text-decoration: none;
+}
+
+.besonderes b {
+  display: block;
+  font-size: 1.25rem;
+}
+
+.besonderes small {
+  color: var(--leise);
+}

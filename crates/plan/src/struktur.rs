@@ -419,7 +419,7 @@ pub fn umfang(dauer_min: Option<f64>, strecke_km: Option<f64>) -> String {
 }
 
 impl Abschnitt {
-    fn zeile(&self) -> String {
+    pub fn zeile(&self) -> String {
         let mut t = format!("{}: ", self.teil);
         if let Some(n) = self.mal {
             t += &format!("{n} mal ");

@@ -170,7 +170,7 @@ function zeigeRat() {
 }
 
 function verdrahteMitreden() {
-  $('#meldung-zurueck').onclick = (ev) => tue(ev.currentTarget, nimmZurueck);
+  $('#meldung-zurueck').onclick = (ev) => tue(ev.currentTarget, meldungZurueck ? async () => { await meldungZurueck(); melde('Rückgängig gemacht. Alles ist wieder wie vorher.'); } : nimmZurueck);
   $('#einheit-dialog').addEventListener('close', () => { offeneEinheit = null; });
   for (const d of document.querySelectorAll('dialog')) d.addEventListener('close', () => $('#reiter').before($('#meldung')));
   const heute = tagText(new Date());

@@ -29,7 +29,7 @@ async function ladeOhneUhr() {
   const [rekorde, da] = aktiv ? await Promise.all([invoke('records_list'), invoke('activities_list', { filter: { limit: 1 } })]) : [[1], { total: 1 }];
   leereSeiten.clear();
   if (!rekorde.length) leereSeiten.add('bestleistungen');
-  if (!da.total) for (const n of ['analyse', 'teilen']) leereSeiten.add(n);
+  if (!da.total) for (const n of ['analyse', 'teilen', 'rueckblick']) leereSeiten.add(n);
   zeigeReiter(aktuelleAnsicht() === 'aktivitaet' ? 'aktivitaeten' : aktuelleAnsicht());
 }
 

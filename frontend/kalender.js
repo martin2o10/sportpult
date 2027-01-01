@@ -204,6 +204,8 @@ async function zeigeEinheit(x, ist) {
   const zu = (fn) => (ev) => tue(ev?.currentTarget, async () => { await fn(); dialog.close(); });
   const knopf = (text, fn, klasse = 'leise') => { const b = el('button', { type: 'button', className: klasse }, text); b.onclick = fn; return b; };
   const teile = einheitTeile(x, frei && x.status !== 'done' ? `Woche ab ${tagMonat(montagVon(alsTag(x.datum)))}` : tagLang(x.datum));
+  const hitze = wetterRat(x);
+  if (hitze) teile.push(wetterZeile(hitze));
   if (x.status === 'planned') teile.push(await schwachHinweis(x) || '');
   // Kommendes laesst sich aendern, Erledigtes nur noch ansehen.
   if (x.status === 'planned' && x.sport === 'strength') teile.push(el('h3', {}, 'Übungen'), uebungsKarten(e.uebungen || [], { unit: x.id }));

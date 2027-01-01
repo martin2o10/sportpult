@@ -80,12 +80,16 @@ function verstaendlich(fehler) {
 }
 
 let meldungTimer;
-/// `zurueck`: die Aenderung laesst sich mit einem Klick zuruecknehmen.
+/// Eigener Rueckweg der letzten Meldung, sonst gilt "undo".
+let meldungZurueck = null;
+/// `zurueck`: die Aenderung laesst sich mit einem Klick zuruecknehmen, true fuer
+/// "undo" oder eine eigene Funktion.
 function melde(text, fehler = false, zurueck = false) {
   const m = $('#meldung'), dialog = document.querySelector('dialog[open]');
   // Hinter einem offenen Dialog waere die Meldung nicht zu sehen.
   if (dialog && m.parentElement !== dialog) dialog.prepend(m);
   $('#meldung-zurueck').hidden = !zurueck;
+  meldungZurueck = typeof zurueck === 'function' ? zurueck : null;
   m.setAttribute('role', fehler ? 'alert' : 'status');
   m.classList.toggle('fehler', fehler);
   $('#meldung-text').textContent = text;
@@ -136,6 +140,7 @@ const ansichten = {
   schwachstellen: ladeSchwachstellen,
   aktivitaeten: () => ladeAktivitaeten(true),
   bestleistungen: ladeBestleistungen,
+  rueckblick: ladeRueckblick,
   teilen: ladeTeilen,
   plan: ladePlan,
   kalender: ladeKalender,
@@ -156,7 +161,7 @@ const parameter = () => Number(location.hash.split('/')[1]) || 0;
 const BEREICHE = [
   { seiten: [['uebersicht', 'Heute']] },
   { seiten: [['plan', 'Mein Plan'], ['kalender', 'Kalender']] },
-  { seiten: [['aktivitaeten', 'Alle Trainings'], ['analyse', 'Analyse'], ['bestleistungen', 'Bestleistungen'], ['uebungen', 'Übungen'], ['teilen', 'Bilder teilen']] },
+  { seiten: [['aktivitaeten', 'Alle Trainings'], ['analyse', 'Analyse'], ['bestleistungen', 'Bestleistungen'], ['rueckblick', 'Jahresrückblick'], ['uebungen', 'Übungen'], ['teilen', 'Bilder teilen']] },
   { seiten: [['ziele', 'Ziel und Zeit'], ['schwachstellen', 'Schwachstellen'], ['gesundheit', 'Gesundheit', 'uhr'], ['lexikon', 'Begriffe'], ['verbindungen', 'Einstellungen']] },
 ];
 const bereichVon = (name) => BEREICHE.find((b) => b.seiten.some(([s]) => s === name)) || BEREICHE[0];
@@ -489,6 +494,8 @@ async function ladeBestleistungen() {
 
 async function ladeVerbindungen() {
   await ladeStand();
+  tue(null, ladeHinweise);
+  tue(null, ladeWetterKarte);
   for (const [q, v] of Object.entries(verbindungen)) {
     const karte = $('#v-' + q);
     if (!karte) continue;
@@ -644,6 +651,7 @@ window.addEventListener('DOMContentLoaded', async () => {
   verdrahteUebungen();
   verdrahteJetzt();
   verdrahteSchwachstellen();
+  verdrahteBlaetter();
   verdrahteKlapp();
   tue(null, verdrahteVersion);
   const designKnopf = () => {
