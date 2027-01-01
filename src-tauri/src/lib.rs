@@ -18,6 +18,7 @@ mod blaetter;
 mod gesundheit;
 mod mitreden;
 mod scheduler;
+mod automatik;
 mod sicherung;
 mod wetter;
 
@@ -134,6 +135,48 @@ async fn sync_run(app: AppHandle, source: String) -> Result<serde_json::Value, S
         .map_err(|e| e.to_string())?
 }
 
+/// Holt eine einzelne Aktivitaet sofort neu von Garmin. Liefert, ob sich dort
+/// etwas geaendert hatte.
+#[tauri::command]
+async fn activity_reload(app: AppHandle, id: i64) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let _nur_einer = state.sync_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let conn = eigene_verbindung(&app)?;
+        // Start laut Garmin: nach einer Vereinigung kann der gespeicherte abweichen.
+        let start: String = conn
+            .query_row(
+                "SELECT COALESCE(CASE WHEN json_valid(r.payload) THEN COALESCE(json_extract(r.payload, '$.startTimeGMT'), json_extract(r.payload, '$.summaryDTO.startTimeGMT')) END, a.start_time)
+                 FROM activity a JOIN activity_source_link l ON l.activity_id = a.id AND l.source = 'garmin'
+                 LEFT JOIN raw_payload r ON r.source = l.source AND r.external_id = l.external_id
+                 WHERE a.id = ?1 ORDER BY l.neben LIMIT 1",
+                [id],
+                |r| r.get(0),
+            )
+            .map_err(|_| "Diese Aktivität kommt nicht von Garmin.".to_string())?;
+        let start = sportpult_sync::engine::parse_iso(&start).ok_or("Die Startzeit dieser Aktivität ist nicht lesbar.")?;
+        let connector = build_connector(&app, &conn, "garmin")?;
+        let jetzt = chrono::Utc::now();
+        let r = sportpult_sync::SyncEngine::new(&conn).neu_laden(connector.as_ref(), start, jetzt);
+        zugang::rotierte_sichern(&conn, connector.as_ref());
+        let r = r.map_err(|e| e.to_string())?;
+        if !r.failed.is_empty() {
+            return Err("Garmin hat gerade nicht geantwortet. Bitte versuche es in ein paar Minuten noch einmal.".into());
+        }
+        if r.listed == 0 {
+            return Err("Diese Aktivität gibt es in Garmin nicht mehr. In Sportpult bleibt sie erhalten.".into());
+        }
+        sportpult_sync::engine::wettkaempfe_uebernehmen(&conn).map_err(|e| e.to_string())?;
+        let mut ids = sportpult_analysis::plausibel::pruefen(&conn).map_err(|e| e.to_string())?;
+        ids.extend(&r.changed_ids);
+        let ids = sportpult_analysis::plausibel::betroffen(&conn, &ids).map_err(|e| e.to_string())?;
+        sportpult_analysis::AnalysisEngine::new(&conn).analyze_still(&ids, jetzt).map_err(|e| e.to_string())?;
+        Ok(r.changed > 0)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Gemeinsamer Ablauf fuer manuellen Sync (sync_run) und Zeitplaner:
 /// Sync, rotierte OAuth-Tokens sichern, Vereinigung,
 /// Aktivitaets-Analyse der neuen Einheiten und Telegram-Push (Issue #4).
@@ -180,7 +223,20 @@ fn sync_pipeline(
     let analyse = sportpult_analysis::AnalysisEngine::new(conn);
     // In der Quelle geaenderte Aktivitaeten neu bewerten, sofern es schon eine
     // Bewertung gab. Die alte Fassung bleibt verkettet.
-    let geaendert = ids_mit(conn, &report.changed_ids, "SELECT 1 FROM activity_analysis WHERE activity_id = ?1")?;
+    let rennen = sportpult_sync::engine::wettkaempfe_uebernehmen(conn).map_err(|e| e.to_string())?;
+    let mut anders = report.changed_ids.clone();
+    anders.extend(rennen.iter().filter(|id| !report.changed_ids.contains(id)));
+    let fraglich = sportpult_analysis::plausibel::pruefen(conn).map_err(|e| e.to_string())?;
+    let mut geaendert = ids_mit(conn, &anders, "SELECT 1 FROM activity_analysis WHERE activity_id = ?1")?;
+    // Auch spaetere Einheiten wurden mit einem geaenderten Wert verglichen.
+    if !first_sync {
+        let quellen: Vec<i64> = report.changed_ids.iter().copied().chain(fraglich).collect();
+        for id in sportpult_analysis::plausibel::betroffen(conn, &quellen).map_err(|e| e.to_string())? {
+            if !geaendert.contains(&id) {
+                geaendert.push(id);
+            }
+        }
+    }
     analyse.analyze_still(&geaendert, opts.now).map_err(|e| e.to_string())?;
     // Nachtraeglich gefundene alte Aktivitaeten sind Altbestand wie beim ersten Lauf.
     let neu = ids_mit(
@@ -528,6 +584,7 @@ fn scheduler_start(app: AppHandle) -> Result<bool, String> {
         ansichten::dateien_auswerten(&app2);
         while !stop.load(Ordering::Relaxed) {
             run_scheduler_tick(&app2);
+            automatik::pruefen(&app2);
             gesundheit::starten(&app2);
             originale_starten(&app2);
             // alle 60 Minuten pruefen
@@ -838,7 +895,7 @@ async fn backup_create(app: AppHandle) -> Result<Option<serde_json::Value>, Stri
         let state = app.state::<AppState>();
         let _nur_einer = state.sync_lock.lock().unwrap_or_else(|e| e.into_inner());
         let conn = eigene_verbindung(&app)?;
-        let bytes = sicherung::schreiben(&conn, &daten_ordner(&app)?, &ziel)?;
+        let bytes = sicherung::schreiben(&conn, &daten_ordner(&app)?, &ziel, &sicherung::Arten::default())?;
         app_meta_set(&conn, "last_backup", &chrono::Utc::now().to_rfc3339());
         Ok(Some(serde_json::json!({"path": ziel.display().to_string(), "bytes": bytes})))
     })
@@ -1407,6 +1464,13 @@ pub fn run() {
             backup_last,
             backup_choose,
             backup_restore,
+            activity_reload,
+            ansichten::doubts_list,
+            ansichten::doubt_answer,
+            automatik::backup_auto_get,
+            automatik::backup_auto_folder,
+            automatik::backup_auto_set,
+            automatik::backup_auto_now,
             records_list,
             share_period,
             share_activity,

@@ -56,3 +56,25 @@ fn update_von_0_2_4_behaelt_die_daten() {
     assert_eq!(zahl("SELECT COUNT(*) FROM planned_workouts WHERE herkunft = 'hand'"), 1.0);
     assert_eq!(zahl("SELECT COUNT(*) FROM original_file"), 1.0);
 }
+
+#[test]
+fn wettkaempfe_kommen_aus_garmin_und_eigenes_bleibt() {
+    use sportpult_sync::engine::wettkaempfe_uebernehmen;
+    let conn = db::open_in_memory().unwrap();
+    for (id, roh) in [(1, r#"{"eventType":{"typeKey":"race"}}"#), (2, r#"{"eventTypeDTO":{"typeKey":"race"}}"#), (3, r#"{"eventType":{"typeKey":"training"},"activityName":"\"race\""}"#), (4, r#"{"eventType":{"typeKey":"race"}}"#), (5, r#"kaputt "race""#), (6, "{}")] {
+        conn.execute("INSERT INTO activity (id, start_time, duration_s, sport_type, source_master) VALUES (?1, '2026-01-01T10:00:00Z', 1800, 'running', 'garmin')", [id]).unwrap();
+        conn.execute("INSERT INTO activity_source_link (activity_id, source, external_id) VALUES (?1, 'garmin', ?1)", [id]).unwrap();
+        conn.execute("INSERT INTO raw_payload (source, external_id, hash, payload) VALUES ('garmin', CAST(?1 AS TEXT), 'x', ?2)", (id, roh)).unwrap();
+    }
+    // 4 hat er bewusst abgewaehlt, 6 selbst gekennzeichnet, 2 hat nur eine Notiz.
+    conn.execute_batch("INSERT INTO aktivitaet_eigen (activity_id, wettkampf, wettkampf_eigen, notiz) VALUES (4, 0, 0, NULL), (6, 1, 1, NULL), (2, 0, NULL, 'gut');").unwrap();
+    let rennen = || conn.prepare("SELECT activity_id FROM aktivitaet_eigen WHERE wettkampf = 1 ORDER BY 1").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect::<Vec<i64>>();
+    let mut neu = wettkaempfe_uebernehmen(&conn).unwrap();
+    neu.sort();
+    assert_eq!((neu, rennen()), (vec![1, 2], vec![1, 2, 6]));
+    assert!(wettkaempfe_uebernehmen(&conn).unwrap().is_empty());
+    // In Garmin zurueckgenommen: gilt auch hier nicht mehr.
+    conn.execute("UPDATE raw_payload SET payload = '{}' WHERE external_id = '1'", []).unwrap();
+    assert_eq!(wettkaempfe_uebernehmen(&conn).unwrap(), [1]);
+    assert_eq!(rennen(), [2, 6]);
+}

@@ -635,10 +635,10 @@ fn aufgehen(tx: &Connection, master_id: i64, dublette: i64) -> Result<(), SyncEr
         "UPDATE aktivitaet_eigen AS e SET
            gefuehl = COALESCE(e.gefuehl, d.gefuehl), anstrengung = COALESCE(e.anstrengung, d.anstrengung),
            notiz = NULLIF(TRIM(COALESCE(e.notiz, '') || char(10) || COALESCE(d.notiz, ''), char(10)), ''),
-           wettkampf = MAX(e.wettkampf, d.wettkampf), offiziell_m = COALESCE(e.offiziell_m, d.offiziell_m),
+           wettkampf = MAX(e.wettkampf, d.wettkampf), wettkampf_eigen = COALESCE(MAX(e.wettkampf_eigen, d.wettkampf_eigen), e.wettkampf_eigen, d.wettkampf_eigen), offiziell_m = COALESCE(e.offiziell_m, d.offiziell_m),
            offiziell_s = COALESCE(e.offiziell_s, d.offiziell_s), goal_id = COALESCE(e.goal_id, d.goal_id),
            empfinden = COALESCE(e.empfinden, d.empfinden)
-         FROM (SELECT gefuehl, anstrengung, notiz, wettkampf, offiziell_m, offiziell_s, goal_id, empfinden
+         FROM (SELECT gefuehl, anstrengung, notiz, wettkampf, wettkampf_eigen, offiziell_m, offiziell_s, goal_id, empfinden
                  FROM aktivitaet_eigen WHERE activity_id = ?2) d
          WHERE e.activity_id = ?1",
         params![master_id, dublette],
@@ -652,6 +652,7 @@ fn aufgehen(tx: &Connection, master_id: i64, dublette: i64) -> Result<(), SyncEr
         "strength_set",
         "aktivitaet_eigen",
         "schwachstelle_eintrag",
+        "plausibel",
     ] {
         tx.execute(
             &format!("UPDATE OR IGNORE {} SET activity_id = ?1 WHERE activity_id = ?2", table),

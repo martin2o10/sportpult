@@ -53,6 +53,8 @@ function striche(min, max, anzahl, stufen = [1, 2, 2.5, 5, 10]) {
   for (let v = Math.ceil(min / s - 1e-9) * s; v <= max + s * 1e-6; v += s) out.push(Math.abs(v) < s * 1e-6 ? 0 : v);
   return out;
 }
+/// Achse fuer Gewichte: mindestens vier Kilo oder ein Fuenftel des Werts.
+const kiloAchse = { text: (w) => zahl(w, w % 1 ? 1 : 0) + ' kg', lang: (w) => zahl(w, 1) + ' kg', spanne: (max) => Math.max(4, max * 0.2) };
 const zeitstriche = (min, max, anzahl) => {
   const s = [1, 2, 5, 10, 15, 20, 30, 60, 120, 300, 600, 900, 1800, 3600].find((x) => x >= (max - min) / anzahl) || 7200;
   const out = [];
@@ -96,6 +98,7 @@ function ablesen(bild, titel, xs, lies, zeige, ende) {
 
 /// Linie(n) ueber einer gemeinsamen x-Achse.
 /// reihen: [{name, farbe, y: [Zahl|null], punkte?}], y: {text, striche?, umgekehrt?, null?},
+/// y.spanne: so viel zeigt die Achse mindestens, damit kleine Schwankungen nicht wie ein Absturz aussehen.
 /// x: [Zahl], xText(i), xStriche: [[x, Text]], ziel?: [Wert, Text], flaeche?, faden?: Set
 function liniendiagramm({ titel, x, xText, xStriche, reihen, y, hoehe = 170, flaeche, ziel, faden, zusatz }) {
   return breitbild((B) => {
@@ -105,7 +108,16 @@ function liniendiagramm({ titel, x, xText, xStriche, reihen, y, hoehe = 170, fla
     const luft = (max - min || Math.abs(max) * 0.1 || 1) * 0.08;
     min = y.null ? 0 : min - luft;
     max += luft;
-    const s = (y.striche || striche)(min, max, hoehe < 130 ? 3 : 4);
+    const unterNull = alle.some((v) => v < 0), weite = (b) => {
+      const mitte = (min + max) / 2;
+      [min, max] = [mitte - b / 2, mitte + b / 2];
+      if (min < 0 && !unterNull) [min, max] = [0, b];
+    };
+    if (y.spanne && max - min < y.spanne(max)) weite(y.spanne(max));
+    const teile = () => (y.striche || striche)(min, max, hoehe < 130 ? 3 : 4);
+    let s = teile();
+    // Gerundet stuende sonst mehrmals dieselbe Zahl an der Achse.
+    for (let n = 0; n < 12 && new Set(s.map(y.text)).size < s.length; n++) { weite((max - min) * 1.5); s = teile(); }
     const L = 14 + Math.max(...s.map((v) => y.text(v).length)) * 7.2, R = 14, O = 12, U = xStriche ? 26 : 8;
     const [x0, x1] = [x[0], x.at(-1)];
     const px = (v) => L + ((v - x0) / (x1 - x0 || 1)) * (B - L - R);

@@ -23,6 +23,8 @@ async function ladeUebersicht() {
   const [a, stand] = await Promise.all([letzte.length ? invoke('activity_detail', { id: letzte[0].id }) : null, letzte.length ? invoke('analysis_overview') : null]);
   zeigeTendenz(stand);
   await ladeTagesform($('#tagesform'));
+  await zeigeNachfragen($('#nachfragen'));
+  await zeigeSicherungFehlt($('#sicherung-fehlt'));
   await zeigeSchwachFrage($('#schwach-frage'));
   await zeigeWochenUebung($('#wochen-uebung'));
   zeigeLetzte(a);
@@ -197,9 +199,30 @@ function zeigeDieseWoche(termine, geplant, profil, sonntag) {
   const p = geplant.filter((x) => x.datum <= sonntag), ist = summe(termine.done.filter((x) => x.datum <= sonntag), 'zeit_s');
   const soll = summe(p, 'dauer_s'), fertig = p.filter((x) => x.status === 'done').length;
   const woche = termine.done.filter((x) => x.datum <= sonntag).length, ziel = profil.einheiten;
+  const box = $('#diese-woche'), offen = !!box.querySelector('details[open]');
+  const da = termine.done.filter((x) => x.datum <= sonntag);
   // Ein Plan geht vor, ohne ihn zaehlen die Einheiten pro Woche aus dem Rahmen.
-  if (p.length) return $('#diese-woche').replaceChildren(...wochenziel(fertig, p.length, ist, soll));
-  if (ziel) return $('#diese-woche').replaceChildren(...wochenziel(woche, ziel, ist));
-  $('#diese-woche').replaceChildren(el('strong', {}, ist ? dauer(ist) : '0 h'),
+  if (p.length) box.replaceChildren(wochenKlappe(wochenziel(fertig, p.length, ist, soll), p, da, offen));
+  else if (ziel) box.replaceChildren(wochenKlappe(wochenziel(woche, ziel, ist), p, da, offen));
+  else box.replaceChildren(el('strong', {}, ist ? dauer(ist) : '0 h'),
     el('p', { className: 'hinweis' }, stundenText(profil) ? `trainiert, dein Rahmen: ${stundenText(profil)}` : 'trainiert'), wochenzielWahl(profil));
+}
+
+/// Der Stand der Woche als Kopf zum Anklicken, darunter was geschafft ist und
+/// was noch kommt. Jede Zeile oeffnet die Einheit oder das Training.
+function wochenKlappe(kopf, geplant, gemacht, offen) {
+  const zeile = (sport, name, unten, fertig, oeffnen) => {
+    const b = el('button', { type: 'button' }, fertig ? symbol('haken', 'ok') : sportzeichen(sport), el('span', {}, el('b', {}, name), el('small', {}, unten)));
+    b.onclick = oeffnen;
+    return el('li', {}, b);
+  };
+  const ist = (x) => gemacht.find((d) => d.id === x.activity_id), frei = planStand?.profil?.freie_tage;
+  const plan = (x) => zeile(x.sport, x.titel, [x.status === 'done' ? tagName(ist(x)?.datum || x.datum) : frei ? 'an einem Tag deiner Wahl' : tagName(x.datum), umfang(x)].filter(Boolean).join(', '), x.status === 'done', () => zeigeEinheit(x, ist(x)));
+  const extra = gemacht.filter((d) => !geplant.some((x) => x.activity_id === d.id));
+  const teil = (titel, liste) => (liste.length ? [el('h3', {}, titel), el('ul', { className: 'termine knoepfe woche-liste' }, ...liste)] : []);
+  return el('details', { open: offen, className: 'woche-klappe' }, el('summary', {}, ...kopf, el('span', { className: 'woche-mehr' }, 'Einheiten ansehen')),
+    ...teil('Geschafft', geplant.filter((x) => x.status === 'done').map(plan)),
+    ...teil(geplant.length ? 'Außerdem trainiert' : 'Geschafft', extra.map((d) => zeile(d.sport, d.name || SPORTNAME[d.sport] || 'Training', [tagName(d.datum), d.zeit_s ? dauer(d.zeit_s) : ''].filter(Boolean).join(', '), true, () => { location.hash = '#aktivitaet/' + d.id; }))),
+    ...teil('Noch offen', geplant.filter((x) => x.status !== 'done').map(plan)),
+    geplant.length || extra.length ? '' : el('p', { className: 'hinweis' }, 'Diese Woche gibt es noch kein Training.'));
 }

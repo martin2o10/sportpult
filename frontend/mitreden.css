@@ -252,3 +252,17 @@ dialog > #meldung {
 .fokus-wahl { display: flex; flex-wrap: wrap; gap: 1rem; }
 .fokus-wahl label { flex: 1 1 14rem; }
 .fokus-wahl select { width: 100%; }
+
+.ort-wahl { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: end; margin-bottom: 0.75rem; }
+.ort-wahl label { display: block; }
+.ort-liste { display: flex; flex-direction: column; align-items: start; gap: 0.5rem; }
+.ort-liste button { text-align: left; }
+
+.nachfrage input { width: 8rem; }
+.nachfrage .zeile { margin-top: 0.5rem; }
+#nachfragen details { margin: 0.75rem 0; }
+#auto-sicherung { margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--linie); }
+#auto-sicherung .pfad { overflow-wrap: anywhere; }
+.auto-arten { margin: 0.75rem 0; padding: 0; border: 0; }
+.auto-arten legend { padding: 0; font-weight: 650; }
+.auto-arten .haken-zeile { padding: 0.25rem 0; }

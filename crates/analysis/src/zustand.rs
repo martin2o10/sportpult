@@ -8,7 +8,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use sportpult_core::rusqlite::{params, Connection, Error};
 
-use crate::evaluators::{bester_satz, median, saetze_je_gruppe, ts, HART_ANTEIL_MAX};
+use crate::evaluators::{bester_satz, wdh_grenze, median, saetze_je_gruppe, ts, HART_ANTEIL_MAX};
 use crate::text::{dauer, de, km, kurz, mmss, ortstag, und, vor, zeit};
 use crate::{prognose, ziele, zonen};
 
@@ -287,7 +287,7 @@ fn verteilung(tage: &[Tag], heute: NaiveDate, out: &mut Vec<Aussage>) -> Value {
 fn kraft(conn: &Connection, jetzt: DateTime<Utc>, out: &mut Vec<Aussage>) -> Result<Value, Error> {
     let mut stmt = conn.prepare(
         "SELECT e.canonical_name, a.id, a.start_time, s.reps, s.weight_kg FROM strength_set s JOIN exercise e ON e.id = s.exercise_id
-         JOIN activity a ON a.id = s.activity_id WHERE a.start_time >= ?1 AND a.start_time < ?2 ORDER BY e.canonical_name, a.start_time, a.id",
+         JOIN activity a ON a.id = s.activity_id WHERE s.fraglich = 0 AND a.start_time >= ?1 AND a.start_time < ?2 ORDER BY e.canonical_name, a.start_time, a.id",
     )?;
     type Zeile = (String, i64, String, Option<i64>, Option<f64>);
     let zeilen: Vec<Zeile> = stmt
@@ -299,8 +299,11 @@ fn kraft(conn: &Connection, jetzt: DateTime<Utc>, out: &mut Vec<Aussage>) -> Res
         reihe: Vec<(NaiveDate, f64, f64, i64)>,
     }
     let mut uebungen: Vec<Uebung> = Vec::new();
-    for tag in zeilen.chunk_by(|a, b| a.0 == b.0 && a.1 == b.1) {
-        let Some((b, d)) = bester_satz(tag.iter().map(|z| (z.4, z.3))).zip(ortstag(&tag[0].2)) else { continue };
+    for (grenze, tag) in zeilen.chunk_by(|a, b| a.0 == b.0).flat_map(|u| {
+        let grenze = wdh_grenze(u.iter().map(|z| (z.4, z.3)));
+        u.chunk_by(|a, b| a.1 == b.1).map(move |t| (grenze, t))
+    }) {
+        let Some((b, d)) = bester_satz(tag.iter().map(|z| (z.4, z.3)), grenze).zip(ortstag(&tag[0].2)) else { continue };
         let punkt = (d, b.0, b.1, b.2);
         match uebungen.last_mut().filter(|u| u.name == tag[0].0) {
             Some(u) => u.reihe.push(punkt),

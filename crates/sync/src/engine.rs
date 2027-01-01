@@ -17,6 +17,13 @@ pub struct SyncOptions {
     pub lookback_days: i64,
     /// Tage nach Aufzeichnung, in denen Details immer geprueft werden (Default 14).
     pub detail_always_days: i64,
+    /// Kraftsaetze stehen nicht in der Liste der Quelle. Bis zu diesem Alter
+    /// werden sie deshalb immer verglichen, aeltere der Reihe nach.
+    pub kraft_immer_tage: i64,
+    /// So viele aeltere Krafteinheiten werden je Lauf hoechstens verglichen.
+    pub kraft_nachpruefen: usize,
+    /// Nur einzelne Aktivitaeten: der Stand der Quelle bleibt, wie er ist.
+    pub einzeln: bool,
     /// Referenzzeitpunkt (deterministisch in Tests).
     pub now: DateTime<Utc>,
 }
@@ -26,6 +33,9 @@ impl Default for SyncOptions {
         Self {
             lookback_days: 30,
             detail_always_days: 14,
+            kraft_immer_tage: 90,
+            kraft_nachpruefen: 200,
+            einzeln: false,
             now: Utc::now(),
         }
     }
@@ -145,7 +155,9 @@ impl<'a> SyncEngine<'a> {
         let refs = match connector.list(window.clone()) {
             Ok(refs) => refs,
             Err(e) => {
-                let _ = self.update_sync_state(source, &window, &SyncReport::default(), Some(&e), opts.now);
+                if !opts.einzeln {
+                    let _ = self.update_sync_state(source, &window, &SyncReport::default(), Some(&e), opts.now);
+                }
                 return Err(e);
             }
         };
@@ -157,6 +169,7 @@ impl<'a> SyncEngine<'a> {
             ..Default::default()
         };
 
+        let mut kraft_rest = opts.kraft_nachpruefen;
         for r in &refs {
             report.listed += 1;
             let stored: Option<(String, String)> = self
@@ -178,16 +191,29 @@ impl<'a> SyncEngine<'a> {
             };
 
             let hash_changed = stored.as_ref().map(|(lh, _)| lh.as_str()) != Some(r.hash.as_str());
-            if !hash_changed && !in_detail_window {
+            // Eine Korrektur an einem Satz aendert den Listeneintrag nicht sicher.
+            let nachpruefen = !hash_changed && !in_detail_window && self.kraft_faellig(source, r, opts)?;
+            if !hash_changed && !in_detail_window && (!nachpruefen || kraft_rest == 0) {
                 report.unchanged += 1;
                 continue;
+            }
+            if nachpruefen {
+                kraft_rest -= 1;
             }
 
             let detail = match connector.fetch_detail(&r.external_id) {
                 Ok(d) => d,
                 Err(e) => {
+                    // Die Quelle mag gerade nicht, der Rest kommt beim naechsten Mal.
+                    if nachpruefen {
+                        kraft_rest = 0;
+                        report.unchanged += 1;
+                        continue;
+                    }
                     report.failed.push(r.external_id.clone());
-                    let _ = self.update_sync_state(source, &window, &report, Some(&e), opts.now);
+                    if !opts.einzeln {
+                        let _ = self.update_sync_state(source, &window, &report, Some(&e), opts.now);
+                    }
                     continue;
                 }
             };
@@ -200,10 +226,12 @@ impl<'a> SyncEngine<'a> {
             if !is_new && !detail_changed {
                 // Im 14-Tage-Fenster wird das Detail geprueft, aber ohne Aenderung
                 // weder Historizienzelle noch UPDATE geschrieben.
+                self.geprueft(source, &r.external_id, opts)?;
                 report.unchanged += 1;
                 continue;
             }
             let id = self.upsert(source, &detail, &r.hash)?;
+            self.geprueft(source, &r.external_id, opts)?;
             report.upserted += 1;
             if is_new {
                 report.new += 1;
@@ -214,9 +242,49 @@ impl<'a> SyncEngine<'a> {
             }
         }
 
+        if opts.einzeln {
+            return Ok(report);
+        }
         report.missing = self.mark_missing(source, &refs, from, to, opts.now)?;
         self.update_sync_state(source, &window, &report, None, opts.now)?;
         Ok(report)
+    }
+
+    /// Haelt fest, wann die Details zuletzt mit der Quelle verglichen wurden.
+    fn geprueft(&self, source: &str, external_id: &str, opts: &SyncOptions) -> Result<(), SyncError> {
+        self.conn.execute(
+            "UPDATE activity_source_link SET geprueft_am = ?3 WHERE source = ?1 AND external_id = ?2",
+            params![source, external_id, iso(opts.now)],
+        )?;
+        Ok(())
+    }
+
+    /// Krafteinheit, deren Saetze wieder mit der Quelle zu vergleichen sind: bis
+    /// `kraft_immer_tage` immer, im ersten Jahr taeglich, danach monatlich.
+    fn kraft_faellig(&self, source: &str, r: &crate::connector::ActivityRef, opts: &SyncOptions) -> Result<bool, SyncError> {
+        let stand: Option<Option<String>> = self
+            .conn
+            .query_row(
+                "SELECT l.geprueft_am FROM activity_source_link l JOIN activity a ON a.id = l.activity_id
+                 WHERE l.source = ?1 AND l.external_id = ?2 AND a.sport_type = 'strength'",
+                params![source, r.external_id],
+                |z| z.get(0),
+            )
+            .optional()?;
+        let (Some(stand), Some(start)) = (stand, parse_iso(&r.start_time)) else { return Ok(false) };
+        let alter = opts.now - start;
+        let pause = match alter.num_days() {
+            t if t <= opts.kraft_immer_tage => return Ok(true),
+            0..=365 => Duration::hours(20),
+            _ => Duration::days(30),
+        };
+        Ok(stand.and_then(|s| parse_iso(&s)).map_or(true, |s| opts.now - s >= pause))
+    }
+
+    /// Vergleicht eine einzelne Aktivitaet sofort mit der Quelle.
+    pub fn neu_laden(&self, connector: &dyn Connector, start: DateTime<Utc>, now: DateTime<Utc>) -> Result<SyncReport, SyncError> {
+        let opts = SyncOptions { detail_always_days: 36_500, einzeln: true, now, ..Default::default() };
+        self.sync_window(connector, start - Duration::minutes(30), start + Duration::minutes(30), &opts)
     }
 
     /// Vermerkt Aktivitaeten, die in der Quelle geloescht wurden. Geloescht wird
@@ -564,6 +632,31 @@ pub(crate) fn resolve_exercise(
         params![id, source, raw_name],
     )?;
     Ok(id)
+}
+
+/// Uebernimmt aus den Rohdaten von Garmin, was dort als Wettkampf gilt, auch fuer
+/// laengst Geladenes. Was der Nutzer selbst gesagt hat, bleibt. Liefert die
+/// geaenderten Aktivitaeten.
+pub fn wettkaempfe_uebernehmen(conn: &Connection) -> Result<Vec<i64>, SyncError> {
+    let tx = conn.unchecked_transaction()?;
+    // Liste: eventType, einzelne Aktivitaet: eventTypeDTO.
+    let rennen = "SELECT l.activity_id FROM activity_source_link l JOIN raw_payload r ON r.source = l.source AND r.external_id = l.external_id
+                  WHERE l.source = 'garmin' AND r.payload LIKE '%\"race\"%' AND json_valid(r.payload)
+                    AND 'race' IN (json_extract(r.payload, '$.eventType.typeKey'), json_extract(r.payload, '$.eventTypeDTO.typeKey'))";
+    let mut ids = Vec::new();
+    for sql in [
+        format!(
+            "INSERT INTO aktivitaet_eigen (activity_id, wettkampf) SELECT DISTINCT activity_id, 1 FROM ({rennen}) WHERE true
+             ON CONFLICT(activity_id) DO UPDATE SET wettkampf = 1 WHERE wettkampf = 0 AND wettkampf_eigen IS NULL RETURNING activity_id"
+        ),
+        format!("UPDATE aktivitaet_eigen SET wettkampf = 0 WHERE wettkampf = 1 AND wettkampf_eigen IS NULL AND activity_id NOT IN ({rennen}) RETURNING activity_id"),
+    ] {
+        for id in tx.prepare(&sql)?.query_map([], |r| r.get(0))? {
+            ids.push(id?);
+        }
+    }
+    tx.commit()?;
+    Ok(ids)
 }
 
 /// Bringt Uebungen aus frueheren Fassungen auf den deutschen Namen und legt

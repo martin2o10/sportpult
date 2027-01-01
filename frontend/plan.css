@@ -981,3 +981,35 @@ body:not(.ohne-uhr) .nur-ohne-uhr,
   font-size: 1.3rem;
   text-decoration: none;
 }
+
+/* --- Diese Woche: Kopf zum Aufklappen --------------------------------------- */
+.woche-klappe > summary {
+  display: block;
+}
+
+.woche-klappe > summary::-webkit-details-marker {
+  display: none;
+}
+
+.woche-mehr {
+  display: inline-block;
+  margin-top: 0.6rem;
+  color: var(--akzent-text);
+  text-decoration: underline;
+}
+
+.woche-klappe[open] .woche-mehr {
+  display: none;
+}
+
+.woche-klappe h3 {
+  margin-top: 1rem;
+}
+
+.woche-liste button {
+  grid-template-columns: 1.5rem minmax(0, 1fr);
+}
+
+.woche-liste small {
+  display: block;
+}

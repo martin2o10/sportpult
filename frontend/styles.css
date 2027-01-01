@@ -1427,7 +1427,23 @@ progress {
   width: 100%;
   max-width: 32rem;
   margin-top: 1rem;
-  accent-color: var(--akzent-text);
+  /* Selbst gezeichnet: sonst leuchtet der Balken unter der Maus wie ein Knopf. */
+  appearance: none;
+  height: 0.5rem;
+  border: 0;
+  border-radius: 99px;
+  background: var(--linie);
+  overflow: hidden;
+  pointer-events: none;
+}
+
+progress::-webkit-progress-bar {
+  background: var(--linie);
+}
+
+progress::-webkit-progress-value {
+  border-radius: 99px;
+  background: var(--akzent-text);
 }
 
 .nur-vorlesen {

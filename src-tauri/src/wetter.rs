@@ -5,6 +5,7 @@ use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sportpult_connectors::http::UreqClient;
+use sportpult_connectors::orte;
 use sportpult_connectors::wetter::{self, Ort, Stunde};
 use sportpult_plan::{hitze, kalender};
 use tauri::AppHandle;
@@ -20,12 +21,18 @@ struct Gespeichert {
     stunden: Vec<Stunde>,
 }
 
+/// Orte zu Postleitzahl oder Name. Fuer `country` aus orte.rs ohne Internet,
+/// sonst (leer) fragt die App Open-Meteo nach dem Namen.
 #[tauri::command]
-pub async fn weather_search(name: String) -> Result<Vec<Ort>, String> {
+pub async fn weather_search(country: String, text: String) -> Result<Vec<Ort>, String> {
+    let name = text;
     if name.trim().chars().count() < 2 {
-        return Err("Bitte gib den Namen deines Ortes ein.".into());
+        return Err("Bitte gib eine Postleitzahl oder einen Ort ein.".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
+        if orte::LAENDER.contains(&country.as_str()) {
+            return Ok(orte::suche(&country, &name));
+        }
         wetter::orte(&UreqClient::new(), &name).map_err(|_| "Die Ortssuche ist gerade nicht erreichbar. Bitte versuch es später noch einmal.".to_string())
     })
     .await

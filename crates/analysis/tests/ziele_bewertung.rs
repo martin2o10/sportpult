@@ -336,7 +336,7 @@ fn alte_rekorde_sind_kein_massstab() {
     // Deutlich leichter: neutral erklaert, nicht als Fehler
     conn.execute("UPDATE strength_set SET weight_kg = 35 WHERE activity_id = 3", []).unwrap();
     let v = e.analyze(3, now()).unwrap().unwrap();
-    assert!(v.verdict.contains("Bankdrücken Langhantel: Heute warst du leichter unterwegs als zuletzt, dein stärkster Satz war 35 kg × 8 nach 50 kg × 8"), "{}", v.verdict);
+    assert!(v.verdict.contains("Bankdrücken Langhantel: Diesmal warst du leichter unterwegs als zuletzt, dein stärkster Satz war 35 kg × 8 nach 50 kg × 8"), "{}", v.verdict);
     assert!(v.suggestions.is_none());
 
     // Laenger als zwoelf Wochen her: kein Vergleich, neuer Ausgangswert

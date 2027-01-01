@@ -233,7 +233,7 @@ fn form(conn: &Connection, heute: NaiveDate) -> Result<String, PlanFehler> {
     let mut stmt = conn.prepare(
         "SELECT e.canonical_name, s.weight_kg, s.reps, COUNT(*) OVER (PARTITION BY e.id) n FROM strength_set s
          JOIN exercise e ON e.id = s.exercise_id JOIN activity a ON a.id = s.activity_id
-         WHERE a.start_time >= ?1 AND a.source_master <> 'strava' AND s.weight_kg > 0 AND s.reps > 0
+         WHERE a.start_time >= ?1 AND a.source_master <> 'strava' AND s.weight_kg > 0 AND s.reps > 0 AND s.fraglich = 0
          ORDER BY n DESC, e.id, s.weight_kg * (1 + s.reps / 30.0) DESC",
     )?;
     let mut namen: Vec<String> = Vec::new();

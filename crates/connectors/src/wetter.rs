@@ -1,6 +1,6 @@
 //! Wettervorhersage von Open-Meteo (CC BY 4.0, ohne Konto). Uebertragen werden
-//! nur der eingetippte Ortsname und auf 0,1 Grad gerundete Koordinaten, also
-//! ungenauer als zehn Kilometer. Nie Trainings oder Angaben zur Person.
+//! nur auf 0,1 Grad gerundete Koordinaten, also auf etwa zehn Kilometer genau, und
+//! fuer Laender ausserhalb von orte.rs der eingetippte Ortsname. Nie Trainings oder Angaben zur Person.
 
 use chrono::NaiveDateTime;
 use serde::{Deserialize, Serialize};
@@ -10,6 +10,9 @@ use crate::{HttpClient, HttpError};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Ort {
+    /// Leer, wenn der Ort mehrere hat.
+    #[serde(default)]
+    pub plz: String,
     pub name: String,
     /// Land und Region zur Unterscheidung gleicher Namen.
     pub region: String,
@@ -41,15 +44,16 @@ fn holen(http: &dyn HttpClient, url: &str) -> Result<Value, HttpError> {
 }
 
 pub fn orte(http: &dyn HttpClient, name: &str) -> Result<Vec<Ort>, HttpError> {
-    let v = holen(http, &format!("https://geocoding-api.open-meteo.com/v1/search?name={}&count=6&language=de&format=json", url_wert(name)))?;
+    let v = holen(http, &format!("https://geocoding-api.open-meteo.com/v1/search?name={}&count=20&language=de&format=json", url_wert(name)))?;
     let text = |o: &Value, k: &str| o[k].as_str().unwrap_or_default().to_string();
     Ok(v["results"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|o| {
-            let region = [text(o, "admin1"), text(o, "country")].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(", ");
-            Some(Ort { name: o["name"].as_str()?.to_string(), region, lat: rund(o["latitude"].as_f64()?), lon: rund(o["longitude"].as_f64()?) })
+            let kreis = [text(o, "admin3"), text(o, "admin2")].into_iter().find(|t| !t.is_empty()).unwrap_or_default();
+            let region = [kreis, text(o, "admin1"), text(o, "country")].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(", ");
+            Some(Ort { plz: String::new(), name: o["name"].as_str()?.to_string(), region, lat: rund(o["latitude"].as_f64()?), lon: rund(o["longitude"].as_f64()?) })
         })
         .collect())
 }
@@ -86,16 +90,16 @@ mod tests {
 
     #[test]
     fn ort_wird_gerundet_und_uebertragen() {
-        let m = Mock(r#"{"results":[{"name":"Musterstadt","latitude":50.1234,"longitude":8.5678,"country":"Deutschland","admin1":"Hessen"}]}"#, RefCell::default());
+        let m = Mock(r#"{"results":[{"name":"Musterstadt","latitude":50.1234,"longitude":8.5678,"country":"Deutschland","admin1":"Hessen","admin3":"Musterkreis"}]}"#, RefCell::default());
         let o = orte(&m, "Bad Müster & Co").unwrap();
-        assert_eq!(o, vec![Ort { name: "Musterstadt".into(), region: "Hessen, Deutschland".into(), lat: 50.1, lon: 8.6 }]);
+        assert_eq!(o, vec![Ort { plz: String::new(), name: "Musterstadt".into(), region: "Musterkreis, Hessen, Deutschland".into(), lat: 50.1, lon: 8.6 }]);
         assert!(m.1.borrow().contains("name=Bad%20M%C3%BCster%20%26%20Co&count"));
     }
 
     #[test]
     fn vorhersage_ueberspringt_luecken() {
         let m = Mock(r#"{"hourly":{"time":["2026-07-01T06:00","2026-07-01T07:00"],"apparent_temperature":[17.5,null]}}"#, RefCell::default());
-        let s = vorhersage(&m, &Ort { name: "x".into(), region: String::new(), lat: 50.1, lon: 8.6 }).unwrap();
+        let s = vorhersage(&m, &Ort { plz: String::new(), name: "x".into(), region: String::new(), lat: 50.1, lon: 8.6 }).unwrap();
         assert!(s.len() == 1 && s[0].grad == 17.5);
         assert!(m.1.borrow().contains("latitude=50.1&longitude=8.6&"));
     }

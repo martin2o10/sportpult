@@ -575,3 +575,38 @@ fn alte_korrektur_und_loeschung_in_der_quelle_kommen_an() {
     sportpult_sync::engine::entfernen(&conn, id).unwrap();
     assert_eq!((n("activity"), n("raw_payload"), n("activity_source_link")), (1, 1, 1));
 }
+
+/// Saetze koennen sich aendern, ohne dass der Listeneintrag anders aussieht.
+#[test]
+fn korrigierte_saetze_alter_krafteinheiten_kommen_an() {
+    use sportpult_sync::connector::StrengthSetData;
+    let conn = db::open_in_memory().unwrap();
+    let einheit = |start: &str, kg: f64| {
+        let (r, mut d) = fixture(start, "strength", 1800.0, 0.0, "{\"liste\":1}");
+        d.hash = sha256_hex(format!("{start}{kg}").as_bytes());
+        d.strength_sets = vec![StrengthSetData { exercise_raw: Some("Kniebeuge".into()), set_number: 1, reps: Some(8), weight_kg: Some(kg), rpe: None, duration_s: None, performed_at: start.into() }];
+        (r, d)
+    };
+    let tage = ["2026-02-10T07:00:00Z", "2025-11-01T07:00:00Z", "2024-05-01T07:00:00Z"];
+    let quelle = |kg| MockConnector::new("mock", tage.iter().map(|t| einheit(t, kg)).collect());
+    let engine = SyncEngine::new(&conn);
+    let (von, jetzt) = (dt("2020-01-01T00:00:00Z"), dt("2026-03-20T12:00:00Z"));
+    engine.resync_range(&quelle(50.0), von, jetzt, &opts_at(jetzt)).unwrap();
+    let kilo = || -> Vec<f64> { conn.prepare("SELECT weight_kg FROM strength_set ORDER BY performed_at DESC").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect() };
+    let spaeter = |std: i64, kg: f64| {
+        let t = jetzt + Duration::hours(std);
+        engine.resync_range(&quelle(kg), von, t, &opts_at(t)).unwrap()
+    };
+    assert_eq!(spaeter(1, 60.0).changed, 1);
+    assert_eq!(kilo(), [60.0, 50.0, 50.0], "bis 90 Tage immer, aeltere wurden eben erst verglichen");
+    spaeter(24, 60.0);
+    assert_eq!(kilo(), [60.0, 60.0, 50.0], "im ersten Jahr taeglich");
+    let r = spaeter(24 * 31, 60.0);
+    assert_eq!((r.changed, kilo()), (1, vec![60.0, 60.0, 60.0]), "danach monatlich");
+
+    // Eine einzelne sofort, ohne den Stand des Abgleichs zu verschieben.
+    let stand = || conn.query_row("SELECT last_success_at FROM sync_state", [], |r| r.get::<_, String>(0)).unwrap();
+    let vorher = stand();
+    let r = engine.neu_laden(&quelle(70.0), dt(tage[2]), jetzt + Duration::days(40)).unwrap();
+    assert_eq!((r.listed, r.changed, kilo(), stand()), (1, 1, vec![60.0, 60.0, 70.0], vorher));
+}

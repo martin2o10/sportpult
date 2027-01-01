@@ -37,7 +37,7 @@ function kopfbild(a, id, inhalt, klasse = '') {
 async function ladeAktivitaet(id) {
   const box = $('#akt-seite');
   if (box.dataset.id !== String(id)) box.replaceChildren(el('p', { className: 'hinweis' }, 'Wird geladen …'));
-  const a = await invoke('activity_detail', { id });
+  const [a, nachfragen] = await Promise.all([invoke('activity_detail', { id }), nachfrageKarte(id)]);
   if (aktuelleAnsicht() !== 'aktivitaet' || parameter() !== id) return;
   box.dataset.id = id;
   if (!a) return box.replaceChildren(el('h1', {}, 'Nicht gefunden'), el('p', {}, 'Diese Aktivität gibt es nicht mehr. ', el('a', { href: '#aktivitaeten' }, 'Zur Liste')));
@@ -49,7 +49,7 @@ async function ladeAktivitaet(id) {
   const quellen = (a.quellen || a.quelle).split(',').map((q) => ({ garmin: 'Garmin', concept2: 'Concept2', strava: 'Strava' })[q] || q);
 
   const links = [], rechts = [];
-  links.push(...verlaeufe(a), abschnitteTabelle(a), rennvergleich(a), ergStuecke(a), kraftUebungen(a), aehnlicheEinheiten(a));
+  links.push(nachfragen, ...verlaeufe(a), abschnitteTabelle(a), rennvergleich(a), ergStuecke(a), kraftUebungen(a), aehnlicheEinheiten(a));
   rechts.push(bewertungKarte(a), tippKarte(a.tipps), eigenKarte(a), zonenKarte(a), bestKarte(a), weitereWerte(a));
   box.replaceChildren(
     el('p', { className: 'zurueck' }, el('a', { href: '#aktivitaeten' }, 'Alle Aktivitäten')),
@@ -59,9 +59,30 @@ async function ladeAktivitaet(id) {
       el('p', { className: 'wann' }, `${wannText(a)}, ${selbst ? 'selbst eingetragen' : `aufgezeichnet mit ${quellen.join(' und ')}`}`),
       a.eigen.wettkampf && a.eigen.offiziell_s ? el('p', { className: 'wann' }, `Offiziell: ${[a.eigen.offiziell_m ? km(a.eigen.offiziell_m) : '', uhrzeit(a.eigen.offiziell_s)].filter(Boolean).join(' in ')}`) : null,
       messwerte(hauptwerte(a))].filter(Boolean)),
-    el('div', { className: 'zeile links knopfreihe' }, ...eigeneKnoepfe(a), teilKnopf),
+    el('div', { className: 'zeile links knopfreihe' }, ...eigeneKnoepfe(a), teilKnopf, quellen.includes('Garmin') && verbindungen.garmin?.connected ? neuLadenKnopf(a) : null),
     el('div', { className: 'zweispaltig' }, el('div', {}, ...links.filter(Boolean)), el('div', {}, ...rechts.filter(Boolean))),
   );
+}
+
+/// Fuer Korrekturen in Garmin, die sofort da sein sollen.
+function neuLadenKnopf(a) {
+  return planKnopf('Neu von Garmin laden', async () => {
+    const anders = await invoke('activity_reload', { id: a.id });
+    await ladeAktivitaet(a.id);
+    melde(anders ? 'Übernommen, was in Garmin geändert wurde.' : 'In Garmin steht dasselbe wie hier.');
+  }, 'leise');
+}
+
+/// Zuerst das Gewicht: mehr Gewicht mit weniger Saetzen ist kein Rueckschritt.
+function satzVergleich(u) {
+  const l = u.letztes, saetze = u.saetze.filter((s) => !s.fraglich), hoch = (s) => Math.max(0, ...s.map((x) => x.kg || 0));
+  const neu = hoch(saetze), alt = hoch(l.saetze), d = u.volumen_kg - l.volumen_kg;
+  // Ohne die Antwort zu einem fraglichen Satz waere der Vergleich schief.
+  if (!neu || !alt || saetze.length < u.saetze.length) return '';
+  const zahlen = saetze.length !== l.saetze.length ? `bei ${saetze.length} statt ${l.saetze.length} ${l.saetze.length === 1 ? 'Satz' : 'Sätzen'}` : '';
+  const bewegt = Math.abs(d) < 1 ? 'genauso viel bewegt' : `${zahl(Math.abs(d))} kg ${d > 0 ? 'mehr' : 'weniger'} bewegt`;
+  if (neu > alt) return ` Diesmal mit mehr Gewicht: bis ${kg(neu)} statt ${kg(alt)} kg.${d < -1 && zahlen ? ` Insgesamt ${bewegt}, ${zahlen}.` : ''}`;
+  return ` Diesmal ${bewegt}${zahlen ? `, ${zahlen}` : ''}${neu < alt ? `, mit höchstens ${kg(neu)} statt ${kg(alt)} kg` : ''}.`;
 }
 
 function bewertungKarte(a) {
@@ -187,17 +208,16 @@ function kraftUebungen(a) {
     const l = u.letztes;
     const teile = [];
     if (l) {
-      const d = u.volumen_kg - l.volumen_kg;
       teile.push(el('p', {}, 'Beim letzten Mal ', el('a', { href: '#aktivitaet/' + l.id }, datum(l.start)), `: ${l.saetze.map(satz).filter(Boolean).join(', ')}.`,
-        u.volumen_kg && l.volumen_kg ? ` ${Math.abs(d) < 1 ? 'Heute genauso viel bewegt.' : `Heute ${zahl(Math.abs(d))} kg ${d > 0 ? 'mehr' : 'weniger'} bewegt.`}` : ''));
+        satzVergleich(u)));
     }
     const tr = u.trend || [];
     const bild = tr.length >= 3 ? figur(`${u.name}: geschätzte Maximalkraft`, '', liniendiagramm({
       titel: `Geschätzte Maximalkraft ${u.name}`, x: tr.map((t) => +new Date(t.start)), hoehe: 120, xText: (i) => datum(tr[i].start), reihen: [{ name: 'Maximalkraft', farbe: 'strength', y: tr.map((t) => t.kraft_kg), punkte: true }],
-      y: { text: (w) => zahl(w) + ' kg', lang: (w) => zahl(w, 1) + ' kg' }, zusatz: (i) => [`aus ${tr[i].wdh} × ${kg(tr[i].kg)} kg`], xStriche: [[+new Date(tr[0].start), datum(tr[0].start)], [+new Date(tr.at(-1).start), datum(tr.at(-1).start)]],
+      y: kiloAchse, zusatz: (i) => [`aus ${tr[i].wdh} × ${kg(tr[i].kg)} kg`], xStriche: [[+new Date(tr[0].start), datum(tr[0].start)], [+new Date(tr.at(-1).start), datum(tr.at(-1).start)]],
     }), { stufe: 'h4', begriff: ['maximalkraft'] }) : null;
-    return el('div', { className: 'uebung' }, el('div', { className: 'zeile' }, el('h3', {}, u.name || 'Ohne Namen'), u.kraft_kg ? el('p', { className: 'hinweis' }, `geschätzte Maximalkraft ${zahl(u.kraft_kg, 1)} kg`) : null),
-      el('ol', { className: 'saetze' }, ...u.saetze.map((s) => el('li', {}, satz(s) || 'Satz'))), ...teile, bild);
+    return el('div', { className: 'uebung' }, el('div', { className: 'zeile' }, el('h3', {}, u.name || 'Ohne Namen'), u.kraft_kg ? el('p', { className: 'hinweis' }, `geschätzte Maximalkraft ${u.grob ? 'ungefähr ' : ''}${zahl(u.kraft_kg, 1)} kg`) : null),
+      el('ol', { className: 'saetze' }, ...u.saetze.map((s) => el('li', {}, (satz(s) || 'Satz') + (s.fraglich ? ' (zählt nicht)' : '')))), ...teile, bild);
   }));
 }
 
@@ -271,7 +291,7 @@ function eigenKarte(a) {
     el('fieldset', { className: 'wahl' }, el('legend', {}, 'Wie hast du dich gefühlt?'), ...radios),
     el('label', { htmlFor: 'e-rpe' }, 'Wie anstrengend war es?'), rpe, begriffe(['anstrengung'])])].filter(Boolean),
     el('label', { htmlFor: 'e-notiz' }, 'Notiz'), notiz);
-  if (['running', 'cycling', 'rowing', 'sup', 'swimming', 'hiking'].includes(a.sport_type)) f.append(el('label', { className: 'haken-zeile' }, rennen, ' Das war ein Wettkampf'), offiziell);
+  if (['running', 'cycling', 'rowing', 'sup', 'swimming', 'hiking'].includes(a.sport_type) || o.wettkampf) f.append(el('label', { className: 'haken-zeile' }, rennen, ' Das war ein Wettkampf'), offiziell);
   f.append(el('button', { type: 'submit' }, 'Angaben speichern'), el('p', { className: 'hinweis' }, 'Deine Angaben fließen ein, wenn du deinen Plan das nächste Mal erstellst oder anpasst.'));
   f.onsubmit = (ev) => {
     ev.preventDefault();

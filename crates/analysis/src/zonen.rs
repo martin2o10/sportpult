@@ -29,7 +29,7 @@ pub fn hfmax(conn: &Connection, heute: DateTime<Utc>) -> Result<Option<Hfmax>, E
         return Ok(Some(Hfmax { wert: w, eigene_angabe: true }));
     }
     let mut werte: Vec<f64> = conn
-        .prepare("SELECT max_heart_rate FROM activity WHERE start_time >= ?1 AND max_heart_rate BETWEEN 100 AND 225 ORDER BY max_heart_rate DESC")?
+        .prepare("SELECT max_heart_rate FROM activity a WHERE NOT EXISTS (SELECT 1 FROM plausibel p WHERE p.activity_id = a.id AND p.art = 'puls_max' AND COALESCE(p.antwort, 'nicht') = 'nicht') AND start_time >= ?1 AND max_heart_rate BETWEEN 100 AND 225 ORDER BY max_heart_rate DESC")?
         .query_map([ts(heute - Duration::days(730))], |r| r.get(0))?
         .collect::<Result<_, _>>()?;
     let genug = werte.len() >= 10;

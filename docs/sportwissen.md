@@ -39,6 +39,7 @@ Urteile: **belegt** (Quelle stuetzt es), **Konvention** (verbreitete Trainerprax
 - Krafttraining verbessert Ausdauerleistung moderat, Maximalkrafttraining am staerksten [Berryman 2018].
 - Paralleles Ausdauertraining mindert Maximalkraft kaum, Faser-Hypertrophie leicht, eher bei Laufen als Rad [Lundberg 2022].
 - Fortschritt ueber geschaetztes 1RM (Epley, nur bis 10 Wdh.; Schaetzformeln sind unter 10 Wdh. deutlich genauer [LeSuer 1997]) und Wiederholungs-Bestwerte messen, nicht nur ueber das Hoechstgewicht (umgesetzt 2026-12-20).
+- Wer eine Uebung ueberwiegend mit mehr als 10 Wdh. macht, bekommt den Verlauf aus Saetzen bis 20 Wdh. Der Zusammenhang mit dem 1RM bleibt eng (20RM: R² 0,92 bis 0,96), der Fehler ist aber groesser als bei 5 oder 10 Wdh. [Reynolds 2006]; die Autoren raten fuer das 1RM selbst zu hoechstens 10 Wdh. Deshalb nur als Vergleich mit sich selbst, im Text als grob gekennzeichnet, nie als Bestleistung (umgesetzt 2027-01-01).
 
 ### Mehrere Sportarten
 - Nur Einheiten gleicher Absicht vergleichen (locker, lang, Intervall, Test); dafuer braucht die Analyse den Planbezug.
@@ -157,6 +158,7 @@ Garmins eigene Werte (Body Battery, Stress, Trainingsbereitschaft) stehen unvera
 - [Berryman 2018] https://pubmed.ncbi.nlm.nih.gov/28459360/
 - [Lundberg 2022] https://pmc.ncbi.nlm.nih.gov/articles/PMC9474354
 - [LeSuer 1997] LeSuer et al., Accuracy of prediction equations for predicting 1RM performance, J Strength Cond Res 11(4), 1997: https://www.unm.edu/~rrobergs/478PredictionAccuracy.pdf
+- [Reynolds 2006] Reynolds et al., Prediction of one repetition maximum strength from multiple repetition maximum testing and anthropometry, J Strength Cond Res 20(3), 584-592, 2006: https://www.unm.edu/~rrobergs/478RMStrengthPrediction.pdf
 - [Olympiatoppen 2024] https://olt-skala.nif.no/olt_2024_en.pdf
 - [Minetti 2002] https://air.unimi.it/handle/2434/14705
 - [Foster 2017] https://doi.org/10.3389/fnins.2017.00612
