@@ -145,6 +145,27 @@ function aktuelleAnsicht() {
 /// Zahl hinter dem Schraegstrich, z. B. 12 in #aktivitaet/12.
 const parameter = () => Number(location.hash.split('/')[1]) || 0;
 
+/// Die vier Bereiche im Menue und ihre Seiten. Die erste oeffnet der Menuepunkt.
+/// `uhr`: Seite braucht Messwerte und fehlt beim Training ohne Uhr.
+const BEREICHE = [
+  { seiten: [['uebersicht', 'Heute']] },
+  { seiten: [['plan', 'Mein Plan'], ['kalender', 'Kalender']] },
+  { seiten: [['aktivitaeten', 'Alle Trainings'], ['analyse', 'Analyse'], ['bestleistungen', 'Bestleistungen'], ['teilen', 'Bilder teilen']] },
+  { seiten: [['ziele', 'Ziel und Zeit'], ['gesundheit', 'Gesundheit', 'uhr'], ['lexikon', 'Begriffe'], ['verbindungen', 'Einstellungen']] },
+];
+const bereichVon = (name) => BEREICHE.find((b) => b.seiten.some(([s]) => s === name)) || BEREICHE[0];
+
+/// Reiter oben auf der Seite, `name` ist die offene Seite.
+function zeigeReiter(name) {
+  const { seiten } = bereichVon(name), box = $('#reiter');
+  box.hidden = seiten.length < 2;
+  box.replaceChildren(...seiten.map(([s, text, uhr]) => {
+    const a = el('a', { href: '#' + s, className: uhr ? 'mit-uhr' : '' }, text);
+    if (s === name) a.setAttribute('aria-current', 'page');
+    return a;
+  }));
+}
+
 let vorigeAnsicht = null;
 const rollorte = {};
 
@@ -156,7 +177,9 @@ async function zeigeAnsicht() {
   if (vorigeAnsicht === 'ziele' && name !== 'ziele') await tue(null, verlasseZiele);
   vorigeAnsicht = name;
   for (const s of document.querySelectorAll('main > section')) s.hidden = s.id !== name;
-  const menue = { aktivitaet: 'aktivitaeten', ziele: 'plan' }[name] || name;
+  const seite = name === 'aktivitaet' ? 'aktivitaeten' : name;
+  const menue = bereichVon(seite).seiten[0][0];
+  zeigeReiter(seite);
   for (const a of document.querySelectorAll('.leiste > a')) {
     if (a.hash === '#' + menue) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
@@ -611,16 +634,11 @@ window.addEventListener('DOMContentLoaded', async () => {
   verdrahteKlapp();
   tue(null, verdrahteVersion);
   const designKnopf = () => {
-    $('#btn-design').textContent = istHell() ? 'Dunkles Design' : 'Helles Design';
     document.querySelector(`[name=design][value=${istHell() ? 'hell' : 'dunkel'}]`).checked = true;
   };
   for (const r of document.querySelectorAll('[name=design]')) r.onchange = () => { setzeDesign(r.value === 'hell'); designKnopf(); };
   $('#meldung-zu').onclick = () => ($('#meldung').hidden = true);
   designKnopf();
-  $('#btn-design').onclick = () => {
-    setzeDesign(!istHell());
-    designKnopf();
-  };
   window.addEventListener('hashchange', zeigeAnsicht);
 
   const { listen } = window.__TAURI__.event;

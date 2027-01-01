@@ -38,7 +38,7 @@ fn kuerzel(titel: &str) -> Option<Kuerzel> {
 
 /// Koerperbereich einer Uebung. Die Reihenfolge zaehlt: "Beinheben" ist Rumpf,
 /// "Beinpresse" ist Bein.
-fn bereich(uebung: &str) -> Option<&'static str> {
+pub(crate) fn bereich(uebung: &str) -> Option<&'static str> {
     let k = uebung.to_lowercase();
     let hat = |w: &[&str]| w.iter().any(|w| k.contains(w));
     Some(if hat(&["plank", "unterarmst", "ab-wheel", "ab wheel", "bauch", "rumpf", "dead bug", "crunch", "beinheben", "knieheben", "pallof", "bird dog", "hollow", "sit-up", "seitst"]) {

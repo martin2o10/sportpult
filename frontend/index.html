@@ -15,29 +15,23 @@
     <nav class="leiste" aria-label="Bereiche">
       <p class="marke"><span role="img" aria-label="Sportpult"></span></p>
       <button id="btn-benutzer" class="nutzerknopf"></button>
-      <a href="#uebersicht" data-symbol="uebersicht">Übersicht</a>
-      <a href="#plan" data-symbol="plan">Mein Plan</a>
-      <a href="#kalender" data-symbol="kalender">Kalender</a>
-      <a href="#aktivitaeten" data-symbol="aktivitaeten">Aktivitäten</a>
-      <a href="#analyse" data-symbol="analyse">Analyse</a>
-      <a href="#gesundheit" data-symbol="gesundheit" class="mit-uhr">Gesundheit</a>
-      <a href="#bestleistungen" data-symbol="bestleistungen">Bestleistungen</a>
-      <a href="#teilen" data-symbol="teilen" class="absatz">Bilder teilen</a>
-      <a href="#lexikon" data-symbol="lexikon">Begriffe</a>
-      <a href="#verbindungen" data-symbol="einstellungen">Einstellungen</a>
+      <a href="#uebersicht" data-symbol="uebersicht">Heute</a>
+      <a href="#plan" data-symbol="plan">Plan</a>
+      <a href="#aktivitaeten" data-symbol="analyse">Training</a>
+      <a href="#ziele" data-symbol="benutzer">Ich</a>
       <div class="abgleich">
         <button id="btn-abgleich">Neue Daten holen</button>
         <p id="abgleich-text" role="status" aria-live="polite"></p>
-        <button id="btn-design" class="leise"></button>
         <button id="btn-version" class="version"></button>
       </div>
     </nav>
 
     <main id="inhalt" tabindex="-1">
       <div id="meldung" role="status" hidden><p id="meldung-text"></p><button type="button" id="meldung-zu" class="leise">Schließen</button></div>
+      <nav id="reiter" aria-label="Seiten in diesem Bereich" hidden></nav>
 
       <section id="uebersicht" aria-labelledby="h-uebersicht">
-        <h1 id="h-uebersicht" class="nur-vorlesen">Übersicht</h1>
+        <h1 id="h-uebersicht" class="nur-vorlesen">Heute</h1>
         <div id="start-schritte" class="karte" hidden></div>
         <div id="offener-schritt" class="karte banner" hidden></div>
         <div class="uebersicht-raster" id="uebersicht-raster">
@@ -273,7 +267,6 @@
       </section>
 
       <section id="ziele" aria-labelledby="h-ziele" hidden>
-        <p class="zurueck"><a href="#plan">‹ Mein Plan</a></p>
         <h1 id="h-ziele">Ziel und Rahmen</h1>
         <p class="vorspann">Aus diesen Angaben entsteht dein Plan. Außerdem richtet Sportpult seine Bewertungen und die Analyse danach aus.</p>
         <div class="karte">

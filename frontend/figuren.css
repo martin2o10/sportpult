@@ -1,0 +1,77 @@
+/* Zeichnungen und Karten der Uebungen */
+.uebungsbild {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.75rem;
+  max-width: 34rem;
+  margin: 0.75rem 0;
+}
+
+.uebungsbild figure {
+  margin: 0;
+  padding: 0.5rem;
+  border: 1px solid var(--linie);
+  border-radius: 8px;
+  background: var(--seite);
+  text-align: center;
+}
+
+.uebungsbild figcaption {
+  color: var(--leise);
+  font-size: 0.86rem;
+}
+
+.figur-bild {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.figur-bild .glied {
+  fill: none;
+  stroke: var(--tinte);
+  stroke-width: 6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.figur-bild .rumpf {
+  stroke-width: 9;
+}
+
+.figur-bild .arm {
+  stroke: var(--akzent-gross);
+  stroke-width: 4.6;
+}
+
+.figur-bild .hinten {
+  stroke: color-mix(in srgb, var(--tinte) 45%, var(--seite));
+}
+
+.figur-bild .arm.hinten {
+  stroke: color-mix(in srgb, var(--akzent-gross) 50%, var(--seite));
+}
+
+.figur-bild .kopf-rund {
+  fill: var(--tinte);
+}
+
+.figur-bild .boden,
+.figur-bild .ding-linie,
+.figur-bild .seil {
+  stroke: var(--rand);
+  stroke-width: 1.5;
+}
+
+.figur-bild .ding {
+  fill: color-mix(in srgb, var(--rand) 45%, var(--seite));
+}
+
+.figur-bild .scheibe {
+  fill: color-mix(in srgb, var(--rand) 80%, var(--seite));
+  stroke: var(--leise);
+}
+
+.figur-bild .achse {
+  fill: var(--seite);
+}

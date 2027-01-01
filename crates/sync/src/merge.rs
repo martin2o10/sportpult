@@ -651,6 +651,7 @@ fn aufgehen(tx: &Connection, master_id: i64, dublette: i64) -> Result<(), SyncEr
         "activity_samples",
         "strength_set",
         "aktivitaet_eigen",
+        "schwachstelle_eintrag",
     ] {
         tx.execute(
             &format!("UPDATE OR IGNORE {} SET activity_id = ?1 WHERE activity_id = ?2", table),
