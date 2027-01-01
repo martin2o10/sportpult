@@ -106,9 +106,9 @@ Der Fokus (Muskelgruppe, Geraet) grenzt nur die Auswahl ein. Ablauf von "Aufsteh
 
 | Regel | Quelle |
 |---|---|
-| Pulszonen in % der maximalen Herzfrequenz: bis 72, 82, 87, 92, 100. Mit Garmin gelten stattdessen die dort eingestellten Zonen. Als locker gilt immer alles unter 82 % der maximalen Herzfrequenz, denn darauf bezieht sich der uebliche Anteil. Die maximale Herzfrequenz: eigene Angabe, sonst Garmin, sonst der zweithoechste Wert der Aufzeichnungen | [Olympiatoppen 2024] |
+| Pulszonen in % der maximalen Herzfrequenz: bis 72, 82, 87, 92, 100. Mit Garmin gelten stattdessen die dort eingestellten Zonen. Als locker gilt immer alles unter 82 % der maximalen Herzfrequenz, denn darauf bezieht sich der uebliche Anteil. Die maximale Herzfrequenz: eigene Angabe, sonst Garmin, sonst der dritthoechste Wert eines Jahres | [Olympiatoppen 2024] |
 | Anteil locker in 4 Wochen gegen 70 bis 90 % | [Stöggl 2015] |
-| Belastung = Minuten mal Zone; ohne Puls Minuten mal Anstrengung (1 bis 10) geteilt durch 2. Krafttraining immer nach Anstrengung, weil der Puls sie dort schlecht abbildet (Zusammenhang mit Edwards nur r = 0,52); ohne Angabe der eigene uebliche Wert, sonst 5 (eigene Festlegung). Nur ein Vergleich mit den vier Wochen davor, keine Aussage zum Verletzungsrisiko, weil das Verhaeltnis von akuter zu chronischer Belastung dafuer umstritten ist | [Foster 2017], [Haddad 2017], [Impellizzeri 2020] |
+| Belastung nach Pulsreserve und Dauer, ohne Puls nach Anstrengung (Formel und Vergleich mit Garmin: rechenkern.md). Krafttraining immer Minuten mal Anstrengung (1 bis 10) geteilt durch 2, weil der Puls sie dort schlecht abbildet (Zusammenhang mit Edwards nur r = 0,52); ohne Angabe der eigene uebliche Wert, sonst 5 (eigene Festlegung). Nur ein Vergleich mit den vier Wochen davor, keine Aussage zum Verletzungsrisiko, weil das Verhaeltnis von akuter zu chronischer Belastung dafuer umstritten ist | [Foster 2017], [Haddad 2017], [Impellizzeri 2020] |
 | Prognose nach Riegel mit Exponent 1,07; fuer Marathon aus kuerzeren Laeufen zusaetzlich 10 bis 20 Minuten Spanne, weil die Rechnung bei Freizeitlaeufern oft zu schnell ist | [Vickers 2016] |
 | Tempo auf der Ebene aus dem Energiebedarf je Steigung, Steigung auf 45 % begrenzt; Bergab-Vorteil hoechstens 15 % | [Minetti 2002], Grenze eigene Festlegung |
 | Renneinteilung: gleichmaessige Anstrengung nach demselben Modell | [Minetti 2002] |
@@ -145,7 +145,7 @@ Ein Wort aus Training, Leistung und Erholung der letzten Wochen, keine Zahl. Die
 | Leistung: Median von mindestens vier Einheiten der letzten sechs Wochen gegen mindestens vier der drei Monate davor. Die Aenderung muss 2 % (Rudern 4 % in Watt) und 1,645 Standardfehler der eigenen Streuung uebersteigen. In einer Simulation mit 3 % Streuung und je vier Laeufen sinken Fehlmeldungen so von 39 auf etwa 10 % | Streuung [Buchheit 2014], Grenzen eigene Festlegung |
 | Rudern: Watt je Herzschlag, nur ab 15 Minuten, ohne Pausen, Puls unter 87 % des Maximums und hoechstens 6 % neben dem ueblichen | eigene Festlegung |
 | Kraft: mittlere Aenderung der geschaetzten Maximalkraft ueber alle vergleichbaren Uebungen, ab +2,5 oder -5 % | eigene Festlegung |
-| Rad ohne Wattmesser: keine Aussage. VO2max wird nicht selbst geschaetzt | - |
+| Rad ohne Wattmesser: keine Aussage. VO2max wird nicht gezeigt: der Rechenkern kann sie schaetzen, kleine Aenderungen sind aber nicht ablesbar (rechenkern.md) | - |
 | Kein Fitness-Ermuedungs-Modell, weil es instabil ist und schlecht vorhersagt | [Imbach 2022] |
 
 ## Regeln der Seite "Gesundheit" (Stand 2026-12-30)

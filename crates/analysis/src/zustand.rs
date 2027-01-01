@@ -7,6 +7,7 @@ use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, Utc};
 use serde::Serialize;
 use serde_json::{json, Value};
 use sportpult_core::rusqlite::{params, Connection, Error};
+use sportpult_rechenkern::{belastung, Guete, Sport, Wert};
 
 use crate::evaluators::{bester_satz, wdh_grenze, median, saetze_je_gruppe, ts, HART_ANTEIL_MAX};
 use crate::text::{dauer, de, km, kurz, mmss, ortstag, und, vor, zeit};
@@ -28,7 +29,7 @@ pub(crate) struct Tag {
     pub(crate) datum: NaiveDate,
     sport: String,
     stunden: f64,
-    pub(crate) last: zonen::Last,
+    pub(crate) last: Wert,
     zonen: Option<[f64; 5]>,
     locker_s: f64,
 }
@@ -99,6 +100,7 @@ pub(crate) fn tage(conn: &Connection, jetzt: DateTime<Utc>, n: i64, einteilung: 
         .query_map([], |r| r.get(0))?
         .collect::<Result<_, _>>()?;
     let ueblich = median(&eigene);
+    let koerper = zonen::koerper(conn, jetzt, einteilung)?;
     Ok(zeilen
         .into_iter()
         .filter_map(|(id, start, sport, s, mittel, rpe)| {
@@ -107,7 +109,7 @@ pub(crate) fn tage(conn: &Connection, jetzt: DateTime<Utc>, n: i64, einteilung: 
             Some(Tag {
                 datum: ortstag(&start)?,
                 stunden: s / 3600.0,
-                last: if sport == "strength" { zonen::last_kraft(s, rpe, ueblich) } else { zonen::last(s, p, mittel, rpe, grenzen.as_ref()) },
+                last: belastung::belastung(&belastung::Eingabe { dauer_s: s, puls: p, puls_mittel: mittel, anstrengung: rpe, kraft_ueblich: ueblich }, Sport::aus(&sport), &koerper),
                 sport,
                 zonen: p.zip(grenzen).map(|(p, g)| zonen::verteilen(p, &g)),
                 locker_s: p.zip(einteilung).map_or(0.0, |(p, e)| e.locker(p)),
@@ -135,14 +137,14 @@ fn belastung(tage: &[Tag], heute: NaiveDate, out: &mut Vec<Aussage>) -> Value {
         .map(|w| {
             let m = montag(heute) - Duration::weeks(w);
             let der: Vec<&Tag> = tage.iter().filter(|t| montag(t.datum) == m).collect();
-            json!({"montag": m, "punkte": der.iter().map(|t| t.last.punkte).sum::<f64>().round(), "stunden": der.iter().map(|t| t.stunden).sum::<f64>()})
+            json!({"montag": m, "punkte": der.iter().map(|t| t.last.zahl).sum::<f64>().round(), "stunden": der.iter().map(|t| t.stunden).sum::<f64>()})
         })
         .collect();
     let im = |von: i64, bis: i64| {
         let (a, b) = (heute - Duration::days(von), heute - Duration::days(bis));
         tage.iter().filter(move |t| t.datum > a && t.datum <= b)
     };
-    let summe = |von, bis| im(von, bis).fold((0.0, 0.0, 0.0), |s, t| (s.0 + t.last.punkte, s.1 + t.stunden, s.2 + if t.last.geschaetzt { t.stunden } else { 0.0 }));
+    let summe = |von, bis| im(von, bis).fold((0.0, 0.0, 0.0), |s, t| (s.0 + t.last.zahl, s.1 + t.stunden, s.2 + if t.last.guete == Guete::Grob { t.stunden } else { 0.0 }));
     let (p7, h7, _) = summe(7, 0);
     let (p28, h28, g28) = summe(35, 7);
     // Sieben-Tage-Schritte bis heute: Eine angefangene Kalenderwoche saehe sonst wie ein Einbruch aus.
@@ -174,7 +176,7 @@ fn belastung(tage: &[Tag], heute: NaiveDate, out: &mut Vec<Aussage>) -> Value {
         } else if v < 0.7 {
             text += " Als Erholungswoche ist das gut. Steig danach wieder in Stufen ein.";
         }
-        out.push(Aussage { thema: "Belastung", ton: if v > 1.3 { "achtung" } else { "neutral" }, text, begriffe: &["belastung"], quelle: Some("Edwards") });
+        out.push(Aussage { thema: "Belastung", ton: if v > 1.3 { "achtung" } else { "neutral" }, text, begriffe: &["belastung"], quelle: Some("Sportpult") });
     } else if !tage.is_empty() {
         out.push(Aussage {
             thema: "Belastung",

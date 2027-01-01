@@ -173,7 +173,7 @@ fn last_je_tag(conn: &Connection, jetzt: DateTime<Utc>, tage: i64) -> Result<Las
     let einteilung = zonen::einteilung(conn, jetzt)?;
     let mut out = Last::new();
     for t in zustand::tage(conn, jetzt, tage, einteilung.as_ref())? {
-        *out.entry(t.datum).or_default() += t.last.punkte;
+        *out.entry(t.datum).or_default() += t.last.zahl;
     }
     Ok(out)
 }

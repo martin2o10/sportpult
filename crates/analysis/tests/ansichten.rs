@@ -303,8 +303,8 @@ fn hfmax_braucht_genug_werte() -> rusqlite::Result<()> {
     }
     assert!(zonen::einteilung(&conn, jetzt())?.is_none());
     lauf(&conn, 10, jetzt(), 1.0, 330.0, 205.0);
-    // Der einzelne Ausreisser 215 zaehlt nicht, sondern der zweithoechste Wert
-    assert_eq!(zonen::einteilung(&conn, jetzt())?.unwrap().hfmax.wert, 178.0);
+    // Der Ausreisser 215 zaehlt nicht, sondern der dritthoechste Wert
+    assert_eq!(zonen::einteilung(&conn, jetzt())?.unwrap().hfmax.wert, 177.0);
     hfmax(&conn, 200);
     let grenzen = zonen::einteilung(&conn, jetzt())?.unwrap().grenzen("running");
     assert_eq!(zonen::verteilen(&[(100.0, 1.0), (164.0, 2.0)], &grenzen), [1.0, 0.0, 2.0, 0.0, 0.0]);
@@ -428,4 +428,22 @@ fn ermuedet_braucht_zwei_zeichen() {
     assert_eq!(wort(&conn), "Im Aufbau");
     conn.execute("UPDATE gesundheit_tag SET zahl = 35 WHERE wert = 'hrv' AND datum > ?1", [(jetzt() - Duration::days(7)).date_naive().to_string()]).unwrap();
     assert_eq!(wort(&conn), "Ermüdet");
+}
+
+/// Fertige Werte einer Uhr duerfen die eigene Rechnung nie aendern.
+#[test]
+fn belastung_und_bestzeiten_ohne_werte_von_garmin() {
+    let rechnen = |extras: bool| {
+        let conn = db::open_in_memory().unwrap();
+        hfmax(&conn, 190);
+        halbes_jahr(&conn);
+        if extras {
+            let w = json!({"duration": 2736.0, "activityTrainingLoad": 999.0, "vO2MaxValue": 80.0, "aerobicTrainingEffect": 5.0, "fastestSplit_5000": 900.0});
+            conn.execute("INSERT OR REPLACE INTO raw_payload (source, external_id, hash, payload) SELECT source, external_id, 'x', json_patch(?1, json_object('duration', (SELECT duration_s FROM activity a WHERE a.id = l.activity_id))) FROM activity_source_link l", [w.to_string()]).unwrap();
+        }
+        let v = zustand::ansicht(&conn, jetzt()).unwrap();
+        let best = sportpult_analysis::bestleistungen::berechnen(&conn, jetzt()).unwrap();
+        (v["belastung"].clone(), v["trainingszustand"].clone(), v["ausdauer"].clone(), best)
+    };
+    assert_eq!(rechnen(true), rechnen(false));
 }

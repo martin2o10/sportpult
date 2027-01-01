@@ -131,8 +131,8 @@ pub(crate) struct Laufzeit {
 }
 
 /// Alle Zeiten ueber die Distanzen aus LAUF zwischen `ab` und `bis`. Je Lauf und
-/// Distanz zaehlt nur die beste Quelle: das offizielle Ergebnis, sonst Garmins
-/// Abschnitt, sonst der selbst berechnete, sonst der ganze Lauf.
+/// Distanz zaehlt nur die beste Quelle: das offizielle Ergebnis, sonst der selbst
+/// berechnete Abschnitt, ohne Datei der von Garmin, sonst der ganze Lauf.
 pub(crate) fn laufzeiten(conn: &Connection, ab: &str, bis: &str) -> Result<Vec<Laufzeit>, Error> {
     let mut stmt = conn.prepare_cached(
         "SELECT a.id, a.start_time, COALESCE(a.distance_m, 0), a.duration_s, p.s5, p.s10, p.s21, p.s42,
@@ -173,7 +173,7 @@ pub(crate) fn laufzeiten(conn: &Connection, ab: &str, bis: &str) -> Result<Vec<L
             };
             let treffer = if offiziell {
                 Some((offiziell_s.unwrap_or(dauer), if offiziell_s.is_some() { "Wettkampf, offizielle Zeit".to_string() } else { "Wettkampf".to_string() }))
-            } else if let Some(s) = garmin.or(berechnet) {
+            } else if let Some(s) = berechnet.or(garmin) {
                 Some((s, if distanz > m * LAUF_TOLERANZ { format!("schnellster Abschnitt in {}", km(distanz)) } else { String::new() }))
             } else if dauer > 0.0 && distanz >= *m && distanz <= m * LAUF_TOLERANZ {
                 Some((dauer, format!("ganzer Lauf, {}", km(distanz))))

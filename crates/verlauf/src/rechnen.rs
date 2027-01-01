@@ -12,6 +12,8 @@ const STEHEN: f64 = 0.4;
 /// Fenster in Metern, ueber das Steigungen gemittelt werden. GPS-Hoehen
 /// rauschen, kuerzere Fenster ergaeben Steigungen, die es nicht gibt.
 const STEIGUNG_FENSTER_M: f64 = 60.0;
+/// Glaettung der Hoehe fuer Hoehenmeter.
+pub const GLATT_M: f64 = STEIGUNG_FENSTER_M;
 
 /// Energiekosten je Meter beim Laufen relativ zur Ebene [Minetti 2002],
 /// gemessen fuer Steigungen von -45 bis +45 %.
@@ -107,21 +109,25 @@ fn schritt(a: &Punkt, b: &Punkt) -> Option<(f64, f64)> {
     (dt > 0.0 && dt <= PAUSE_S && dm / dt >= STEHEN).then_some((dm, dt))
 }
 
-/// Geglaettete Hoehe je Punkt (Mittel ueber das Fenster), damit einzelne
-/// Ausreisser keine Steigung erzeugen.
 fn hoehen(punkte: &[Punkt]) -> Vec<Option<f64>> {
+    glaetten(punkte, STEIGUNG_FENSTER_M)
+}
+
+/// Geglaettete Hoehe je Punkt (Mittel ueber `fenster` Meter), damit einzelne
+/// Ausreisser keine Steigung erzeugen.
+pub fn glaetten(punkte: &[Punkt], fenster: f64) -> Vec<Option<f64>> {
     let mut out = vec![None; punkte.len()];
     let (mut a, mut b, mut summe, mut n) = (0, 0, 0.0, 0u32);
     for i in 0..punkte.len() {
         let Some(m) = punkte[i].m else { continue };
-        while b < punkte.len() && punkte[b].m.map_or(true, |x| x <= m + STEIGUNG_FENSTER_M / 2.0) {
+        while b < punkte.len() && punkte[b].m.map_or(true, |x| x <= m + fenster / 2.0) {
             if let (Some(h), Some(_)) = (punkte[b].hoehe, punkte[b].m) {
                 summe += h;
                 n += 1;
             }
             b += 1;
         }
-        while a < b && punkte[a].m.map_or(true, |x| x < m - STEIGUNG_FENSTER_M / 2.0) {
+        while a < b && punkte[a].m.map_or(true, |x| x < m - fenster / 2.0) {
             if let (Some(h), Some(_)) = (punkte[a].hoehe, punkte[a].m) {
                 summe -= h;
                 n -= 1;
@@ -201,7 +207,7 @@ pub fn abschnitte(v: &Verlauf, laenge: f64) -> Vec<Abschnitt> {
             }
             profil.extend(hoehe[i]);
         }
-        let (auf_m, ab_m) = auf_ab(&profil);
+        let (auf_m, ab_m) = auf_ab(&profil, 1.0);
         out.push(Abschnitt {
             von_m: von,
             bis_m: bis,
@@ -216,14 +222,14 @@ pub fn abschnitte(v: &Verlauf, laenge: f64) -> Vec<Abschnitt> {
     out
 }
 
-/// Summe der An- und Abstiege. Schwankungen unter 2 m zaehlen nicht.
-pub fn auf_ab(hoehen: &[f64]) -> (f64, f64) {
-    const SCHWELLE: f64 = 2.0;
+/// Summe der An- und Abstiege. Schwankungen unter `schwelle` Metern zaehlen
+/// nicht: 1 bei geglaetteten Hoehen, 2 bei rohen.
+pub fn auf_ab(hoehen: &[f64], schwelle: f64) -> (f64, f64) {
     let (mut auf, mut ab) = (0.0, 0.0);
     let Some(mut fest) = hoehen.first().copied() else { return (0.0, 0.0) };
     for h in hoehen {
         let d = h - fest;
-        if d.abs() >= SCHWELLE {
+        if d.abs() >= schwelle {
             if d > 0.0 {
                 auf += d;
             } else {
