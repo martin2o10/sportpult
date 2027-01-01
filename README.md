@@ -30,7 +30,9 @@ documentation are in German for now.*
 - **Auch ohne Uhr**: Trainings selbst eintragen, geplante Einheiten abhaken und sagen, ob es leicht, passend oder zu
   hart war, dazu ein Wochenziel
 - **Gesundheit**: Schlaf, Ruhepuls und weitere Werte von der Uhr, dazu eine offen erklärte Tagesform
-- **Bestleistungen**, **Jahresrückblick**, **Bilder zum Teilen** und eine **Datensicherung** per Knopf
+- **Bestleistungen**, **Jahresrückblick**, **Bilder zum Teilen** und eine **Datensicherung** per Knopf oder automatisch,
+  auf Wunsch nur mit einem Teil der Daten
+- **Nachfragen**: Passt ein Wert nicht zu dem, was du sonst machst, etwa ein Tippfehler beim Gewicht, fragt Sportpult nach
 
 | Kalender | Aktivität |
 |---|---|
@@ -81,8 +83,9 @@ Die Verbindung zu Concept2 läuft über deren offizielle Schnittstelle.
   mit Puls, Gewichten und deinen Angaben dazu (Gefühl, Notizen), Plan und Feedback.
   Gesundheitswerte wie Schlaf oder Ruhepuls und deine Schwachstellen sind nur dabei, wenn du sie freigibst. Ein Foto deines
   Trainingsblatts geht nur auf deinen Klick an die KI. Ohne KI funktioniert alles andere genauso.
-- **An den Wetterdienst Open-Meteo** gehen dein Ort und seine ungefähre Lage, aber nur, wenn du einen Ort einträgst.
-  Wetterdaten von [Open-Meteo.com](https://open-meteo.com), Lizenz CC BY 4.0.
+- **An den Wetterdienst Open-Meteo** geht die ungefähre Lage deines Ortes, aber nur, wenn du einen Ort einträgst. Außerhalb von
+  Deutschland, Österreich, der Schweiz, Liechtenstein und Luxemburg geht für die Suche auch der Ortsname dorthin.
+  Wetterdaten von [Open-Meteo.com](https://open-meteo.com), Postleitzahlen von [GeoNames](https://www.geonames.org), beide Lizenz CC BY 4.0.
 
 Sportpult stellt keine Diagnosen und ersetzt keinen ärztlichen Rat.
 

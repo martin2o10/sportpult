@@ -15,6 +15,7 @@ pub mod engine;
 pub mod evaluators;
 pub mod gesundheit;
 pub mod liste;
+pub mod plausibel;
 pub mod prognose;
 pub mod renntag;
 pub mod rueckblick;

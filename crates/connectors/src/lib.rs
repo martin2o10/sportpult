@@ -9,6 +9,7 @@ pub mod garmin;
 pub mod gesundheit;
 pub mod http;
 pub mod originale;
+pub mod orte;
 pub mod sanitize;
 pub mod strava;
 pub mod wetter;

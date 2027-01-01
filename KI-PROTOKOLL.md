@@ -213,3 +213,10 @@ Dieses Protokoll ist die zentrale Uebergabe-Stelle fuer alle KI-Sessions, die an
   Migration 0015: vier Bereiche im Menue, Uebungen tauschen, Plan erst als Vorschlag, Rueckgaengig, Schwachstellen, Uebung der
   Woche, "Ich habe jetzt Zeit", Urlaub und Hitze, Benachrichtigungen, PDF und ausgefuellte Blaetter, Jahresrueckblick.
   Dazu waehlbarer Fokus fuer die Uebungsvorschlaege (Muskelgruppe, Geraet) und fuenf weitere Kettlebell-Uebungen.
+
+### 2027-01-01, 15:30 UTC (Claude Code)
+- Rueckmeldungen aus Martins Windows-Test, Branch feature/ort-und-sicherung, Version 0.11.0, Migrationen 0016 und 0017:
+  Wetter-Ort ueber Land und Postleitzahl, Wettkaempfe aus Garmin, Achsen der Diagramme, "Diese Woche" zum Aufklappen,
+  automatische Sicherung mit Auswahl, Nachfragen bei unstimmigen Werten, Abgleich aelterer Kraftsaetze.
+- Kraftverlauf: Uebungen mit ueberwiegend mehr als zehn Wiederholungen bekommen eine grobe Schaetzung bis 20 Wiederholungen [Reynolds 2006].
+- Grenzen der Nachfragen sind eigene Festlegungen. Unter Linux mit erfundenen Daten geprueft, nicht unter Windows und nicht mit echtem Garmin-Konto.

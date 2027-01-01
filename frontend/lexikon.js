@@ -29,7 +29,7 @@ const BEGRIFFE = {
   drift: ['Puls steigt bei gleichem Tempo', 'Bei langen Einheiten schlägt das Herz mit der Zeit schneller, auch wenn du nicht schneller läufst.',
     'Der Wert vergleicht, wie weit du je Herzschlag in der ersten und in der zweiten Hälfte gekommen bist. Wärme, wenig Trinken oder ein zu schneller Start verstärken ihn.', null, 'Rechnung von Sportpult'],
   maximalkraft: ['Geschätzte Maximalkraft', 'Das Gewicht, das du vermutlich genau einmal schaffen würdest.',
-    'Sportpult schätzt es aus deinem Satz, zum Beispiel aus 8 Wiederholungen mit 50 kg. So lassen sich Sätze mit verschiedenem Gewicht vergleichen. Du musst es nicht ausprobieren. Ab elf Wiederholungen ist die Schätzung zu ungenau und wird weggelassen.', null, 'LeSuer 1997'],
+    'Sportpult schätzt es aus deinem Satz, zum Beispiel aus 8 Wiederholungen mit 50 kg. So lassen sich Sätze mit verschiedenem Gewicht vergleichen. Du musst es nicht ausprobieren. Ab elf Wiederholungen wird die Schätzung ungenau. Solche Sätze zählen nur bei Übungen, die du meistens mit so vielen Wiederholungen machst, und höchstens bis 20.', null, 'LeSuer 1997'],
   belastung: ['Belastung', 'Die Belastung verbindet, wie lange und wie hart du trainiert hast.',
     'Jede Minute zählt so viele Punkte wie ihre Pulszone: eine sehr lockere Minute einen Punkt, eine sehr harte fünf. Ohne Puls zählt deine Angabe zur Anstrengung, sonst nur die Dauer.',
     'Der Wert hilft beim Vergleich mit deinen eigenen Wochen. Er sagt keine Verletzung voraus.', 'Edwards 1993'],

@@ -40,6 +40,8 @@
           <div>
             <div class="karte" id="heute"></div>
             <div class="karte" id="wetter-heute" hidden></div>
+            <div class="karte" id="nachfragen" hidden></div>
+            <div class="karte" id="sicherung-fehlt" hidden></div>
             <div class="karte" id="schwach-frage" hidden></div>
             <details class="karte klapp" id="naechste" data-klapp open><summary><h2>Als Nächstes</h2></summary><div id="naechste-liste"></div></details>
             <div class="karte" id="wochen-uebung" hidden></div>
@@ -432,7 +434,7 @@
           <h2>Wetter (freiwillig)</h2>
           <p>Wird es heiß, sagt dir Sportpult, wann es am kühlsten ist und wie viel langsamer du laufen solltest.</p>
           <div id="wetter-karte"></div>
-          <p class="hinweis">Für die Vorhersage gehen nur der Ort und seine ungefähre Lage an den Wetterdienst Open-Meteo, keine Trainings. Wetterdaten von Open-Meteo.com, Lizenz CC BY 4.0.</p>
+          <p class="hinweis">An den Wetterdienst Open-Meteo geht nur die ungefähre Lage deines Ortes, bei „Anderes Land“ auch der Ortsname. Trainings gehen nie dorthin. Wetterdaten von Open-Meteo.com, Postleitzahlen von GeoNames.org, beide mit Lizenz CC BY 4.0.</p>
         </div>
         <div class="karte">
           <h2>Benutzer</h2>
@@ -466,12 +468,13 @@
         <div class="karte">
           <h2>Datensicherung</h2>
           <p id="sicherung-stand" class="stand"></p>
-          <p class="hinweis">Speichert alle Daten und Originaldateien in eine ZIP-Datei, zum Beispiel auf eine externe Festplatte. Zugänge sind nicht enthalten. Bei mehreren Benutzern sichert jeder seine eigenen Daten.</p>
+          <p class="hinweis">„Sicherung speichern“ legt alle Daten und Originaldateien in eine ZIP-Datei, zum Beispiel auf eine externe Festplatte. Zugänge sind nicht enthalten. Bei mehreren Benutzern sichert jeder seine eigenen Daten.</p>
           <div class="zeile links">
             <button id="btn-sicherung">Sicherung speichern</button>
             <button id="btn-zurueckspielen" class="leise">Sicherung einspielen</button>
             <button id="btn-ordner" class="leise">Datenordner öffnen</button>
           </div>
+          <div id="auto-sicherung"></div>
         </div>
       </section>
     </main>
@@ -618,6 +621,8 @@
     <script src="jetzt.js"></script>
     <script src="schwachstellen.js"></script>
     <script src="wetter.js"></script>
+    <script src="nachfragen.js"></script>
+    <script src="sicherung.js"></script>
     <script src="hinweise.js"></script>
     <script src="blaetter.js"></script>
     <script src="rueckblick.js"></script>

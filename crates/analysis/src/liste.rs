@@ -102,7 +102,7 @@ pub fn suche(conn: &Connection, f: &Filter) -> Result<Value, Error> {
                 (SELECT COUNT(*) > 0 AND SUM(missing_since IS NULL) = 0 FROM activity_source_link l WHERE l.activity_id = a.id),
                 x.verdict, x.basis, e.avg_power_w, e.stroke_rate_avg,
                 (SELECT COUNT(*) FROM strength_set s WHERE s.activity_id = a.id),
-                (SELECT SUM(s.weight_kg * s.reps) FROM strength_set s WHERE s.activity_id = a.id),
+                (SELECT SUM(s.weight_kg * s.reps) FROM strength_set s WHERE s.activity_id = a.id AND s.fraglich = 0),
                 (SELECT COUNT(DISTINCT s.exercise_id) FROM strength_set s WHERE s.activity_id = a.id),
                 w.gefuehl, w.anstrengung, w.notiz, COALESCE(w.wettkampf, 0), a.ohne_uhrzeit
          FROM einheit a

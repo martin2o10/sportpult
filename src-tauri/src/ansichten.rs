@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use serde_json::{json, Value};
-use sportpult_analysis::{dateien, eigen, einzel, evaluators, renntag, zustand, AnalysisEngine};
+use sportpult_analysis::{dateien, eigen, einzel, evaluators, plausibel, renntag, zustand, AnalysisEngine};
 use sportpult_core::rusqlite::Connection;
 use sportpult_plan::{kalender, profil};
 use sportpult_sync::eigene;
@@ -29,8 +29,21 @@ pub fn nach_update(app: &AppHandle) {
     let _nur_einer = state.sync_lock.lock().unwrap_or_else(|e| e.into_inner());
     let Ok(conn) = eigene_verbindung(app) else { return };
     let namen = sportpult_sync::engine::uebungen_angleichen(&conn).unwrap_or(0);
+    let rennen = sportpult_sync::engine::wettkaempfe_uebernehmen(&conn).unwrap_or_default();
+    if !rennen.is_empty() {
+        let bewertet: Vec<i64> = rennen.into_iter().filter(|id| conn.query_row("SELECT 1 FROM activity_analysis WHERE activity_id = ?1", [id], |_| Ok(())).is_ok()).collect();
+        let _ = AnalysisEngine::new(&conn).analyze_still(&bewertet, chrono::Utc::now());
+        let _ = app.emit("zusammengefuehrt", ());
+    }
+    let fraglich = plausibel::pruefen(&conn).unwrap_or_default();
     let fassung = evaluators::FASSUNG.to_string();
     if app_meta_get(&conn, "bewertung_fassung").as_deref() == Some(fassung.as_str()) && namen == 0 {
+        if !fraglich.is_empty() {
+            if let Ok(ids) = plausibel::betroffen(&conn, &fraglich) {
+                let _ = AnalysisEngine::new(&conn).analyze_still(&ids, chrono::Utc::now());
+            }
+            let _ = app.emit("zusammengefuehrt", ());
+        }
         return;
     }
     if neu_bewerten(&conn, None).is_ok() {
@@ -112,6 +125,23 @@ pub async fn activity_detail(app: AppHandle, id: i64) -> Result<Option<Value>, S
     .await
 }
 
+/// Werte, bei denen die App nachfragt. Mit `id` alle zu dieser Aktivitaet.
+#[tauri::command]
+pub async fn doubts_list(app: AppHandle, id: Option<i64>) -> Result<Vec<Value>, String> {
+    im_hintergrund(move || plausibel::liste(&eigene_verbindung(&app)?, id).map_err(e2s)).await
+}
+
+#[tauri::command]
+pub async fn doubt_answer(app: AppHandle, ids: Vec<i64>, answer: String, value: Option<f64>) -> Result<(), String> {
+    im_hintergrund(move || {
+        let conn = eigene_verbindung(&app)?;
+        let anders = plausibel::antworten(&conn, &ids, &answer, value).map_err(e2s)?;
+        let ids = plausibel::betroffen(&conn, &anders).map_err(e2s)?;
+        AnalysisEngine::new(&conn).analyze_still(&ids, chrono::Utc::now()).map(|_| ()).map_err(e2s)
+    })
+    .await
+}
+
 /// Gefuehl, Notiz und Wettkampf-Angaben speichern. Die Bewertung wird neu
 /// geschrieben, weil die offizielle Zeit darin vorkommt.
 #[tauri::command]
@@ -146,6 +176,7 @@ pub async fn activity_manual_save(app: AppHandle, entry: eigene::Eigene, plan: O
             kalender::zuordnen(&tx, plan, Some(id), false).map_err(e2s)?;
         }
         tx.commit().map_err(e2s)?;
+        plausibel::pruefen(&conn).map_err(e2s)?;
         AnalysisEngine::new(&conn).analyze_still(&[id], chrono::Utc::now()).map_err(e2s)?;
         Ok(id)
     })

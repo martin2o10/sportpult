@@ -109,7 +109,8 @@ function kraftBild(k) {
     analyseWahl.uebung = wahl.value;
     const u = mit.find((x) => x.name === wahl.value), r = u.reihe, x = r.map((p) => +new Date(p.datum));
     platz.replaceChildren(liniendiagramm({ titel: `Geschätzte Maximalkraft ${u.name}`, x, xText: (i) => datum(r[i].datum), xStriche: r.map((p) => [+new Date(p.datum), tagKurz(p.datum)]),
-      reihen: [{ name: 'Maximalkraft', farbe: 'strength', y: r.map((p) => p.kraft_kg), punkte: true }], y: { text: (w) => zahl(w) + ' kg', lang: (w) => zahl(w, 1) + ' kg' }, zusatz: (i) => [`aus ${r[i].wdh} × ${kg(r[i].kg)} kg`], hoehe: 200 }),
+      reihen: [{ name: 'Maximalkraft', farbe: 'strength', y: r.map((p) => p.kraft_kg), punkte: true }], y: kiloAchse, zusatz: (i) => [`aus ${r[i].wdh} × ${kg(r[i].kg)} kg`], hoehe: 200 }),
+    el('p', {}, `Am ${datum(r.at(-1).datum)} zählte dein bester Satz: ${r.at(-1).wdh} ${r.at(-1).wdh === 1 ? 'Wiederholung' : 'Wiederholungen'} mit ${kg(r.at(-1).kg)} kg. ${r.some((p) => p.wdh > 10) ? 'Bei mehr als zehn Wiederholungen ist die Schätzung nur grob. Ob du stärker wirst, zeigt sie trotzdem.' : 'Sätze mit mehr als zehn Wiederholungen zählen hier nicht, weil die Schätzung dann ungenau wird.'}`),
     el('p', { className: 'hinweis' }, u.veraenderung == null ? 'Für einen Vergleich fehlen noch Trainingstage.' : `Letzte sechs Wochen gegen die drei Monate davor: ${Math.abs(u.veraenderung) < 0.005 ? 'gleich' : `${u.veraenderung > 0 ? '+' : '−'}${zahl(Math.abs(u.veraenderung) * 100, 1)} %`}.`));
   };
   wahl.onchange = male;

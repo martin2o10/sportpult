@@ -8,7 +8,7 @@ use sportpult_verlauf::rechnen::{self, gleiche_strecke};
 use sportpult_verlauf::{Punkt, Verlauf};
 
 use crate::bestleistungen::LAUF;
-use crate::evaluators::{self, bester_satz, load_activity, ts, ActivityRow, BEST_TAGE, FORM_TAGE};
+use crate::evaluators::{self, bester_satz, load_activity, wdh_grenze, ts, ActivityRow, BEST_TAGE, FORM_TAGE};
 use crate::{eigen, renntag, tipps, zonen};
 
 /// Punkte je Diagramm; mehr sieht man auf dem Bildschirm nicht.
@@ -70,12 +70,12 @@ fn erg_stuecke(conn: &Connection, id: i64) -> Result<Value, Error> {
 /// Uebungen mit Saetzen, dem letzten Mal und der Entwicklung im letzten Jahr.
 fn uebungen(conn: &Connection, a: &ActivityRow, ab: &str) -> Result<Vec<Value>, Error> {
     let mut stmt = conn.prepare(
-        "SELECT s.exercise_id, e.canonical_name, s.reps, s.weight_kg, s.duration_s, e.muscle_groups FROM strength_set s LEFT JOIN exercise e ON e.id = s.exercise_id
+        "SELECT s.exercise_id, e.canonical_name, s.reps, s.weight_kg, s.duration_s, e.muscle_groups, s.fraglich FROM strength_set s LEFT JOIN exercise e ON e.id = s.exercise_id
          WHERE s.activity_id = ?1 ORDER BY s.set_number, s.id",
     )?;
-    type Satz = (Option<i64>, Option<String>, Option<i64>, Option<f64>, Option<f64>, Option<String>);
+    type Satz = (Option<i64>, Option<String>, Option<i64>, Option<f64>, Option<f64>, Option<String>, bool);
     let saetze: Vec<Satz> = stmt
-        .query_map([a.id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?
+        .query_map([a.id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)))?
         .collect::<Result<_, _>>()?;
     let mut reihenfolge: Vec<Option<i64>> = Vec::new();
     for s in &saetze {
@@ -85,7 +85,7 @@ fn uebungen(conn: &Connection, a: &ActivityRow, ab: &str) -> Result<Vec<Value>, 
     }
     let mut frueher = conn.prepare(
         "SELECT a.id, a.start_time, s.reps, s.weight_kg FROM strength_set s JOIN activity a ON a.id = s.activity_id
-         WHERE s.exercise_id = ?1 AND a.start_time >= ?2 AND a.start_time <= ?3 ORDER BY a.start_time, a.id, s.set_number",
+         WHERE s.exercise_id = ?1 AND s.fraglich = 0 AND a.start_time >= ?2 AND a.start_time <= ?3 ORDER BY a.start_time, a.id, s.set_number",
     )?;
     let satz_json = |wdh: Option<i64>, kg: Option<f64>| json!({"wdh": wdh, "kg": kg});
     let mut out = Vec::new();
@@ -103,16 +103,19 @@ fn uebungen(conn: &Connection, a: &ActivityRow, ab: &str) -> Result<Vec<Value>, 
             }
         }
         let letztes = tage.iter().rev().find(|t| t.0 != a.id);
+        let gewertet: Vec<&Satz> = eigene.iter().copied().filter(|s| !s.6).collect();
+        let grenze = wdh_grenze(tage.iter().flat_map(|t| &t.2).map(|s| (s.1, s.0)).chain(gewertet.iter().map(|s| (s.3, s.2))));
         let trend: Vec<Value> = tage
             .iter()
-            .filter_map(|t| bester_satz(t.2.iter().map(|s| (s.1, s.0))).map(|b| json!({"start": t.1, "kraft_kg": b.0, "kg": b.1, "wdh": b.2})))
+            .filter_map(|t| bester_satz(t.2.iter().map(|s| (s.1, s.0)), grenze).map(|b| json!({"start": t.1, "kraft_kg": b.0, "kg": b.1, "wdh": b.2})))
             .collect();
         out.push(json!({
             "name": eigene[0].1,
             "muskeln": eigene[0].5.as_deref().and_then(|m| serde_json::from_str::<Value>(m).ok()),
-            "saetze": eigene.iter().map(|s| json!({"wdh": s.2, "kg": s.3, "dauer_s": s.4})).collect::<Vec<_>>(),
-            "volumen_kg": eigene.iter().map(|s| s.2.unwrap_or(0) as f64 * s.3.unwrap_or(0.0)).sum::<f64>(),
-            "kraft_kg": bester_satz(eigene.iter().map(|s| (s.3, s.2))).map(|b| b.0),
+            "saetze": eigene.iter().map(|s| json!({"wdh": s.2, "kg": s.3, "dauer_s": s.4, "fraglich": s.6})).collect::<Vec<_>>(),
+            "volumen_kg": gewertet.iter().map(|s| s.2.unwrap_or(0) as f64 * s.3.unwrap_or(0.0)).sum::<f64>(),
+            "kraft_kg": bester_satz(gewertet.iter().map(|s| (s.3, s.2)), grenze).map(|b| b.0),
+            "grob": bester_satz(gewertet.iter().map(|s| (s.3, s.2)), grenze).is_some_and(|b| b.2 > evaluators::E1RM_MAX_WDH),
             "letztes": letztes.map(|t| json!({"id": t.0, "start": t.1, "saetze": t.2.iter().map(|s| satz_json(s.0, s.1)).collect::<Vec<_>>(),
                 "volumen_kg": t.2.iter().map(|s| s.0.unwrap_or(0) as f64 * s.1.unwrap_or(0.0)).sum::<f64>()})),
             "trend": trend,

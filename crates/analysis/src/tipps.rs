@@ -104,14 +104,14 @@ pub fn laufen(drift: Option<f64>, anteil_locker: Option<f64>, hoehenmeter_je_km:
     t
 }
 
-/// `vergleichbar`: es gab einen Satz mit Gewicht und hoechstens 10 Wiederholungen.
+/// `vergleichbar`: ein Satz mit Gewicht ging in den Vergleich ein.
 pub fn kraft(vergleichbar: bool, mit_gewicht: bool) -> Vec<Tipp> {
     if vergleichbar || !mit_gewicht {
         return Vec::new();
     }
     vec![Tipp {
         titel: "Fortschritt sichtbar machen",
-        text: "Mach je Übung ab und zu einen Satz mit so viel Gewicht, dass höchstens zehn Wiederholungen gehen. Nur dann lässt sich deine Kraft verlässlich schätzen und vergleichen.".into(),
+        text: "Mach je Übung ab und zu einen Satz mit so viel Gewicht, dass höchstens zehn Wiederholungen gehen. Dann lässt sich deine Maximalkraft genauer schätzen.".into(),
         begriffe: &["maximalkraft"],
         quelle: Some("LeSuer 1997"),
     }]

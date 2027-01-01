@@ -96,7 +96,7 @@ struct Einheit {
 fn einheiten(conn: &Connection, sport: &str) -> Result<Vec<Einheit>, Error> {
     let mut stmt = conn.prepare(
         "SELECT id, start_time, COALESCE(distance_m, 0), COALESCE(elevation_gain_m, 0), source_sport
-         FROM activity WHERE sport_type = ?1",
+         FROM activity WHERE sport_type = ?1 AND fraglich = 0",
     )?;
     let rows = stmt.query_map([sport], |r| {
         Ok(Einheit {
@@ -147,9 +147,11 @@ pub(crate) fn laufzeiten(conn: &Connection, ab: &str, bis: &str) -> Result<Vec<L
                       FROM activity_source_link l JOIN activity x ON x.id = l.activity_id
                       JOIN raw_payload r ON r.source = l.source AND r.external_id = l.external_id
                      WHERE l.source = 'garmin' AND x.sport_type = 'running' AND x.start_time >= ?1 AND x.start_time < ?2 AND json_valid(r.payload)
+                       -- Abschnitte einer falschen Strecke sind auch falsch.
+                       AND NOT EXISTS (SELECT 1 FROM plausibel k WHERE k.activity_id = x.id AND k.antwort = 'korrigiert' AND k.art IN ('tempo', 'strecke', 'dauer'))
                      GROUP BY l.activity_id) p ON p.activity_id = a.id
          LEFT JOIN aktivitaet_eigen w ON w.activity_id = a.id
-         WHERE a.sport_type = 'running' AND a.start_time >= ?1 AND a.start_time < ?2",
+         WHERE a.sport_type = 'running' AND a.fraglich = 0 AND a.start_time >= ?1 AND a.start_time < ?2",
     )?;
     let mut out = Vec::new();
     let mut rows = stmt.query([ab, bis])?;
@@ -231,7 +233,8 @@ fn ergo(conn: &Connection, s: &mut Sammler) -> Result<(), Error> {
          FROM activity a
          JOIN activity_source_link l ON l.activity_id = a.id AND l.source = 'concept2'
          JOIN raw_payload p ON p.source = l.source AND p.external_id = l.external_id
-         WHERE COALESCE(json_extract(p.payload, '$.type'), 'rower') = 'rower'
+         WHERE COALESCE(json_extract(p.payload, '$.type'), 'rower') = 'rower' AND a.fraglich = 0
+           AND NOT EXISTS (SELECT 1 FROM plausibel k WHERE k.activity_id = a.id AND k.antwort = 'korrigiert' AND k.art IN ('tempo', 'strecke', 'dauer'))
            AND COALESCE(json_extract(p.payload, '$.workout_type'), '') NOT LIKE '%Interval%'
            AND a.duration_s > 0 AND json_extract(p.payload, '$.distance') > 0",
     )?;
@@ -267,7 +270,7 @@ fn kraft(conn: &Connection, s: &mut Sammler) -> Result<(), Error> {
     let mut stmt = conn.prepare(
         "SELECT e.canonical_name, s.weight_kg, MAX(COALESCE(s.reps, 0)), a.id, a.start_time
          FROM strength_set s JOIN exercise e ON e.id = s.exercise_id JOIN activity a ON a.id = s.activity_id
-         WHERE s.weight_kg > 0 GROUP BY e.id, s.weight_kg, a.id
+         WHERE s.weight_kg > 0 AND s.fraglich = 0 GROUP BY e.id, s.weight_kg, a.id
          ORDER BY e.canonical_name, s.weight_kg DESC, 3 DESC, a.start_time",
     )?;
     let mut rows = stmt.query([])?;

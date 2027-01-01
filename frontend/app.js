@@ -418,7 +418,7 @@ async function ladeAktivitaeten(neu) {
   }
   const gefiltert = Object.values(f).some((v) => v && v !== 'datum');
   $('#filter').hidden = !geladen && !gefiltert;
-  if (!geladen) liste.append(gefiltert ? el('p', { className: 'karte' }, 'Dazu passt keine Aktivität. Ändere die Suche oder setze die Filter zurück.') : nochNichts('Hier findest du später alle deine Einheiten.'));
+  if (!geladen) liste.append(gefiltert ? el('p', { className: 'karte' }, f.wettkampf ? 'Dazu gibt es keinen Wettkampf. Sportpult übernimmt jede Aktivität, die du in Garmin Connect als Wettkampf oder Rennen gekennzeichnet hast. Du kannst auch hier eine Aktivität öffnen und bei „Deine Angaben“ den Haken „Das war ein Wettkampf“ setzen.' : 'Dazu passt keine Aktivität. Ändere die Suche oder setze die Filter zurück.') : nochNichts('Hier findest du später alle deine Einheiten.'));
   $('#btn-mehr').hidden = geladen >= r.total;
 }
 
@@ -513,8 +513,7 @@ async function ladeVerbindungen() {
   $('[data-verbinden=garmin]').textContent = verbindungen.garmin.connected ? 'Neu anmelden' : 'Mit Garmin verbinden';
   $('[data-verbinden=garmin]').classList.toggle('leise', verbindungen.garmin.connected);
   await ladeOriginale();
-  const letzte = await invoke('backup_last');
-  $('#sicherung-stand').textContent = letzte ? `Letzte Sicherung ${vor(letzte)}` : 'Noch keine Sicherung gespeichert';
+  await ladeSicherung();
 }
 
 async function ladeOriginale() {
@@ -564,19 +563,7 @@ function verdrahteVerbindungen() {
     });
   };
   $('#btn-ordner').onclick = (ev) => tue(ev.currentTarget, () => invoke('open_data_folder'));
-  $('#btn-sicherung').onclick = (ev) => tue(ev.currentTarget, async () => {
-    const r = await invoke('backup_create');
-    if (!r) return;
-    await ladeVerbindungen();
-    melde(`Sicherung gespeichert: ${r.path} (${groesse(r.bytes)})`);
-  });
-  $('#btn-zurueckspielen').onclick = (ev) => tue(ev.currentTarget, async () => {
-    const r = await invoke('backup_choose');
-    if (!r) return;
-    const inhalt = `Die Sicherung enthält ${zahl(r.activities)} Aktivitäten, ${zahl(r.goals)} Ziele und ${zahl(r.plans)} Planfassungen${r.newest ? `, zuletzt vom ${datum(r.newest)}` : ''}. Sie ersetzt alles, was jetzt ${nutzer.users.length > 1 ? `bei ${aktiverNutzer().name}` : 'in Sportpult'} steht. Vorher legt Sportpult eine Kopie des jetzigen Stands im Datenordner ab. Garmin und Concept2 bleiben verbunden.`;
-    if (!(await frage('Sicherung einspielen?', inhalt, 'Einspielen und neu starten'))) return;
-    await invoke('backup_restore');
-  });
+  verdrahteSicherung();
 }
 
 /// Rueckfrage vor einem Schritt, der sich nicht zuruecknehmen laesst.
@@ -689,6 +676,9 @@ window.addEventListener('DOMContentLoaded', async () => {
   $('#gesundheit-im-plan').onchange = (ev) => tue(ev.target, async () => {
     await invoke('health_plan_set', { on: ev.target.checked });
     melde(ev.target.checked ? 'Der nächste Auftrag enthält deine Mittelwerte.' : 'Der Auftrag enthält keine Gesundheitswerte.');
+  });
+  await listen('sicherung', () => {
+    if (aktuelleAnsicht() === 'verbindungen') tue(null, ladeSicherung);
   });
   await listen('originale', () => {
     if (aktuelleAnsicht() === 'verbindungen') tue(null, ladeOriginale);

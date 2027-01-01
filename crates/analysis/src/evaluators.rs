@@ -29,7 +29,7 @@ pub struct Verdict {
 
 /// Version der Texte und Regeln. Nach einer Erhoehung schreibt die App alle
 /// gespeicherten Bewertungen neu.
-pub const FASSUNG: i64 = 3;
+pub const FASSUNG: i64 = 4;
 
 /// Aktuelle Form: so weit zurueck reichen Vergleiche.
 pub const FORM_TAGE: i64 = 84;
@@ -48,6 +48,10 @@ pub const FIRST_CROSS: f64 = 2.0;
 pub const HART_ANTEIL_MAX: f64 = 0.30;
 /// Epley-Schaetzung nur bis 10 Wiederholungen [LeSuer 1997].
 pub const E1RM_MAX_WDH: i64 = 10;
+/// Wer eine Uebung meist mit mehr Wiederholungen macht, haette sonst keinen
+/// Verlauf. Bis 20 ist die Schaetzung deutlich ungenauer, folgt der Maximalkraft
+/// aber noch eng [Reynolds 2006]. Sie dient dann nur dem Vergleich mit sich selbst.
+pub const GROB_MAX_WDH: i64 = 20;
 /// Ab diesem Abstand zum besten Satz der letzten zwoelf Wochen gilt eine
 /// Uebung als leichter bzw. auf dem aktuellen Stand (eigene Festlegung).
 const LEICHTER: f64 = 0.90;
@@ -460,11 +464,23 @@ pub(crate) fn median(w: &[f64]) -> Option<f64> {
 /// Bester Satz: (geschaetzte Maximalkraft, Gewicht, Wiederholungen).
 pub(crate) type Bestsatz = (f64, f64, i64);
 
-pub(crate) fn bester_satz<'x>(saetze: impl Iterator<Item = (Option<f64>, Option<i64>)> + 'x) -> Option<Bestsatz> {
+/// Bis zu wie vielen Wiederholungen Saetze einer Uebung in den Vergleich kommen:
+/// 20, wenn mindestens die Haelfte der Saetze mit Gewicht ueber zehn liegt.
+pub(crate) fn wdh_grenze(saetze: impl Iterator<Item = (Option<f64>, Option<i64>)>) -> i64 {
+    let (mut viele, mut alle) = (0, 0);
+    for (_, wdh) in saetze.filter(|s| s.0.unwrap_or(0.0) > 0.0 && s.1.unwrap_or(0) > 0) {
+        alle += 1;
+        viele += (wdh > Some(E1RM_MAX_WDH)) as usize;
+    }
+    if viele * 2 >= alle && viele > 0 { GROB_MAX_WDH } else { E1RM_MAX_WDH }
+}
+
+pub(crate) fn bester_satz<'x>(saetze: impl Iterator<Item = (Option<f64>, Option<i64>)> + 'x, grenze: i64) -> Option<Bestsatz> {
     saetze
         .filter_map(|(kg, wdh)| {
             let (kg, wdh) = (kg?, wdh?);
-            Some((e1rm_epley(kg, wdh)?, kg, wdh))
+            let grob = (kg > 0.0 && wdh > E1RM_MAX_WDH && wdh <= grenze).then(|| kg * (1.0 + wdh as f64 / 30.0));
+            Some((e1rm_epley(kg, wdh).or(grob)?, kg, wdh))
         })
         .fold(None, |best: Option<Bestsatz>, x| if best.map_or(true, |b| x.0 > b.0) { Some(x) } else { best })
 }
@@ -477,8 +493,9 @@ fn evaluate_strength(ctx: &Ctx, b: &mut Bewertung) -> Result<Teil, Error> {
     let a = ctx.a;
     let conn = ctx.conn;
     type Satz = (Option<i64>, Option<String>, Option<i64>, Option<f64>);
+    // Fragliche Saetze zaehlen erst, wenn der Nutzer sie bestaetigt hat.
     let mut stmt = conn.prepare(
-        "SELECT s.exercise_id, e.canonical_name, s.reps, s.weight_kg
+        "SELECT s.exercise_id, e.canonical_name, s.reps, CASE WHEN s.fraglich THEN NULL ELSE s.weight_kg END
          FROM strength_set s LEFT JOIN exercise e ON e.id = s.exercise_id
          WHERE s.activity_id = ?1 ORDER BY s.set_number, s.id",
     )?;
@@ -500,7 +517,7 @@ fn evaluate_strength(ctx: &Ctx, b: &mut Bewertung) -> Result<Teil, Error> {
     // Fruehere Saetze einer Uebung mit Alter in Tagen, hoechstens ein Jahr
     let mut alt_stmt = conn.prepare(
         "SELECT s.reps, s.weight_kg, julianday(?3) - julianday(ac.start_time) FROM strength_set s JOIN activity ac ON ac.id = s.activity_id
-         WHERE s.exercise_id = ?1 AND s.activity_id != ?2 AND ac.start_time < ?3 AND ac.start_time >= ?4",
+         WHERE s.exercise_id = ?1 AND s.fraglich = 0 AND s.activity_id != ?2 AND ac.start_time < ?3 AND ac.start_time >= ?4",
     )?;
     let (mut auf_stand, mut neu, mut ex_json) = (Vec::new(), Vec::new(), Vec::new());
     for (id, name) in &uebungen {
@@ -508,9 +525,10 @@ fn evaluate_strength(ctx: &Ctx, b: &mut Bewertung) -> Result<Teil, Error> {
         let alt: Vec<(Option<i64>, Option<f64>, f64)> = alt_stmt
             .query_map(params![id, a.id, a.start_time, ctx.von(BEST_TAGE)], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
             .collect::<Result<_, _>>()?;
-        let heute = bester_satz(eigene.iter().map(|s| (s.3, s.2)));
-        let jahr = bester_satz(alt.iter().map(|s| (s.1, s.0)));
-        let form = bester_satz(alt.iter().filter(|s| s.2 <= FORM_TAGE as f64).map(|s| (s.1, s.0)));
+        let grenze = wdh_grenze(eigene.iter().map(|s| (s.3, s.2)).chain(alt.iter().map(|s| (s.1, s.0))));
+        let heute = bester_satz(eigene.iter().map(|s| (s.3, s.2)), grenze);
+        let jahr = bester_satz(alt.iter().map(|s| (s.1, s.0)), grenze);
+        let form = bester_satz(alt.iter().filter(|s| s.2 <= FORM_TAGE as f64).map(|s| (s.1, s.0)), grenze);
         match (heute, form, jahr) {
             (Some(h), _, Some(j)) if h.0 > j.0 + 0.05 => b.gut(
                 Bezug::Allgemein,
@@ -519,7 +537,7 @@ fn evaluate_strength(ctx: &Ctx, b: &mut Bewertung) -> Result<Teil, Error> {
                 Some("LeSuer 1997"),
             ),
             (Some(h), Some(f), _) if h.0 < f.0 * LEICHTER => b.hinweis(format!(
-                "{name}: Heute warst du leichter unterwegs als zuletzt, dein stärkster Satz war {} nach {} in den letzten zwölf Wochen. Als leichter Tag ist das völlig in Ordnung.",
+                "{name}: Diesmal warst du leichter unterwegs als zuletzt, dein stärkster Satz war {} nach {} in den letzten zwölf Wochen. Als leichter Tag ist das völlig in Ordnung.",
                 satz_text(&h),
                 satz_text(&f)
             )),

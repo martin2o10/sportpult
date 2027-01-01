@@ -112,7 +112,22 @@ speichern JSON als Text.
   erst am Ende des Setups. Vor `app.restart()` immer `neustart_vorbereiten` aufrufen. Unter Linux gibt es kein Symbol.
 - **Papier:** `pdf.rs` schreibt PDF ohne Bibliothek, `blatt.rs` setzt die Seiten, `zettel.rs` liest die Antwort der KI zum Foto.
   Die Nummer auf dem Blatt ist die id in `planned_workouts`.
-- **Wetter:** Open-Meteo, nur mit eingetragenem Ort. Uebertragen werden Ortsname und auf 0,1 Grad gerundete Koordinaten.
+- **Wetter:** Open-Meteo, nur mit eingetragenem Ort. Uebertragen werden auf 0,1 Grad gerundete Koordinaten. Den Ort sucht orte.rs
+  ohne Internet in einer Liste von GeoNames (werkzeuge/plz.py), weil Open-Meteo viele Postleitzahlen nicht kennt. Nur bei
+  "Anderes Land" geht der Ortsname an Open-Meteo.
+
+## Nachfragen, Korrekturen und automatische Sicherung
+
+- **Korrekturen in Garmin:** Der Listeneintrag enthaelt alles ausser den Kraftsaetzen und wird bei jedem Abgleich verglichen
+  (taeglich 30 Tage, woechentlich und per Knopf zehn Jahre). Saetze prueft die Engine bis 90 Tage immer, im ersten Jahr
+  hoechstens einmal taeglich, danach monatlich (`kraft_faellig` in `crates/sync/src/engine.rs`). "Neu von Garmin laden" holt
+  eine Aktivitaet sofort und laesst `sync_state` stehen.
+- **Nachfragen:** `crates/analysis/src/plausibel.rs` laeuft nach jedem Abgleich. Auffaelliges steht in `plausibel` und setzt
+  `fraglich` am Satz oder an der Aktivitaet. Jede Abfrage fuer Bestleistungen oder Vergleiche muss `fraglich = 0` verlangen.
+  Korrekturen ueberleben den Abgleich, bis die Quelle selbst einen anderen Wert liefert.
+- **Sicherung:** `automatik.rs` laeuft mit dem Zeitplaner. Jede neue Tabelle gehoert in eine der Listen in `sicherung.rs`, ein Test
+  prueft das. Eine Teilsicherung ersetzt beim Einspielen nur ihre Tabellen und heisst innen `sportpult-teil.db`, damit
+  fruehere Versionen sie nicht fuer vollstaendig halten.
 
 ## Secret-Handling
 

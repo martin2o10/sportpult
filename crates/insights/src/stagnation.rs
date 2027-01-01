@@ -91,7 +91,7 @@ pub fn detect_stagnation(
     let mut stmt = conn.prepare(
         "SELECT substr(performed_at, 1, 10) AS tag, MAX(weight_kg) AS best
          FROM strength_set
-         WHERE exercise_id = ?1 AND weight_kg IS NOT NULL
+         WHERE exercise_id = ?1 AND weight_kg IS NOT NULL AND fraglich = 0
            AND performed_at >= ?2 AND performed_at < ?3
          GROUP BY tag
          ORDER BY tag",

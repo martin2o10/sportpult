@@ -58,13 +58,16 @@ pub fn speichern(conn: &Connection, id: i64, e: &Eigen) -> Result<(), ZielFehler
         return Err(ZielFehler::Eingabe("Bitte die offizielle Zeit prüfen".into()));
     }
     let notiz = e.notiz.as_deref().map(str::trim).filter(|n| !n.is_empty());
+    // Nur was er geaendert oder ergaenzt hat, gilt gegenueber Garmin als gesagt.
+    let gesagt = (laden(conn, id)?.wettkampf != e.wettkampf || e.wettkampf && (e.offiziell_m.is_some() || e.offiziell_s.is_some() || e.goal_id.is_some())).then_some(e.wettkampf);
     conn.execute(
-        "INSERT INTO aktivitaet_eigen (activity_id, gefuehl, anstrengung, notiz, wettkampf, offiziell_m, offiziell_s, goal_id, empfinden)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+        "INSERT INTO aktivitaet_eigen (activity_id, gefuehl, anstrengung, notiz, wettkampf, offiziell_m, offiziell_s, goal_id, empfinden, wettkampf_eigen)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
          ON CONFLICT(activity_id) DO UPDATE SET gefuehl = excluded.gefuehl, anstrengung = excluded.anstrengung, notiz = excluded.notiz,
            wettkampf = excluded.wettkampf, offiziell_m = excluded.offiziell_m, offiziell_s = excluded.offiziell_s, goal_id = excluded.goal_id, empfinden = excluded.empfinden,
+           wettkampf_eigen = COALESCE(excluded.wettkampf_eigen, wettkampf_eigen),
            updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')",
-        params![id, e.gefuehl, e.anstrengung, notiz, e.wettkampf, e.offiziell_m.filter(|_| e.wettkampf), e.offiziell_s.filter(|_| e.wettkampf), e.goal_id.filter(|_| e.wettkampf), e.empfinden],
+        params![id, e.gefuehl, e.anstrengung, notiz, e.wettkampf, e.offiziell_m.filter(|_| e.wettkampf), e.offiziell_s.filter(|_| e.wettkampf), e.goal_id.filter(|_| e.wettkampf), e.empfinden, gesagt],
     )?;
     Ok(())
 }
