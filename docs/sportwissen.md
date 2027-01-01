@@ -86,6 +86,20 @@ Bewusst noch nicht bewertet, weil der Planbezug fehlt: ob eine Einheit locker, l
 | Je Phase ein Bereich fuer Wiederholungen: schwere Saetze mit wenigen Wiederholungen fuer Maximalkraft; Muskelaufbau gelingt ueber einen breiten Bereich, 8 bis 12 sind praktisch. Dass viele Wiederholungen gezielt die Kraftausdauer verbessern, ist nur schwach belegt | [Schoenfeld 2021] |
 | Schweres Krafttraining und Spruenge verbessern die Laufoekonomie wenig bis moderat, mittlere Gewichte ohne grosse Anstrengung nicht nachweisbar | [Llanos-Lagos 2024] |
 
+## Pause und Hitze, Schwachstellen, spontane Einheiten (Stand 2027-01-01)
+
+| Regel | Quelle |
+|---|---|
+| Nach mindestens zehn Tagen ohne Training werden die Einheiten der ersten Woche kuerzer und ruhig, ab 14 Tagen auch die der zweiten. Ausdauer laesst bei weniger als vier Wochen Pause schon nach, Kraft haelt laenger | [Mujika 2000]; die Anteile (70 %, ab 14 Tagen 50 % und 70 %) sind eine eigene Festlegung, in Anlehnung an die stufenweise Rueckkehr in [CSCCa 2019] |
+| Hinweis bei Hitze ab 25 Grad gefuehlter Temperatur am Tag, dazu die kuehlste Stunde zwischen 6 und 21 Uhr. Ab 20 Grad zur kuehlsten Stunde nach Gefuehl statt nach Tempo laufen, ab 30 Grad verlegen | Beste Marathonzeiten bei 10 bis 17,5 Grad Lufttemperatur [Mantzios 2022]. Die drei Schwellen sind eigene Festlegungen |
+| "Mindestens so viele Sekunden mehr pro Kilometer": 0,3 % je Grad ueber 15, auf 5 Sekunden aufgerundet | Eigene Festlegung. [Mantzios 2022] fand etwa 0,2 % je Grad, gemessen an der WBGT; langsamere Laeufer verlieren mehr [Ely 2007] |
+| Krafttraining mit mindestens zwei Beinuebungen nicht am Tag vor dem langen Lauf (laengster Lauf der Woche ab 75 Minuten) | Ueberwiegend Konvention. Studien zeigen gemischte Folgen fuer das Laufen am naechsten Tag [Kraft vor Laufen 2022] |
+| Uebung der Woche: zwei von drei staerken Huefte, Waden oder Rumpf | Angeleitetes Training fuer Huefte und Rumpf senkte bei 325 Laufanfaengern die Zahl der Verletzungen [Huefte und Rumpf 2024]. Fuer erfahrene Laeufer ist das damit nicht gezeigt |
+| Schwachstellen: nur Angaben des Nutzers und sein Verlauf, keine Ursachen und keine Diagnose. Bei Schmerzen immer der Rat, sie anschauen zu lassen | Eigene Festlegung |
+| "Ich habe jetzt Zeit": muede bedeutet ruhig, hart nur ohne harten Tag davor und danach | Konvention, siehe oben |
+
+Die Uebungen (crates/plan/daten/uebungen.json) sind selbst beschriebene, allgemein bekannte Uebungen, keine Therapie.
+
 ## Regeln der Seite "Analyse", der Tipps und der Wettkampfstrecke (Stand 2026-12-30)
 
 | Regel | Quelle |
@@ -115,6 +129,12 @@ Fehlen Daten, gibt es keine Aussage. Die Begriffe in der App (frontend/lexikon.j
 Garmins eigene Werte (Body Battery, Stress, Trainingsbereitschaft) stehen unveraendert daneben und fliessen nicht in die Tagesform ein. Keine Diagnosen.
 
 ## Quellen
+- [Mantzios 2022] https://pmc.ncbi.nlm.nih.gov/articles/PMC8677617
+- [Ely 2007] https://experts.umn.edu/en/publications/impact-of-weather-on-marathon-running-performance/
+- [Mujika 2000] https://pubmed.ncbi.nlm.nih.gov/10966148/
+- [CSCCa 2019] https://dxpprod.nsca.com/contentassets/202023e9d6c440dab582d9d87c0f3729/cscca_and_nsca_joint_consensus_guidelines_for.1.pdf
+- [Kraft vor Laufen 2022] https://pmc.ncbi.nlm.nih.gov/articles/PMC9385928
+- [Huefte und Rumpf 2024] https://pubmed.ncbi.nlm.nih.gov/38724071/
 - [Buchheit 2014] https://pmc.ncbi.nlm.nih.gov/articles/PMC3936188/
 - [Dueking 2021] https://pubmed.ncbi.nlm.nih.gov/34489178/
 - [Watson 2015] https://pmc.ncbi.nlm.nih.gov/articles/PMC4434546/

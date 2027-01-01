@@ -17,7 +17,7 @@ async function ladeHinweise() {
   $('#hinweis-karte').replaceChildren(
     ...HINWEISE.map(([k, t]) => schalter(e[k], t, (b) => { e[k] = b.checked; sichern(b); })),
     el('div', { className: 'zeile links' }, el('label', { htmlFor: 'hinweis-zeit' }, 'Uhrzeit'), zeit, planKnopf('Ausprobieren', () => invoke('notify_test'), 'leise')),
-    el('details', {}, el('summary', {}, 'Im Hintergrund laufen lassen'),
+    el('details', { open: !!$('#hinweis-karte details')?.open }, el('summary', {}, 'Im Hintergrund laufen lassen'),
       schalter(e.hintergrund, 'Beim Schließen neben der Uhr weiterlaufen', (b) => { e.hintergrund = b.checked; sichern(b); }),
       schalter(autostart, 'Beim Anmelden in Windows unauffällig mitstarten', (b) => tue(b, () => invoke('notify_autostart', { on: b.checked })).then(ladeHinweise)),
       el('p', { className: 'hinweis' }, 'Hinweise kommen nur, solange Sportpult läuft. Ganz beenden kannst du es mit der rechten Maustaste auf dem Symbol neben der Uhr.')));

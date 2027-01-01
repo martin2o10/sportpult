@@ -207,3 +207,8 @@ Dieses Protokoll ist die zentrale Uebergabe-Stelle fuer alle KI-Sessions, die an
 - Karte "Trainingsabschnitt": was gerade dran ist und was danach kommt. Neue Felder "ausdauer" und "kraft" je Phase im Format der KI.
 - Eigenes Training zaehlt voll. paaren() ordnet jetzt innerhalb der ganzen Woche zu, ruhige Ausdauer auch ueber Sportarten hinweg. Was offen bleibt, bekommt einen Vorschlag (crates/plan/src/woche.rs); nichts aendert sich ohne Klick.
 - "Tage frei wählen" (Trainingsprofil.freie_tage): Einheiten gelten fuer die Woche, das Datum ist nur ein Platzhalter. Im Kalender stehen offene Einheiten ueber der Woche, erledigte an ihrem Tag.
+
+### 2027-01-01, 15:00 UTC (Claude Code)
+- Einfachere Bedienung und zehn neue Funktionen (Martins Auftrag vom 01.01.2027), Branch feature/einfacher, Version 0.10.0,
+  Migration 0015: vier Bereiche im Menue, Uebungen tauschen, Plan erst als Vorschlag, Rueckgaengig, Schwachstellen, Uebung der
+  Woche, "Ich habe jetzt Zeit", Urlaub und Hitze, Benachrichtigungen, PDF und ausgefuellte Blaetter, Jahresrueckblick.

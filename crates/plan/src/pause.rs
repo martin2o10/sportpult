@@ -32,7 +32,9 @@ fn trainingstage(conn: &Connection, heute: NaiveDate) -> Result<Vec<NaiveDate>, 
 }
 
 fn offene(conn: &Connection, von: NaiveDate, bis: NaiveDate, heute: NaiveDate) -> Result<Vec<kalender::Eintrag>, PlanFehler> {
-    Ok(kalender::zeitraum_am(conn, von, bis, heute)?.0.into_iter().filter(|e| e.status == "planned").collect())
+    // Mit Rand, weil eine Einheit auch an einem anderen Tag der Woche erledigt sein kann.
+    let (g, _) = kalender::zeitraum_am(conn, von - Duration::days(6), bis + Duration::days(6), heute)?;
+    Ok(g.into_iter().filter(|e| e.status == "planned" && (von..=bis).contains(&e.datum)).collect())
 }
 
 /// Liegt gerade eine lange Pause hinter dem Nutzer, und kommt noch Training?

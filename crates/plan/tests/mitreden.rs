@@ -191,6 +191,12 @@ fn urlaub_laesst_einheiten_ausfallen() {
     let t = pause::urlaub(&conn, d("2026-06-14"), d("2026-06-27"), heute()).unwrap();
     assert!(t.starts_with("Eine Einheit fällt aus.") && t.contains("1 kürzeren"), "{t}");
     assert!(pause::urlaub(&conn, d("2026-06-14"), d("2026-06-13"), heute()).is_err());
+
+    // Am Montag schon gelaufen: der Lauf vom Mittwoch ist erledigt und faellt nicht aus.
+    let conn = leer();
+    lauf(&conn, "2026-06-10", 50.0);
+    gemacht(&conn, "2026-06-08", "running");
+    assert!(pause::urlaub(&conn, heute(), d("2026-06-13"), heute()).unwrap().starts_with("In dieser Zeit war nichts geplant."));
 }
 
 #[test]

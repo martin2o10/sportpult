@@ -9,7 +9,7 @@ Es gibt kein Konto, keine Cloud und keine Werbung.
 *Sportpult is a free, local-first desktop app for your training data (Garmin, Concept2). The app and its
 documentation are in German for now.*
 
-![Übersicht mit erfundenen Beispieldaten](docs/bilder/uebersicht.png)
+![Die Seite Heute mit erfundenen Beispieldaten](docs/bilder/uebersicht.png)
 
 > **Früher Stand.** Sportpult entsteht gerade und wird bisher vor allem von einer Person unter Windows genutzt.
 > Rechne mit Fehlern und verlass dich nicht auf Sportpult als einzige Kopie deiner Daten.
@@ -20,12 +20,17 @@ documentation are in German for now.*
   Verläufen, Zwischenzeiten und Pulszonen
 - **Bewertung** nach jeder Einheit in ganzen Sätzen, bezogen auf dein Ziel. Die Regeln und ihre Quellen stehen
   offen in [docs/sportwissen.md](docs/sportwissen.md)
-- **Mein Plan und Kalender**: Trainingsplan nach deiner Zeit, deinen Einschränkungen und deiner Ausrüstung,
-  mit Feedback anpassbar
+- **Plan**: Trainingsplan nach deiner Zeit, deinen Einschränkungen und deiner Ausrüstung. Jede Übung lässt sich
+  tauschen, jeder neue Plan kommt erst als Vorschlag, und jede Änderung lässt sich zurücknehmen
+- **Auf Papier**: die nächsten vier Wochen als PDF mit Platz für Notizen. Ein Foto des ausgefüllten Blatts kommt mit
+  Hilfe der KI zurück in die App
+- **Übung der Woche**: jede Woche eine neue Kraftübung, passend zu deinen Geräten
+- **„Ich habe jetzt Zeit“**: eine passende Einheit für 15 bis 90 Minuten
+- **Erinnerungen** unter Windows, höchstens eine am Tag
 - **Auch ohne Uhr**: Trainings selbst eintragen, geplante Einheiten abhaken und sagen, ob es leicht, passend oder zu
   hart war, dazu ein Wochenziel
 - **Gesundheit**: Schlaf, Ruhepuls und weitere Werte von der Uhr, dazu eine offen erklärte Tagesform
-- **Bestleistungen**, **Bilder zum Teilen** und eine **Datensicherung** per Knopf
+- **Bestleistungen**, **Jahresrückblick**, **Bilder zum Teilen** und eine **Datensicherung** per Knopf
 
 | Kalender | Aktivität |
 |---|---|
@@ -36,7 +41,7 @@ Alle Bilder zeigen erfundene Daten.
 ## Installieren (Windows)
 
 **Fertige App:** Unter [Releases](https://github.com/martin2o10/sportpult/releases/latest) die Datei mit der Endung
-`-setup.exe` laden und öffnen. Neue Versionen holst du danach in der App unter **Einstellungen**, „Version und Updates“.
+`-setup.exe` laden und öffnen. Neue Versionen holst du danach in der App unter **Ich**, **Einstellungen**, „Version und Updates“.
 
 Der Installer hat kein Windows-Zertifikat, deshalb warnt Windows: „Weitere Informationen“, dann „Trotzdem ausführen“.
 
@@ -44,10 +49,10 @@ Der Installer hat kein Windows-Zertifikat, deshalb warnt Windows: „Weitere Inf
 
 ## Loslegen
 
-1. Unter **Einstellungen** Garmin oder Concept2 verbinden, eins von beiden genügt. Ohne Uhr wählst du beim ersten Start
+1. Unter **Ich**, **Einstellungen** Garmin oder Concept2 verbinden, eins von beiden genügt. Ohne Uhr wählst du beim ersten Start
    „Ich trainiere ohne Uhr“ und trägst deine Trainings selbst ein.
-2. Unter **Mein Plan** Ziel, Zeit pro Woche, Einschränkungen und Ausrüstung eintragen.
-3. Plan erstellen lassen: Sportpult schreibt den Auftrag, du kopierst ihn zu claude.ai und die Antwort zurück.
+2. Unter **Ich**, **Ziel und Zeit** dein Ziel, Zeit pro Woche, Einschränkungen und Ausrüstung eintragen.
+3. Unter **Plan** den Plan erstellen lassen: Sportpult schreibt den Auftrag, du kopierst ihn zu claude.ai und die Antwort zurück.
    Mit einem eigenen API-Key von Anthropic geht es direkt in der App. Ohne KI trägst du deinen Plan selbst ein.
 
 ## Wichtig zu Garmin
@@ -74,7 +79,10 @@ Die Verbindung zu Concept2 läuft über deren offizielle Schnittstelle.
 - **An die KI** (Claude von Anthropic) geht nur dann etwas, wenn du einen Plan erstellst oder den Auftrag selbst
   kopierst: Ziele, Profil mit deinen Einschränkungen, Wochenumfänge, die letzten Einheiten
   mit Puls, Gewichten und deinen Angaben dazu (Gefühl, Notizen), Plan und Feedback.
-  Gesundheitswerte wie Schlaf oder Ruhepuls sind nur dabei, wenn du sie freigibst. Ohne KI funktioniert alles andere genauso.
+  Gesundheitswerte wie Schlaf oder Ruhepuls und deine Schwachstellen sind nur dabei, wenn du sie freigibst. Ein Foto deines
+  Trainingsblatts geht nur auf deinen Klick an die KI. Ohne KI funktioniert alles andere genauso.
+- **An den Wetterdienst Open-Meteo** gehen dein Ort und seine ungefähre Lage, aber nur, wenn du einen Ort einträgst.
+  Wetterdaten von [Open-Meteo.com](https://open-meteo.com), Lizenz CC BY 4.0.
 
 Sportpult stellt keine Diagnosen und ersetzt keinen ärztlichen Rat.
 
