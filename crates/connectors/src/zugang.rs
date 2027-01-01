@@ -8,7 +8,7 @@ use sportpult_sync::Connector;
 use crate::garmin::GarminTokens;
 
 const UNVOLLSTAENDIG: &str =
-    "Die Garmin-Anmeldung ist nicht vollständig gespeichert. Bitte unter „Einstellungen“ neu bei Garmin anmelden.";
+    "Die Garmin-Anmeldung ist nicht vollständig gespeichert. Bitte unter „Ich“, „Einstellungen“ neu bei Garmin anmelden.";
 
 /// Liest einen gespeicherten Zugang. None heisst "nicht gesetzt", ein Fehler
 /// heisst "nicht lesbar"; beides darf in der Oberflaeche nicht gleich aussehen.

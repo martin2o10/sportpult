@@ -254,6 +254,7 @@ section > .zeile {
 }
 
 #meldung p {
+  flex: 1;
   margin: 0;
 }
 

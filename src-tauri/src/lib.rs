@@ -12,10 +12,14 @@ use sportpult_connectors::zugang;
 use tauri::{AppHandle, Emitter, Manager};
 
 mod ansichten;
+mod benachrichtigung;
 mod benutzer;
+mod blaetter;
 mod gesundheit;
+mod mitreden;
 mod scheduler;
 mod sicherung;
+mod wetter;
 
 /// Gemeinsamer App-State: eine Datenbankverbindung, serialisiert ueber Mutex.
 struct AppState {
@@ -718,6 +722,7 @@ fn user_rename(app: AppHandle, id: u32, name: String) -> Result<(), String> {
 #[tauri::command]
 fn user_switch(app: AppHandle, id: u32) -> Result<(), String> {
     benutzer::waehlen(&basis_ordner(&app)?, id)?;
+    benachrichtigung::neustart_vorbereiten(&app);
     app.restart()
 }
 
@@ -859,6 +864,7 @@ async fn backup_choose(app: AppHandle) -> Result<Option<serde_json::Value>, Stri
 #[tauri::command]
 fn backup_restore(app: AppHandle) -> Result<(), String> {
     sicherung::freigeben(&daten_ordner(&app)?)?;
+    benachrichtigung::neustart_vorbereiten(&app);
     app.restart()
 }
 
@@ -1140,10 +1146,10 @@ fn plan_request_cancel(app: AppHandle) -> Result<(), String> {
 
 type Ergebnis = sportpult_plan::ablauf::Ergebnis;
 
-/// Prueft die eingefuegte Antwort und traegt sie in den Kalender ein.
+/// Prueft die eingefuegte Antwort und legt sie als Vorschlag hin.
 #[tauri::command]
 fn plan_answer(app: AppHandle, content: String, partial: bool) -> Result<Ergebnis, String> {
-    sportpult_plan::ablauf::antwort(&*state_conn(&app)?, &content, "eingefuegt", partial, heute()).map_err(|e| e.to_string())
+    sportpult_plan::ablauf::vorschlagen(&*state_conn(&app)?, &content, "eingefuegt", partial, heute()).map_err(|e| e.to_string())
 }
 
 /// Ein fertiger Plan von anderswo.
@@ -1179,8 +1185,8 @@ async fn plan_generate(app: AppHandle, kind: sportpult_plan::feedback::Art) -> R
             return Err(e.to_string());
         }
     };
-    let r = sportpult_plan::ablauf::antwort(&conn, &plan, "claude", false, heute()).map_err(|e| e.to_string())?;
-    let text = (!r.gespeichert).then_some(plan);
+    let r = sportpult_plan::ablauf::vorschlagen(&conn, &plan, "claude", false, heute()).map_err(|e| e.to_string())?;
+    let text = (!r.vorschlag).then_some(plan);
     Ok((r, text))
 }
 
@@ -1327,7 +1333,13 @@ fn goal_delete(app: AppHandle, id: i64) -> Result<(), String> {
 }
 
 pub fn run() {
-    tauri::Builder::default()
+    let bau = tauri::Builder::default();
+    // Ein zweiter Start holt das vorhandene Fenster nach vorn. Muss zuerst kommen.
+    #[cfg(windows)]
+    let bau = bau.plugin(tauri_plugin_single_instance::init(|app, _, _| benachrichtigung::fenster_zeigen(app)));
+    bau.plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec![benachrichtigung::IM_HINTERGRUND])))
+        .on_window_event(benachrichtigung::fenster_ereignis)
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -1358,6 +1370,7 @@ pub fn run() {
                 originale_aktiv: AtomicBool::new(false),
                 gesundheit_aktiv: AtomicBool::new(false),
             });
+            benachrichtigung::einrichten(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -1422,6 +1435,47 @@ pub fn run() {
             gesundheit::health_today,
             gesundheit::health_plan_set,
             goal_delete,
+            mitreden::undo_mark,
+            mitreden::undo,
+            mitreden::exercise_options,
+            mitreden::exercise_change,
+            mitreden::exercise_dislike,
+            mitreden::exercise_allow,
+            mitreden::exercise_wishes,
+            mitreden::exercise_wish_remove,
+            mitreden::exercises_list,
+            mitreden::exercise_week,
+            mitreden::exercise_focus,
+            mitreden::exercise_plan,
+            mitreden::exercise_video,
+            mitreden::proposal_change,
+            mitreden::proposal_accept,
+            mitreden::proposal_discard,
+            mitreden::pause_done,
+            mitreden::holiday_set,
+            mitreden::now_options,
+            mitreden::now_take,
+            mitreden::weak_list,
+            mitreden::weak_save,
+            mitreden::weak_delete,
+            mitreden::weak_end,
+            mitreden::weak_question,
+            mitreden::weak_answer,
+            mitreden::weak_plan_set,
+            wetter::weather_get,
+            wetter::weather_search,
+            wetter::weather_set,
+            benachrichtigung::notify_get,
+            benachrichtigung::notify_set,
+            benachrichtigung::notify_autostart,
+            benachrichtigung::notify_test,
+            blaetter::plan_pdf,
+            blaetter::sheet_prompt,
+            blaetter::sheet_read,
+            blaetter::sheet_photo,
+            blaetter::sheet_save,
+            blaetter::sheet_undo,
+            blaetter::years_overview,
             ansichten::activity_detail,
             ansichten::activity_own_save,
             ansichten::activity_manual_get,

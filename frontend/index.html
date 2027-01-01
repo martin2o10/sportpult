@@ -9,49 +9,48 @@
     <link rel="stylesheet" href="styles.css" />
     <link rel="stylesheet" href="plan.css" />
     <link rel="stylesheet" href="stand.css" />
+    <link rel="stylesheet" href="figuren.css" />
+    <link rel="stylesheet" href="mitreden.css" />
   </head>
   <body>
     <a class="sprung" href="#inhalt">Zum Inhalt springen</a>
     <nav class="leiste" aria-label="Bereiche">
       <p class="marke"><span role="img" aria-label="Sportpult"></span></p>
       <button id="btn-benutzer" class="nutzerknopf"></button>
-      <a href="#uebersicht" data-symbol="uebersicht">Übersicht</a>
-      <a href="#plan" data-symbol="plan">Mein Plan</a>
-      <a href="#kalender" data-symbol="kalender">Kalender</a>
-      <a href="#aktivitaeten" data-symbol="aktivitaeten">Aktivitäten</a>
-      <a href="#analyse" data-symbol="analyse">Analyse</a>
-      <a href="#gesundheit" data-symbol="gesundheit" class="mit-uhr">Gesundheit</a>
-      <a href="#bestleistungen" data-symbol="bestleistungen">Bestleistungen</a>
-      <a href="#teilen" data-symbol="teilen" class="absatz">Bilder teilen</a>
-      <a href="#lexikon" data-symbol="lexikon">Begriffe</a>
-      <a href="#verbindungen" data-symbol="einstellungen">Einstellungen</a>
+      <a href="#uebersicht" data-symbol="uebersicht">Heute</a>
+      <a href="#plan" data-symbol="plan">Plan</a>
+      <a href="#aktivitaeten" data-symbol="analyse">Training</a>
+      <a href="#ziele" data-symbol="benutzer">Ich</a>
       <div class="abgleich">
         <button id="btn-abgleich">Neue Daten holen</button>
         <p id="abgleich-text" role="status" aria-live="polite"></p>
-        <button id="btn-design" class="leise"></button>
         <button id="btn-version" class="version"></button>
       </div>
     </nav>
 
     <main id="inhalt" tabindex="-1">
-      <div id="meldung" role="status" hidden><p id="meldung-text"></p><button type="button" id="meldung-zu" class="leise">Schließen</button></div>
+      <div id="meldung" role="status" hidden><p id="meldung-text"></p><button type="button" id="meldung-zurueck" class="leise" hidden>Rückgängig</button><button type="button" id="meldung-zu" class="leise">Schließen</button></div>
+      <nav id="reiter" aria-label="Seiten in diesem Bereich" hidden></nav>
 
       <section id="uebersicht" aria-labelledby="h-uebersicht">
-        <h1 id="h-uebersicht" class="nur-vorlesen">Übersicht</h1>
+        <h1 id="h-uebersicht" class="nur-vorlesen">Heute</h1>
         <div id="start-schritte" class="karte" hidden></div>
         <div id="offener-schritt" class="karte banner" hidden></div>
         <div class="uebersicht-raster" id="uebersicht-raster">
           <div>
             <div class="karte" id="heute"></div>
+            <div class="karte" id="wetter-heute" hidden></div>
+            <div class="karte" id="schwach-frage" hidden></div>
             <details class="karte klapp" id="naechste" data-klapp open><summary><h2>Als Nächstes</h2></summary><div id="naechste-liste"></div></details>
+            <div class="karte" id="wochen-uebung" hidden></div>
           </div>
           <div>
+            <div class="karte" id="tagesform" hidden></div>
             <div class="kennzahlen">
               <div class="karte kennzahl"><h2>Bis zum Ziel</h2><div id="countdown"></div></div>
               <div class="karte kennzahl"><h2>Diese Woche</h2><div id="diese-woche"></div></div>
             </div>
-            <div class="karte" id="tagesform" hidden></div>
-            <details class="karte klapp" id="tendenz" data-klapp open><summary><h2>Deine Leistung zurzeit</h2></summary><div id="tendenz-inhalt"></div></details>
+            <details class="karte klapp" id="tendenz" data-klapp><summary><h2>Deine Leistung zurzeit</h2><span class="kurztext" id="tendenz-kurz"></span></summary><div id="tendenz-inhalt"></div></details>
           </div>
         </div>
         <div id="letzte"></div>
@@ -127,6 +126,40 @@
         <p class="hinweis">Die Uhr misst am Handgelenk und kann sich irren. Sportpult stellt keine Diagnosen und ersetzt keinen ärztlichen Rat. Fühlst du dich krank oder machen dir Werte Sorgen, geh zu einer Ärztin oder einem Arzt.</p>
       </section>
 
+      <section id="uebungen" aria-labelledby="h-ueb" hidden>
+        <h1 id="h-ueb">Übungen</h1>
+        <div class="karte" id="uebung-woche"></div>
+        <div class="karte">
+          <h2>Dein Fokus</h2>
+          <p>Wähle, was du trainieren möchtest. Die Übung der Woche und die Liste richten sich danach.</p>
+          <div class="fokus-wahl">
+            <label>Muskelgruppe <select id="fokus-bereich"></select></label>
+            <label>Ausrüstung <select id="fokus-geraet"></select></label>
+          </div>
+          <p class="hinweis" id="fokus-satz"></p>
+        </div>
+        <div class="karte">
+          <h2 id="uebung-liste-titel">Alle Kraftübungen</h2>
+          <label class="schalter" id="uebung-alle-zeile"><input id="uebung-alle" type="checkbox" /> Auch Übungen zeigen, für die mir ein Gerät fehlt</label>
+          <div id="uebung-liste"></div>
+        </div>
+        <div class="karte" id="uebung-wuensche" hidden></div>
+        <p class="hinweis">Welche Geräte du hast, steht unter <a href="#ziele/rahmen">„Ich“, „Ziel und Zeit“</a>. Wenn eine Übung weh tut, lass sie weg.</p>
+      </section>
+
+      <section id="schwachstellen" aria-labelledby="h-schwach" hidden>
+        <h1 id="h-schwach">Schwachstellen</h1>
+        <p id="schwach-satz"></p>
+        <p><button id="btn-schwach-neu">Schwachstelle eintragen</button></p>
+        <div id="schwach-liste"></div>
+        <div id="schwach-plan" class="karte" hidden>
+          <h2>Im Trainingsplan berücksichtigen</h2>
+          <label class="schalter"><input id="schwach-im-plan" type="checkbox" /> Der KI beim Planen von meinen Schwachstellen erzählen</label>
+          <p class="hinweis">Deine Angaben bleiben auf diesem PC. Nur wenn du das einschaltest, stehen sie im Auftrag an die KI. Der Plan nimmt dann Rücksicht und sagt bei jeder passenden Einheit, warum.</p>
+        </div>
+        <p class="hinweis">Sportpult stellt keine Diagnosen und ersetzt keinen ärztlichen Rat.</p>
+      </section>
+
       <section id="lexikon" aria-labelledby="h-lex" hidden>
         <h1 id="h-lex">Begriffe einfach erklärt</h1>
         <div id="lexikon-liste"></div>
@@ -136,6 +169,11 @@
         <h1 id="h-pb">Bestleistungen</h1>
         <p class="hinweis" id="pb-hinweis">Dein Maßstab sind die letzten zwölf Monate. Ältere Rekorde stehen daneben, mit ihrem Alter.</p>
         <div id="pb"></div>
+      </section>
+
+      <section id="rueckblick" aria-labelledby="h-rueck" hidden>
+        <h1 id="h-rueck">Jahresrückblick</h1>
+        <div id="rueckblick-inhalt"></div>
       </section>
 
       <section id="teilen" aria-labelledby="h-teilen" hidden>
@@ -198,17 +236,22 @@
         <div id="plan-schritt" hidden></div>
         <details class="karte klapp" id="plan-geaendert" hidden></details>
         <details class="karte klapp" id="plan-weg" data-klapp hidden></details>
-        <section class="karte" id="plan-abschnitt" aria-label="Dein Trainingsabschnitt" hidden></section>
+        <section class="karte" id="plan-rat" aria-label="Vorschlag für deine Woche" hidden></section>
         <section class="karte" id="plan-woche" aria-label="Rest der Woche" hidden></section>
         <section id="plan-kalender" aria-labelledby="h-wochen" hidden>
           <div class="zeile">
             <h2 id="h-wochen">Diese und nächste Woche</h2>
             <label class="schalter"><input type="checkbox" id="plan-frei" /> Tage frei wählen</label>
-            <a href="#kalender">Ganzen Kalender öffnen</a>
+            <button type="button" id="btn-urlaub" class="leise">Urlaub oder Pause</button>
           </div>
           <p id="plan-frei-hinweis" class="hinweis" hidden>Du entscheidest, an welchem Tag du was machst. Was du trainierst, hakt Sportpult bei der passenden Einheit ab.</p>
           <div id="plan-gitter" class="rollen gitterplatz" tabindex="0" role="group" aria-label="Diese und nächste Woche"></div>
+          <div class="zeile links papier">
+            <button type="button" id="btn-pdf" class="leise">Plan drucken (PDF)</button>
+            <button type="button" id="btn-blatt" class="leise">Ausgefülltes Blatt einlesen</button>
+          </div>
         </section>
+        <section class="karte" id="plan-abschnitt" aria-label="Dein Trainingsabschnitt" hidden></section>
         <details class="karte klapp" id="feedback" data-klapp hidden>
           <summary><h2>Feedback</h2><span class="kurztext" id="feedback-kurz"></span></summary>
           <p class="hinweis">Schreib, was nicht passt oder anders sein soll. Sportpult speichert es mit Uhrzeit. Oben auf der Seite steht dann, wie es in den Plan kommt.</p>
@@ -273,8 +316,7 @@
       </section>
 
       <section id="ziele" aria-labelledby="h-ziele" hidden>
-        <p class="zurueck"><a href="#plan">‹ Mein Plan</a></p>
-        <h1 id="h-ziele">Ziel und Rahmen</h1>
+        <h1 id="h-ziele">Ziel und Zeit</h1>
         <p class="vorspann">Aus diesen Angaben entsteht dein Plan. Außerdem richtet Sportpult seine Bewertungen und die Analyse danach aus.</p>
         <div class="karte">
           <h2>Deine Ziele</h2>
@@ -368,7 +410,7 @@
           </div>
           <button type="button" class="leise" data-trennen="concept2">Trennen</button>
         </form>
-        <h2 class="jahr">Mein Plan</h2>
+        <h2 class="jahr">Trainingsplan</h2>
         <form class="karte" id="v-claude">
           <h2>KI für Trainingspläne (freiwillig)</h2>
           <p class="stand"></p>
@@ -381,6 +423,17 @@
           <button type="button" class="leise" data-trennen="claude">Entfernen</button>
         </form>
         <h2 class="jahr">Die App</h2>
+        <div class="karte">
+          <h2>Benachrichtigungen</h2>
+          <p>Sportpult meldet sich höchstens einmal am Tag und nie nach 21 Uhr.</p>
+          <div id="hinweis-karte"></div>
+        </div>
+        <div class="karte">
+          <h2>Wetter (freiwillig)</h2>
+          <p>Wird es heiß, sagt dir Sportpult, wann es am kühlsten ist und wie viel langsamer du laufen solltest.</p>
+          <div id="wetter-karte"></div>
+          <p class="hinweis">Für die Vorhersage gehen nur der Ort und seine ungefähre Lage an den Wetterdienst Open-Meteo, keine Trainings. Wetterdaten von Open-Meteo.com, Lizenz CC BY 4.0.</p>
+        </div>
         <div class="karte">
           <h2>Benutzer</h2>
           <p class="hinweis">Jeder Benutzer hat eigene Trainings, Gesundheitswerte, Ziele, Pläne und Anmeldungen. Es gibt kein Passwort: Wer diesen PC benutzt, kann zu jedem Benutzer wechseln.</p>
@@ -423,6 +476,54 @@
       </section>
     </main>
     <dialog id="einheit-dialog" class="weit" aria-labelledby="einheit-titel"><div id="einheit-inhalt"></div></dialog>
+    <dialog id="jetzt-dialog" aria-labelledby="jetzt-titel">
+      <h2 id="jetzt-titel">Ich habe jetzt Zeit</h2>
+      <fieldset class="wahl">
+        <legend>Wie lange?</legend>
+        <label><input type="radio" name="jetzt-zeit" value="15" /> 15 min</label>
+        <label><input type="radio" name="jetzt-zeit" value="30" checked /> 30 min</label>
+        <label><input type="radio" name="jetzt-zeit" value="45" /> 45 min</label>
+        <label><input type="radio" name="jetzt-zeit" value="60" /> 60 min</label>
+        <label><input type="radio" name="jetzt-zeit" value="90" /> 90 min</label>
+      </fieldset>
+      <fieldset class="wahl">
+        <legend>Wie fühlst du dich?</legend>
+        <label><input type="radio" name="jetzt-lust" value="muede" /> Müde</label>
+        <label><input type="radio" name="jetzt-lust" value="normal" checked /> Normal</label>
+        <label><input type="radio" name="jetzt-lust" value="fit" /> Fit</label>
+      </fieldset>
+      <div id="jetzt-vorschlag" aria-live="polite"></div>
+      <div class="zeile links"><button type="button" class="text" data-schliessen>Schließen</button></div>
+    </dialog>
+    <dialog id="blatt-dialog" class="weit" aria-labelledby="blatt-titel">
+      <h2 id="blatt-titel">Ausgefülltes Blatt einlesen</h2>
+      <div id="blatt-inhalt"></div>
+      <div class="zeile links"><button type="button" class="text" data-schliessen>Schließen</button></div>
+    </dialog>
+    <dialog id="urlaub-dialog" aria-labelledby="urlaub-titel">
+      <form id="urlaub-form" class="formular">
+        <h2 id="urlaub-titel" class="breit">Urlaub oder Pause</h2>
+        <p class="breit">In dieser Zeit fallen deine Einheiten aus. Ab zehn Tagen Pause werden die ersten Einheiten danach kürzer und ruhiger.</p>
+        <label for="u-von">Erster Tag</label><input id="u-von" type="date" required />
+        <label for="u-bis">Letzter Tag</label><input id="u-bis" type="date" required />
+        <div class="zeile links breit"><button type="submit">Eintragen</button><button type="button" class="leise" data-schliessen>Abbrechen</button></div>
+      </form>
+    </dialog>
+    <dialog id="schwach-dialog" aria-labelledby="schwach-titel">
+      <form id="schwach-form">
+        <h2 id="schwach-titel"></h2>
+        <label for="s-stelle">Wo?</label>
+        <input id="s-stelle" list="s-stellen" required maxlength="60" placeholder="z. B. Schulter rechts" />
+        <datalist id="s-stellen"></datalist>
+        <fieldset class="wahl" id="s-art"><legend>Was spürst du?</legend></fieldset>
+        <fieldset class="wahl" id="s-staerke"><legend>Wie stark?</legend></fieldset>
+        <fieldset class="wahl" id="s-sport"><legend>Bei welchem Sport? Ohne Auswahl gilt es für alle.</legend></fieldset>
+        <fieldset class="wahl" id="s-wann"><legend>Wann? (freiwillig)</legend></fieldset>
+        <label for="s-notiz">Notiz (freiwillig)</label>
+        <textarea id="s-notiz" rows="2" maxlength="500"></textarea>
+        <div class="zeile links"><button type="submit">Speichern</button><button type="button" class="leise" data-schliessen>Abbrechen</button></div>
+      </form>
+    </dialog>
     <dialog id="eigen-dialog" class="weit" aria-labelledby="eigen-titel">
       <form id="eigen-form">
         <h2 id="eigen-titel">Eigenen Plan einfügen</h2>
@@ -500,6 +601,7 @@
     <script src="symbole.js"></script>
     <script src="lexikon.js"></script>
     <script src="diagramme.js"></script>
+    <script src="figuren.js"></script>
     <script src="szenen.js"></script>
     <script src="teilen.js"></script>
     <script src="aktivitaet.js"></script>
@@ -511,6 +613,14 @@
     <script src="ziele.js"></script>
     <script src="uebersicht.js"></script>
     <script src="eintragen.js"></script>
+    <script src="mitreden.js"></script>
+    <script src="uebungen.js"></script>
+    <script src="jetzt.js"></script>
+    <script src="schwachstellen.js"></script>
+    <script src="wetter.js"></script>
+    <script src="hinweise.js"></script>
+    <script src="blaetter.js"></script>
+    <script src="rueckblick.js"></script>
     <script src="benutzer.js"></script>
     <script src="app.js"></script>
   </body>

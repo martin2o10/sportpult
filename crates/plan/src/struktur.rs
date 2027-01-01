@@ -96,6 +96,8 @@ pub struct Uebung {
     /// So viele Wiederholungen waeren am Satzende noch moeglich
     pub reserve: Option<f64>,
     pub pause_s: Option<f64>,
+    /// Gewicht in kg, falls es feststeht
+    pub gewicht_kg: Option<f64>,
     pub hinweis: String,
 }
 
@@ -349,6 +351,7 @@ fn einheit(v: &Value, heute: NaiveDate) -> Result<Option<Einheit>, String> {
             // 0 in Reserve ist eine gueltige Angabe
             reserve: u["reserve"].as_f64().filter(|r| (0.0..=10.0).contains(r)).or_else(|| zahl(u, "reserve")),
             pause_s: zahl(u, "pause_s"),
+            gewicht_kg: zahl(u, "gewicht_kg"),
             hinweis: text(u, "hinweis"),
         })
         .filter(|u| !u.name.is_empty())
@@ -416,7 +419,7 @@ pub fn umfang(dauer_min: Option<f64>, strecke_km: Option<f64>) -> String {
 }
 
 impl Abschnitt {
-    fn zeile(&self) -> String {
+    pub fn zeile(&self) -> String {
         let mut t = format!("{}: ", self.teil);
         if let Some(n) = self.mal {
             t += &format!("{n} mal ");
@@ -445,6 +448,9 @@ impl Uebung {
             if self.wiederholungen.chars().all(|c| !c.is_alphabetic()) {
                 t += " Wiederholungen";
             }
+        }
+        if let Some(g) = self.gewicht_kg {
+            t += &format!(", {} kg", komma(g));
         }
         if let Some(r) = self.reserve {
             t += &format!(", {} Wiederholungen in Reserve", komma(r));

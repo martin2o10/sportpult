@@ -73,21 +73,29 @@ function verstaendlich(fehler) {
   const name = QUELLEN[quelle[1]] || quelle[1];
   const status = Number(quelle[2].match(/HTTP (\d{3})/)?.[1]);
   if (quelle[2].includes('Transportfehler')) return `${name} ist gerade nicht erreichbar. Prüfe deine Internetverbindung und versuche es noch einmal.`;
-  if (status === 401 || status === 403) return quelle[1] === 'concept2' ? 'Concept2 hat den Token nicht angenommen. Kopiere ihn noch einmal vollständig aus dem Logbook oder erzeuge dort einen neuen.' : `${name} hat den Zugang abgelehnt. Melde dich unter „Einstellungen“ neu an.`;
+  if (status === 401 || status === 403) return quelle[1] === 'concept2' ? 'Concept2 hat den Token nicht angenommen. Kopiere ihn noch einmal vollständig aus dem Logbook oder erzeuge dort einen neuen.' : `${name} hat den Zugang abgelehnt. Melde dich unter „Ich“, „Einstellungen“ neu an.`;
   if (status === 429) return `${name} lässt gerade keine weiteren Abfragen zu. Versuche es in einer Stunde noch einmal.`;
   if (status >= 500) return `Bei ${name} gibt es gerade eine Störung. Versuche es später noch einmal.`;
   return `${name}: ${quelle[2]}`;
 }
 
 let meldungTimer;
-function melde(text, fehler = false) {
-  const m = $('#meldung');
+/// Eigener Rueckweg der letzten Meldung, sonst gilt "undo".
+let meldungZurueck = null;
+/// `zurueck`: die Aenderung laesst sich mit einem Klick zuruecknehmen, true fuer
+/// "undo" oder eine eigene Funktion.
+function melde(text, fehler = false, zurueck = false) {
+  const m = $('#meldung'), dialog = document.querySelector('dialog[open]');
+  // Hinter einem offenen Dialog waere die Meldung nicht zu sehen.
+  if (dialog && m.parentElement !== dialog) dialog.prepend(m);
+  $('#meldung-zurueck').hidden = !zurueck;
+  meldungZurueck = typeof zurueck === 'function' ? zurueck : null;
   m.setAttribute('role', fehler ? 'alert' : 'status');
   m.classList.toggle('fehler', fehler);
   $('#meldung-text').textContent = text;
   m.hidden = false;
   clearTimeout(meldungTimer);
-  if (!fehler) meldungTimer = setTimeout(() => (m.hidden = true), 6000);
+  if (!fehler) meldungTimer = setTimeout(() => (m.hidden = true), zurueck ? 15000 : 6000);
 }
 
 /// Fuehrt eine Aktion aus, sperrt solange den Knopf und zeigt Fehler an.
@@ -128,8 +136,11 @@ const ansichten = {
   analyse: ladeAnalyse,
   gesundheit: ladeGesundheit,
   lexikon: ladeLexikon,
+  uebungen: ladeUebungen,
+  schwachstellen: ladeSchwachstellen,
   aktivitaeten: () => ladeAktivitaeten(true),
   bestleistungen: ladeBestleistungen,
+  rueckblick: ladeRueckblick,
   teilen: ladeTeilen,
   plan: ladePlan,
   kalender: ladeKalender,
@@ -145,6 +156,30 @@ function aktuelleAnsicht() {
 /// Zahl hinter dem Schraegstrich, z. B. 12 in #aktivitaet/12.
 const parameter = () => Number(location.hash.split('/')[1]) || 0;
 
+/// Die vier Bereiche im Menue und ihre Seiten. Die erste oeffnet der Menuepunkt.
+/// `uhr`: Seite braucht Messwerte und fehlt beim Training ohne Uhr.
+const BEREICHE = [
+  { seiten: [['uebersicht', 'Heute']] },
+  { seiten: [['plan', 'Mein Plan'], ['kalender', 'Kalender']] },
+  { seiten: [['aktivitaeten', 'Alle Trainings'], ['analyse', 'Analyse'], ['bestleistungen', 'Bestleistungen'], ['rueckblick', 'Jahresrückblick'], ['uebungen', 'Übungen'], ['teilen', 'Bilder teilen']] },
+  { seiten: [['ziele', 'Ziel und Zeit'], ['schwachstellen', 'Schwachstellen'], ['gesundheit', 'Gesundheit', 'uhr'], ['lexikon', 'Begriffe'], ['verbindungen', 'Einstellungen']] },
+];
+const bereichVon = (name) => BEREICHE.find((b) => b.seiten.some(([s]) => s === name)) || BEREICHE[0];
+
+/// Seiten, in denen beim Training ohne Uhr noch nichts steht.
+const leereSeiten = new Set();
+
+/// Reiter oben auf der Seite, `name` ist die offene Seite.
+function zeigeReiter(name) {
+  const { seiten } = bereichVon(name), box = $('#reiter');
+  box.hidden = seiten.length < 2;
+  box.replaceChildren(...seiten.filter(([s]) => !leereSeiten.has(s)).map(([s, text, uhr]) => {
+    const a = el('a', { href: '#' + s, className: uhr ? 'mit-uhr' : '' }, text);
+    if (s === name) a.setAttribute('aria-current', 'page');
+    return a;
+  }));
+}
+
 let vorigeAnsicht = null;
 const rollorte = {};
 
@@ -156,7 +191,9 @@ async function zeigeAnsicht() {
   if (vorigeAnsicht === 'ziele' && name !== 'ziele') await tue(null, verlasseZiele);
   vorigeAnsicht = name;
   for (const s of document.querySelectorAll('main > section')) s.hidden = s.id !== name;
-  const menue = { aktivitaet: 'aktivitaeten', ziele: 'plan' }[name] || name;
+  const seite = name === 'aktivitaet' ? 'aktivitaeten' : name;
+  const menue = bereichVon(seite).seiten[0][0];
+  zeigeReiter(seite);
   for (const a of document.querySelectorAll('.leiste > a')) {
     if (a.hash === '#' + menue) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
@@ -457,6 +494,8 @@ async function ladeBestleistungen() {
 
 async function ladeVerbindungen() {
   await ladeStand();
+  tue(null, ladeHinweise);
+  tue(null, ladeWetterKarte);
   for (const [q, v] of Object.entries(verbindungen)) {
     const karte = $('#v-' + q);
     if (!karte) continue;
@@ -608,19 +647,19 @@ window.addEventListener('DOMContentLoaded', async () => {
   for (const b of document.querySelectorAll('[data-schliessen]')) b.onclick = () => b.closest('dialog').close();
   verdrahteKalender();
   verdrahteEintragen();
+  verdrahteMitreden();
+  verdrahteUebungen();
+  verdrahteJetzt();
+  verdrahteSchwachstellen();
+  verdrahteBlaetter();
   verdrahteKlapp();
   tue(null, verdrahteVersion);
   const designKnopf = () => {
-    $('#btn-design').textContent = istHell() ? 'Dunkles Design' : 'Helles Design';
     document.querySelector(`[name=design][value=${istHell() ? 'hell' : 'dunkel'}]`).checked = true;
   };
   for (const r of document.querySelectorAll('[name=design]')) r.onchange = () => { setzeDesign(r.value === 'hell'); designKnopf(); };
   $('#meldung-zu').onclick = () => ($('#meldung').hidden = true);
   designKnopf();
-  $('#btn-design').onclick = () => {
-    setzeDesign(!istHell());
-    designKnopf();
-  };
   window.addEventListener('hashchange', zeigeAnsicht);
 
   const { listen } = window.__TAURI__.event;

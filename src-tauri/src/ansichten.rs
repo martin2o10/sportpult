@@ -286,5 +286,6 @@ pub async fn update_install(app: AppHandle) -> Result<(), String> {
         .download_and_install(|_, _| {}, || {})
         .await
         .map_err(|_| "Das Update ließ sich nicht installieren. Deine Daten sind unverändert".to_string())?;
+    crate::benachrichtigung::neustart_vorbereiten(&app);
     app.restart();
 }

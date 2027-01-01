@@ -35,11 +35,7 @@ async function ladeZiele() {
     };
     const status = (text, s) => knopf(text, async () => { await invoke('goal_set_status', { id: z.id, status: s }); await rahmenGeaendert(); await ladeZiele(); });
     const loeschen = knopf('Löschen', async () => {
-      if (!(await frage(`„${z.title}“ löschen?`, 'Das Ziel verschwindet samt seiner Wettkampfstrecke. Deine Aktivitäten und dein Plan bleiben.', 'Ziel löschen'))) return;
-      await invoke('goal_delete', { id: z.id });
-      const plan = aktiv && (await rahmenGeaendert());
-      await ladeZiele();
-      melde('Ziel gelöscht.' + (plan ? PLAN_NACHZIEHEN : ''));
+      await aendere(async () => { await invoke('goal_delete', { id: z.id }); return aktiv && rahmenGeaendert(); }, (plan) => 'Ziel gelöscht.' + (plan ? PLAN_NACHZIEHEN : ''), ladeZiele);
     });
     const strecke = el('div', {});
     box.append(el('div', { className: `ziel ${aktiv ? '' : 'ruht'}` },
@@ -81,7 +77,7 @@ async function zeigeStrecke(z, box) {
 }
 
 const zahlAus = (id) => ($(id).value === '' ? null : Number($(id).value));
-const PLAN_NACHZIEHEN = ' Damit dein Plan dazu passt, steht unter „Mein Plan“ der nächste Schritt.';
+const PLAN_NACHZIEHEN = ' Damit dein Plan dazu passt, steht unter „Plan“ der nächste Schritt.';
 
 /// Sekunden je Kilometer, die in der Sportart ueberhaupt vorkommen.
 const MOEGLICH = { running: [150, 900], cycling: [55, 400], rowing: [160, 480], swimming: [600, 3600], sup: [240, 1200], hiking: [400, 2400] };

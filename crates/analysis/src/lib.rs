@@ -17,6 +17,7 @@ pub mod gesundheit;
 pub mod liste;
 pub mod prognose;
 pub mod renntag;
+pub mod rueckblick;
 pub mod teilen;
 pub mod text;
 pub mod tipps;

@@ -9,7 +9,7 @@ use sportpult_core::sportart::bezeichnung;
 use crate::feedback::{self, Art, Feedback, Offen};
 use crate::kalender::{self, Eintrag};
 use crate::struktur::{self, Einheit};
-use crate::{fassungen, profil, wochen, PlanFehler};
+use crate::{fassungen, mitreden, profil, schwachstellen, wochen, PlanFehler};
 
 /// So viele Wochen stehen als genaue Einheiten im Plan, fernere nur als Phase.
 pub const GENAUE_WOCHEN: i64 = 4;
@@ -79,7 +79,7 @@ Die App Sportpult liest deine Antwort und trägt sie in einen Kalender ein. Antw
       "dauer_min": 50,
       "intensitaet": "mittel",
       "uebungen": [
-        {"name": "Kniebeuge mit Langhantel", "saetze": 3, "wiederholungen": "8", "reserve": 2, "pause_s": 120, "hinweis": "Gewicht so wählen, dass zwei Wiederholungen übrig bleiben."}
+        {"name": "Kniebeuge mit Langhantel", "saetze": 3, "wiederholungen": "8", "gewicht_kg": 60, "reserve": 2, "pause_s": 120, "hinweis": "Gewicht so wählen, dass zwei Wiederholungen übrig bleiben."}
       ],
       "warum": "Ein Satz."
     }
@@ -93,6 +93,7 @@ Regeln für das Format:
 - sportart ist Laufen, Radfahren, Rudern, Krafttraining, Yoga, SUP, Schwimmen, Wandern oder Gehen. intensitaet ist locker, mittel oder hart.
 - Ausdauereinheiten haben einen „aufbau“, Krafteinheiten „uebungen“, jeweils vollständig und ohne Verweis auf andere Tage. Läufe haben wenn möglich strecke_km.
 - „mal“ und „pause_min“ nur bei Wiederholungen. „reserve“ heißt: So viele Wiederholungen wären am Ende des Satzes noch möglich.
+- „gewicht_kg“ ist das Gewicht, mit dem der Nutzer beginnen soll. Gib es nur an, wenn „AKTUELLE FORM“ es hergibt, sonst lass es weg.
 - Jede Phase sagt in „schwerpunkt“, „ausdauer“ und „kraft“ in je einem kurzen Satz, worum es geht, bei der Kraft mit Sätzen und Wiederholungen.
 - Der Titel sagt ohne weitere Erklärung, was gemacht wird, zum Beispiel „Krafttraining: Beine und Rumpf“ oder „Ruhiger langer Lauf“. Keine Kürzel wie „Kraft A“, „Kraft B“ oder „Einheit 2“. Höchstens 40 Zeichen, ohne Dauer und Wochentag. Keine Anführungszeichen innerhalb von Texten."#;
 
@@ -446,6 +447,16 @@ pub fn bauen(conn: &Connection, heute: NaiveDate, art: Art) -> Result<Auftrag, P
         t += &format!("- {name}: {}\n", if wert.is_empty() { "nicht angegeben" } else { wert });
     }
 
+    let wuensche = mitreden::wuensche(conn)?;
+    let nicht: Vec<&str> = wuensche.iter().filter(|w| w.gesperrt).map(|w| w.name.as_str()).collect();
+    if !nicht.is_empty() {
+        t += &format!("- Mag der Nutzer nicht, niemals einplanen, auch nicht unter anderem Namen: {}\n", nicht.join(", "));
+    }
+    for w in wuensche.iter().filter(|w| !w.gesperrt && (w.saetze.is_some() || w.wiederholungen.is_some() || w.gewicht_kg.is_some())) {
+        let werte = [w.saetze.map(|s| format!("{s} Sätze")), w.wiederholungen.as_ref().map(|r| format!("{r} Wiederholungen")), w.gewicht_kg.map(|k| format!("{k} kg"))];
+        t += &format!("- Vom Nutzer festgelegt für „{}“: {}\n", w.name, werte.into_iter().flatten().collect::<Vec<_>>().join(", "));
+    }
+
     if profil::ohne_uhr(conn)? {
         t += "- Aufzeichnung: keine. Der Nutzer trainiert ohne Uhr und Pulsmesser und trägt danach selbst ein, was er gemacht hat. Plane nach Dauer. Beschreibe die Anstrengung über das Sprechen und das Körpergefühl. Gib keine Vorgaben zu Puls, Tempo oder Strecke und lass „strecke_km“ weg.\n";
     }
@@ -453,6 +464,7 @@ pub fn bauen(conn: &Connection, heute: NaiveDate, art: Art) -> Result<Auftrag, P
     t.push('\n');
     t += &daten(conn, heute)?;
     t += &sportpult_analysis::gesundheit::fuer_plan(conn, heute)?.unwrap_or_default();
+    t += &schwachstellen::fuer_plan(conn)?;
     t += &geplant_und_gemacht(conn, heute)?;
     t += &aktueller_plan(conn, heute)?;
 

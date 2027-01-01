@@ -169,7 +169,7 @@ fn ausdauer(conn: &Connection, jetzt: DateTime<Utc>, hfmax: Option<f64>, out: &m
         out.push(Aussage {
             thema: "Ausdauer",
             ton: "neutral",
-            text: "Für die Ausdauer fehlt deine maximale Herzfrequenz. Trag sie unter „Mein Plan“ ein, oder warte, bis zehn Einheiten mit Puls da sind.".into(),
+            text: "Für die Ausdauer fehlt deine maximale Herzfrequenz. Trag sie unter „Ich“, „Ziel und Zeit“ ein, oder warte, bis zehn Einheiten mit Puls da sind.".into(),
             begriffe: &["hfmax"],
             quelle: None,
         });

@@ -30,6 +30,7 @@ const expected = [
   'secret_store', 'source_priority', 'merge_review', 'app_meta', 'activity_analysis', 'training_plan_text', 'plan_feedback', 'original_file',
   'datei_auswertung', 'original_fehler', 'aktivitaet_eigen', 'ziel_strecke',
   'gesundheit_tag', 'gesundheit_verlauf', 'gesundheit_abruf',
+  'uebung_wunsch', 'schwachstelle', 'schwachstelle_eintrag',
 ];
 const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((r) => r.name);
 const missing = expected.filter((t) => !tables.includes(t));

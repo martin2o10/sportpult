@@ -1,0 +1,254 @@
+/* Reiter, Uebungen aendern, Vorschlag, Schwachstellen und "Ich habe jetzt Zeit" */
+#reiter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin: 0 0 1.25rem;
+  border-bottom: 1px solid var(--linie);
+}
+
+#reiter[hidden] {
+  display: none;
+}
+
+#reiter a {
+  padding: 0.5rem 0.9rem;
+  margin-bottom: -1px;
+  border-bottom: 3px solid transparent;
+  color: var(--leise);
+  text-decoration: none;
+}
+
+#reiter a:hover {
+  color: var(--tinte);
+}
+
+#reiter a[aria-current] {
+  border-bottom-color: var(--akzent-rand);
+  color: var(--tinte);
+  font-weight: 650;
+}
+
+dialog > #meldung {
+  top: 0;
+}
+
+.uebungen {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.uebungen > li {
+  padding: 0.7rem 0;
+  border-bottom: 1px solid var(--linie);
+}
+
+.uebungen > li > .zeile {
+  flex-wrap: nowrap;
+}
+
+.uebungen small {
+  display: block;
+  color: var(--leise);
+}
+
+.uebung-auf {
+  padding: 0.75rem 0 0.25rem;
+}
+
+.uebung-werte {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.6rem 0.75rem;
+}
+
+.uebung-werte label {
+  display: grid;
+  gap: 0.2rem;
+  color: var(--leise);
+  font-size: 0.92rem;
+}
+
+.uebung-werte label:first-child,
+.uebung-werte .zeile {
+  grid-column: 1 / -1;
+}
+
+.uebung-werte input {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.anleitung {
+  margin-bottom: 0.75rem;
+}
+
+.anleitung-schritte {
+  padding-left: 1.3rem;
+}
+
+.tausch {
+  margin: 0.6rem 0;
+}
+
+.vorschlagwoche {
+  margin: 0.6rem 0;
+  padding: 0.6rem 0.9rem;
+  border: 1px solid var(--linie);
+  border-radius: 8px;
+}
+
+#uebung-liste h3 {
+  margin: 1.25rem 0 0.25rem;
+}
+
+.uebung {
+  border-bottom: 1px solid var(--linie);
+}
+
+.uebung > summary {
+  padding: 0.6rem 0;
+}
+
+.uebung[open] {
+  padding-bottom: 1rem;
+}
+
+.wunschliste {
+  margin: 0.4rem 0 1rem;
+  padding: 0;
+  list-style: none;
+}
+
+.wunschliste li {
+  padding: 0.4rem 0;
+}
+
+.schwachverlauf {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 2.2rem;
+  margin: 0.5rem 0;
+}
+
+.schwachverlauf i {
+  width: 0.7rem;
+  height: 12%;
+  border-radius: 2px;
+  background: var(--gut);
+}
+
+.schwachverlauf .w1 { height: 40%; background: var(--zone2); }
+.schwachverlauf .w2 { height: 70%; background: var(--zone4); }
+.schwachverlauf .w3 { height: 100%; background: var(--zone5); }
+
+.ruht {
+  opacity: 0.75;
+}
+
+#jetzt-vorschlag {
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--linie);
+}
+
+#wochen-uebung .uebungsbild {
+  max-width: 22rem;
+}
+
+@media (max-width: 480px) {
+  .uebung-werte {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Der Reiter nennt die Seite schon, die Ueberschrift bleibt fuer Vorleser. */
+#reiter:not([hidden]) ~ section h1 {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+#reiter:not([hidden]) ~ section > .seitenkopf {
+  justify-content: flex-end;
+}
+
+.wetterrat {
+  display: flex;
+  gap: 0.5rem;
+  align-items: flex-start;
+}
+
+.papier {
+  margin-top: 0.75rem;
+}
+
+#hinweis-karte .schalter {
+  display: block;
+  margin: 0.35rem 0;
+}
+
+#hinweis-karte > .zeile {
+  margin: 0.75rem 0;
+}
+
+.funde {
+  padding: 0;
+  list-style: none;
+}
+
+.funde > li {
+  padding: 0.75rem 0;
+  border-bottom: 1px solid var(--linie);
+}
+
+.funde .minuten input {
+  width: 6rem;
+}
+
+.jahreswahl {
+  margin-bottom: 1rem;
+}
+
+.jahreswahl [aria-pressed='true'] {
+  border-color: var(--akzent-rand);
+  color: var(--tinte);
+  font-weight: 650;
+}
+
+.jahressatz > h2 {
+  font-size: clamp(1.35rem, 2.6vw, 1.9rem);
+}
+
+.besonderheiten {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+  gap: 0.75rem;
+  margin: 1rem 0;
+}
+
+.besonderes {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  margin: 0;
+  color: var(--tinte);
+  text-decoration: none;
+}
+
+.besonderes b {
+  display: block;
+  font-size: 1.25rem;
+}
+
+.besonderes small {
+  color: var(--leise);
+}
+
+.fokus-wahl { display: flex; flex-wrap: wrap; gap: 1rem; }
+.fokus-wahl label { flex: 1 1 14rem; }
+.fokus-wahl select { width: 100%; }

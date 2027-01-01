@@ -2,7 +2,7 @@
 //! Antwort und traegt sie ein. Alles, was die Oberflaeche dafuer braucht.
 
 use chrono::{Duration, Local, NaiveDate};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sportpult_core::rusqlite::Connection;
 
@@ -11,11 +11,13 @@ use crate::feedback::{self, Art, Offen};
 use crate::kalender::{self, Aenderung};
 use crate::struktur::{self, Einheit, Plan};
 use crate::wochen::montag;
-use crate::{fassungen, klartext, profil, pruefen, woche, PlanFehler};
+use crate::{beine, fassungen, klartext, mitreden, pause, profil, pruefen, woche, PlanFehler};
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 pub struct Ergebnis {
     pub gespeichert: bool,
+    /// Liegt zur Ansicht bereit und gilt noch nicht.
+    pub vorschlag: bool,
     pub id: Option<i64>,
     /// Einheiten, die im Kalender stehen oder stehen koennten.
     pub einheiten: usize,
@@ -44,9 +46,19 @@ fn abgelehnt(fehler: Vec<String>, einheiten: usize) -> Ergebnis {
 /// mit `trotzdem`: dann gilt, was lesbar ist.
 pub fn antwort(conn: &Connection, text: &str, origin: &str, trotzdem: bool, heute: NaiveDate) -> Result<Ergebnis, PlanFehler> {
     let offen = feedback::offen(conn)?.unwrap_or_default();
+    let (plan, brauchbar) = match gepruefte(text, trotzdem, &offen, heute) {
+        Ok(p) => p,
+        Err(e) => return Ok(*e),
+    };
+    let id = ablegen(conn, text, origin, plan, &offen, heute)?;
+    Ok(Ergebnis { gespeichert: true, id: Some(id), einheiten: brauchbar, ..Default::default() })
+}
+
+/// Liest und prueft die Antwort. `Err` ist das Ergebnis mit den Fehlern.
+fn gepruefte(text: &str, trotzdem: bool, offen: &Offen, heute: NaiveDate) -> Result<(Plan, usize), Box<Ergebnis>> {
     let gelesen = match struktur::lesen(text, heute, !offen.wochen.is_empty()) {
         Ok(g) => g,
-        Err(e) => return Ok(abgelehnt(vec![e], 0)),
+        Err(e) => return Err(Box::new(abgelehnt(vec![e], 0))),
     };
     let gilt = |e: &&Einheit| e.datum >= heute && (offen.wochen.is_empty() || offen.wochen.contains(&montag(e.datum)));
     let brauchbar = gelesen.plan.einheiten.iter().filter(gilt).count();
@@ -56,13 +68,86 @@ pub fn antwort(conn: &Connection, text: &str, origin: &str, trotzdem: bool, heut
         } else {
             "Die Antwort enthält keine Einheit für die Woche, um die es ging."
         };
-        return Ok(abgelehnt(vec![grund.into()], 0));
+        return Err(Box::new(abgelehnt(vec![grund.into()], 0)));
     }
     if !gelesen.fehler.is_empty() && !trotzdem {
-        return Ok(abgelehnt(gelesen.fehler, brauchbar));
+        return Err(Box::new(abgelehnt(gelesen.fehler, brauchbar)));
     }
-    let id = ablegen(conn, text, origin, gelesen.plan, &offen, heute)?;
-    Ok(Ergebnis { gespeichert: true, id: Some(id), einheiten: brauchbar, ..Default::default() })
+    Ok((gelesen.plan, brauchbar))
+}
+
+// --- Vorschlag ---------------------------------------------------------------
+
+const VORSCHLAG: &str = "plan_vorschlag";
+
+/// Ein neuer Plan, den der Nutzer noch nicht angenommen hat. Der Kalender
+/// aendert sich erst danach.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Vorschlag {
+    pub text: String,
+    pub origin: String,
+    pub plan: Plan,
+    /// Was die App selbst angepasst hat, in ganzen Saetzen.
+    pub angepasst: Vec<String>,
+    pub seit: String,
+}
+
+/// Wie `antwort`, legt den Plan aber erst zur Ansicht hin. Dabei gelten schon
+/// die Wuensche zu einzelnen Uebungen, und Beintraining weicht dem langen Lauf.
+pub fn vorschlagen(conn: &Connection, text: &str, origin: &str, trotzdem: bool, heute: NaiveDate) -> Result<Ergebnis, PlanFehler> {
+    let offen = feedback::offen(conn)?.unwrap_or_default();
+    let (mut plan, brauchbar) = match gepruefte(text, trotzdem, &offen, heute) {
+        Ok(p) => p,
+        Err(e) => return Ok(*e),
+    };
+    // Eine Uebertragung soll den vorhandenen Plan nicht veraendern.
+    let mut angepasst = Vec::new();
+    if offen.art != Art::Umwandeln {
+        angepasst = mitreden::anwenden(conn, &mut plan.einheiten)?;
+        if !profil::laden(conn)?.freie_tage {
+            angepasst.extend(beine::schonen(&mut plan.einheiten, heute));
+        }
+    }
+    let v = Vorschlag { text: text.into(), origin: origin.into(), plan, angepasst, seit: chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string() };
+    vorschlag_setzen(conn, Some(&v))?;
+    Ok(Ergebnis { vorschlag: true, einheiten: brauchbar, ..Default::default() })
+}
+
+pub fn vorschlag(conn: &Connection) -> Result<Option<Vorschlag>, PlanFehler> {
+    Ok(crate::gemerkt(conn, VORSCHLAG)?.and_then(|j| serde_json::from_str(&j).ok()))
+}
+
+fn vorschlag_setzen(conn: &Connection, v: Option<&Vorschlag>) -> Result<(), PlanFehler> {
+    match v {
+        Some(v) => crate::merken(conn, VORSCHLAG, &serde_json::to_string(v).map_err(|e| PlanFehler::Eingabe(e.to_string()))?),
+        None => {
+            conn.execute("DELETE FROM app_meta WHERE key = ?1", [VORSCHLAG])?;
+            Ok(())
+        }
+    }
+}
+
+/// Der Nutzer hat im Vorschlag etwas geaendert.
+pub fn vorschlag_aendern(conn: &Connection, mut einheiten: Vec<Einheit>) -> Result<(), PlanFehler> {
+    let mut v = vorschlag(conn)?.ok_or_else(|| PlanFehler::Eingabe("Diesen Vorschlag gibt es nicht mehr".into()))?;
+    einheiten.sort_by_key(|e| e.datum);
+    v.plan.einheiten = einheiten;
+    vorschlag_setzen(conn, Some(&v))
+}
+
+/// Uebernimmt den Vorschlag in den Kalender.
+pub fn vorschlag_annehmen(conn: &Connection, heute: NaiveDate) -> Result<Ergebnis, PlanFehler> {
+    let v = vorschlag(conn)?.ok_or_else(|| PlanFehler::Eingabe("Diesen Vorschlag gibt es nicht mehr".into()))?;
+    let offen = feedback::offen(conn)?.unwrap_or_default();
+    let n = v.plan.einheiten.iter().filter(|e| e.datum >= heute).count();
+    let id = ablegen(conn, &v.text, &v.origin, v.plan, &offen, heute)?;
+    Ok(Ergebnis { gespeichert: true, id: Some(id), einheiten: n, ..Default::default() })
+}
+
+/// Verwirft den Vorschlag. Das Feedback bleibt offen, der Auftrag ist beendet.
+pub fn vorschlag_verwerfen(conn: &Connection) -> Result<(), PlanFehler> {
+    vorschlag_setzen(conn, None)?;
+    feedback::offen_merken(conn, None)
 }
 
 /// Speichert die Fassung, aendert den Kalender und schliesst den Auftrag, ganz
@@ -84,6 +169,7 @@ fn ablegen(conn: &Connection, text: &str, origin: &str, neu: Plan, offen: &Offen
         }
         fassungen::struktur_setzen(conn, id, &verbinden(alt, neu, offen, heute), &aenderungen)?;
         feedback::offen_merken(conn, None)?;
+        vorschlag_setzen(conn, None)?;
         Ok(id)
     })();
     conn.execute_batch(if r.is_ok() { "RELEASE plan_ablegen" } else { "ROLLBACK TO plan_ablegen; RELEASE plan_ablegen" })?;
@@ -123,7 +209,7 @@ fn verbinden(alt: Option<Plan>, mut neu: Plan, offen: &Offen, heute: NaiveDate) 
 /// Steht darin eine Antwort der KI im vereinbarten Format, gilt sie als solche.
 pub fn eigener(conn: &Connection, text: &str, heute: NaiveDate) -> Result<Ergebnis, PlanFehler> {
     if struktur::im_format(text) {
-        return antwort(conn, text, "eingefuegt", false, heute);
+        return vorschlagen(conn, text, "eingefuegt", false, heute);
     }
     let einheiten = struktur::nur_text(text, heute);
     let n = einheiten.iter().filter(|e| e.datum >= heute).count();
@@ -161,6 +247,7 @@ pub fn stand(conn: &Connection, heute: NaiveDate) -> Result<Value, PlanFehler> {
     }
     klartext::kraft_nachtragen(&mut abschnitte, &kommend, heute);
     let (_, gelaufen) = kalender::zeitraum(conn, heute - Duration::days(30), heute)?;
+    let trainingsprofil = profil::laden(conn)?;
     // Bis 0.6.0 landete eine Antwort der KI unter "Eigenen Plan einfuegen" als blosser Text.
     let ist_antwort = plan.is_none() && aktuell.is_some_and(|f| struktur::im_format(&f.content));
     let aus_text = match aktuell {
@@ -177,6 +264,14 @@ pub fn stand(conn: &Connection, heute: NaiveDate) -> Result<Value, PlanFehler> {
         })),
         "abschnitte": abschnitte,
         "woche": woche::stand(conn, heute)?,
+        "beine": beine::im_kalender(conn, heute)?,
+        "pause": pause::stand(conn, heute)?,
+        "vorschlag": vorschlag(conn)?.map(|v| {
+            let mut liste: Vec<kalender::Eintrag> = v.plan.einheiten.iter().map(kalender::Eintrag::from).collect();
+            klartext::ergaenzen(&mut liste, || None);
+            json!({"seit": v.seit, "angepasst": v.angepasst, "kurzfassung": v.plan.kurzfassung, "wochen": v.plan.wochen, "aenderungen": v.plan.aenderungen,
+                   "einheiten": v.plan.einheiten, "ansicht": liste, "hinweise": pruefen::pruefen(&liste, &gelaufen, &trainingsprofil)})
+        }),
         "aus_text": aus_text,
         "ist_antwort": ist_antwort,
         "letzter_tag": letzter,

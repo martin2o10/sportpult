@@ -1,7 +1,7 @@
 //! Plan direkt mit Claude erstellen (eigener API-Key aus dem SecretStore).
 
 use anthropic::types::beta::messages::{
-    BetaEffortLevel, BetaFallbacksParam, BetaMessageParam, BetaOutputConfig, BetaStopReason,
+    BetaBase64ImageSource, BetaBase64ImageSourceMediaType, BetaContentBlockParam, BetaEffortLevel, BetaFallbacksParam, BetaMessageParam, BetaOutputConfig, BetaStopReason,
     MessageCreateParams,
 };
 use anthropic::{ApiErrorKind, CallError, Client};
@@ -15,7 +15,20 @@ pub const MODELL: &str = "claude-opus-5-6";
 pub async fn plan_erstellen(client: &Client, auftrag: &Auftrag) -> Result<String, PlanFehler> {
     let params = MessageCreateParams::new(MODELL, [BetaMessageParam::user(auftrag.text.as_str())], 32000)
         .system(auftrag.regeln.as_str())
-        .output_config(BetaOutputConfig::new().effort(BetaEffortLevel::High))
+        .output_config(BetaOutputConfig::new().effort(BetaEffortLevel::High));
+    senden(client, params).await
+}
+
+/// Liest ein Foto ausgefuellter Trainingsblaetter, siehe zettel.rs.
+pub async fn foto_lesen(client: &Client, auftrag: &str, jpeg_base64: String) -> Result<String, PlanFehler> {
+    let bild = BetaBase64ImageSource::builder().data(jpeg_base64).media_type(BetaBase64ImageSourceMediaType::Jpeg).build();
+    let inhalt = vec![BetaContentBlockParam::image(bild), BetaContentBlockParam::text(auftrag)];
+    let params = MessageCreateParams::new(MODELL, [BetaMessageParam::user(inhalt)], 8000);
+    senden(client, params).await
+}
+
+async fn senden(client: &Client, params: MessageCreateParams) -> Result<String, PlanFehler> {
+    let params = params
         .add_beta("server-side-fallback-2026-07-01")
         .fallbacks(BetaFallbacksParam::Default);
     let stream = client

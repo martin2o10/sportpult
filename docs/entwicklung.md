@@ -101,6 +101,19 @@ speichern JSON als Text.
 - "Ich trainiere ohne Uhr" steht als `ohne_uhr` in `app_meta` und gilt, solange keine Quelle verbunden ist. In der
   Oberflaeche blendet `.mit-uhr` dann aus, was Messwerte braucht (`frontend/eintragen.js`).
 
+## Mitreden, Hinweise, Papier und Wetter
+
+- **Vorschlag:** Ein neuer Plan liegt als `plan_vorschlag` in `app_meta`, bis der Nutzer ihn annimmt (`ablauf.rs`). Eigene
+  Festlegungen und gesperrte Uebungen (`mitreden.rs`) gelten fuer jeden neuen Plan, egal was die KI schreibt.
+- **Rueckgaengig:** `undo_mark` haelt die Tabellen des Plans in TEMP-Tabellen fest, `undo` stellt sie wieder her
+  (`rueckgaengig.rs`). In der Oberflaeche laeuft jede Aenderung ueber `aendere()` in `frontend/mitreden.js`.
+- **Hinweise:** `hinweise.rs` entscheidet, was heute zu sagen ist: hoechstens einmal am Tag und nie ab 21 Uhr. Zeigen, Symbol
+  neben der Uhr und Autostart stehen in `src-tauri/src/benachrichtigung.rs`. Das Fenster entsteht unsichtbar und erscheint
+  erst am Ende des Setups. Vor `app.restart()` immer `neustart_vorbereiten` aufrufen. Unter Linux gibt es kein Symbol.
+- **Papier:** `pdf.rs` schreibt PDF ohne Bibliothek, `blatt.rs` setzt die Seiten, `zettel.rs` liest die Antwort der KI zum Foto.
+  Die Nummer auf dem Blatt ist die id in `planned_workouts`.
+- **Wetter:** Open-Meteo, nur mit eingetragenem Ort. Uebertragen werden Ortsname und auf 0,1 Grad gerundete Koordinaten.
+
 ## Secret-Handling
 
 - API-Keys und Tokens liegen nur lokal: primaer im OS-Keychain (Windows Credential Manager,

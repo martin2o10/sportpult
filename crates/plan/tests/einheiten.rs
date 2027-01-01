@@ -232,13 +232,16 @@ fn antwort_der_ki_gilt_auch_als_eigener_plan() {
     let s = ablauf::stand(&conn, heute()).unwrap();
     assert_eq!((s["ist_antwort"].as_bool(), s["plan"]["in_einheiten"].as_bool()), (Some(true), Some(false)));
     assert_eq!(ablauf::wiederverwenden(&conn, id, heute()).unwrap().einheiten, 1);
+    ablauf::vorschlag_annehmen(&conn, heute()).unwrap();
     let s = ablauf::stand(&conn, heute()).unwrap();
     assert_eq!((s["ist_antwort"].as_bool(), s["plan"]["in_einheiten"].as_bool()), (Some(false), Some(true)));
 
     let conn = leer();
     ablauf::beginnen(&conn, heute(), Art::Neu).unwrap();
     let r = ablauf::eigener(&conn, &text, heute()).unwrap();
-    assert!(r.gespeichert && r.einheiten == 1);
+    // Auch diese Antwort liegt erst als Vorschlag da.
+    assert!(r.vorschlag && !r.gespeichert && r.einheiten == 1);
+    assert!(ablauf::vorschlag_annehmen(&conn, heute()).unwrap().gespeichert);
     assert!(feedback::offen(&conn).unwrap().is_none());
     assert!(!ablauf::eigener(&conn, &text[..text.len() - 30], heute()).unwrap().gespeichert);
 }

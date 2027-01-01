@@ -23,7 +23,10 @@ async function ladeUebersicht() {
   const [a, stand] = await Promise.all([letzte.length ? invoke('activity_detail', { id: letzte[0].id }) : null, letzte.length ? invoke('analysis_overview') : null]);
   zeigeTendenz(stand);
   await ladeTagesform($('#tagesform'));
+  await zeigeSchwachFrage($('#schwach-frage'));
+  await zeigeWochenUebung($('#wochen-uebung'));
   zeigeLetzte(a);
+  tue(null, () => zeigeWetterHeute($('#wetter-heute'), offen));
   const achtung = stand?.aussagen.filter((x) => x.ton === 'achtung') || [];
   $('#achtung').hidden = !achtung.length;
   $('#achtung').replaceChildren(klappKopf('Darauf solltest du achten', achtung.map((x) => x.thema).join(', ')), ...achtung.map(aussageKarte));
@@ -37,7 +40,7 @@ function zeigeOffenenSchritt() {
   weg.onclick = () => {
     merker.merken('schritt-ausgeblendet', o.kennung);
     box.hidden = true;
-    melde('Ausgeblendet. Unter „Mein Plan“ findest du den Schritt weiterhin.');
+    melde('Ausgeblendet. Unter „Plan“ findest du den Schritt weiterhin.');
   };
   box.replaceChildren(el('p', {}, symbol('neutral'), el('span', {}, el('b', {}, o.text), ` ${o.tun}`)),
     el('div', { className: 'zeile links' }, el('a', { href: '#plan', className: 'knopf' }, o.knopf), weg));
@@ -65,7 +68,7 @@ function zeigeHeute(heute, kommend, termine, hatPlan, frei) {
       ...(hatPlan || n ? [] : [el('a', { href: '#plan' }, 'Plan erstellen')]));
   }
   // Mit Uhr kommt das Training von selbst, ohne sie traegt man es hier ein.
-  if (ohneUhrAktiv()) box.append(el('p', { className: 'eintragen-zeile' }, eintragenKnopf(heute.length || kommend.length || hatPlan ? 'leise' : '')));
+  box.append(el('p', { className: 'eintragen-zeile zeile links' }, jetztKnopf(heute.length || !$('#offener-schritt').hidden || !$('#start-schritte').hidden ? 'leise' : ''), ohneUhrAktiv() ? eintragenKnopf('leise') : null));
   const naechste = kommend.slice(0, frei ? Math.max(3, Math.min(5, kommend.filter((x) => x.datum <= sonntag).length)) : 3);
   $('#naechste').hidden = !naechste.length && !hatPlan;
   const zeile = (x) => {
@@ -130,6 +133,8 @@ function zeigeTendenz(stand) {
   const u = stand.kraft.uebungen.filter((x) => x.neu != null).sort((x, y) => seite * (y.veraenderung - x.veraenderung))[0];
   // Ohne Uhr fehlen dafuer die Messwerte, die leere Karte hilft dann niemandem.
   if (ohneUhrAktiv() && !v?.tendenz && !stand.kraft.tendenz) return ($('#tendenz').hidden = true);
+  const wort = [v?.tendenz && `Ausdauer ${RICHTUNG[v.tendenz][2]}`, stand.kraft.tendenz && `Kraft ${RICHTUNG[stand.kraft.tendenz][2]}`].filter(Boolean).join(', ');
+  $('#tendenz-kurz').textContent = wort || 'noch keine Aussage';
   const text = (thema) => stand.aussagen.find((x) => x.thema === thema)?.text;
   $('#tendenz-inhalt').replaceChildren(
     teil('Ausdauer', v?.tendenz, v && `${tempoKm(v.neu)} bei gleichem Puls, davor ${tempoKm(v.alt)}`, minikurve(a?.punkte || [], v, 'running', true), text('Ausdauer') || 'Dafür braucht Sportpult ruhige Läufe mit Puls.'),
@@ -165,7 +170,7 @@ function ohneUhrKnopf() {
   b.onclick = () => tue(b, async () => {
     await setzeOhneUhr(true);
     await ladeUebersicht();
-    melde('Alles klar, du trägst deine Trainings selbst ein. Ändern kannst du das unter „Einstellungen“.');
+    melde('Alles klar, du trägst deine Trainings selbst ein. Ändern kannst du das unter „Ich“, „Einstellungen“.');
   });
   return b;
 }
