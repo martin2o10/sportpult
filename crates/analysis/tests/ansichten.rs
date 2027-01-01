@@ -4,7 +4,7 @@ use chrono::{DateTime, Duration, Utc};
 use serde_json::{json, Value};
 use sportpult_analysis::eigen::{self, Eigen};
 use sportpult_analysis::ziele::{self, ZielEingabe};
-use sportpult_analysis::{dateien, einzel, renntag, tipps, zonen, zustand};
+use sportpult_analysis::{dateien, einzel, renntag, zonen, zustand};
 use sportpult_core::rusqlite::{params, Connection};
 use sportpult_core::{db, rusqlite};
 use sportpult_verlauf::{Punkt, Verlauf};
@@ -244,9 +244,25 @@ fn rudern_mit_intervallen_und_tipps() {
     // 150 von 190 = Zone 2, 170 = Zone 4
     assert!(v["zonen"]["sekunden"][1].as_f64().unwrap() > 200.0 && v["zonen"]["sekunden"][3].as_f64().unwrap() > 200.0, "{}", v["zonen"]);
     let titel: Vec<&str> = v["tipps"].as_array().unwrap().iter().map(|t| t["titel"].as_str().unwrap()).collect();
-    assert_eq!(titel, ["Widerstand einstellen", "Der Ablauf", "Vorschlag für die nächste Rudereinheit"]);
-    // Geuebte bekommen keine Einsteigertipps mehr
-    assert!(tipps::rudern(200, None, Some(24.0), 1800.0).is_empty());
+    assert_eq!(titel, ["Hebel so lassen", "Der Ablauf", "Vorschlag für die nächste Rudereinheit"]);
+}
+
+#[test]
+fn rudertipps_ohne_schlagdaten_aus_teilstuecken() {
+    let conn = db::open_in_memory().unwrap();
+    // Vier Einheiten: die ersten drei setzen den ueblichen Drag-Faktor.
+    for (id, drag) in [(1, 116.0), (2, 118.0), (3, 120.0), (4, 135.0)] {
+        conn.execute("INSERT INTO activity (id, start_time, duration_s, sport_type, source_sport, source_master, distance_m) VALUES (?1, ?2, 1420, 'rowing', 'indoor_rowing', 'concept2', 5000)", params![id, format!("2026-06-{:02}T10:00:00Z", 10 + id)]).unwrap();
+        conn.execute("INSERT INTO erg_detail (activity_id, source, external_id, split_500m_s, stroke_rate_avg, drag_factor) VALUES (?1, 'concept2', ?1, 142, 24, ?2)", params![id, drag]).unwrap();
+    }
+    conn.execute_batch("INSERT INTO activity_source_link (activity_id, source, external_id) VALUES (4, 'concept2', '4');").unwrap();
+    let splits: Vec<Value> = [2700, 2800, 2850, 2900, 2950].iter().map(|t| json!({"time": t, "distance": 1000, "stroke_rate": 24})).collect();
+    conn.execute("INSERT INTO raw_payload (source, external_id, hash, payload) VALUES ('concept2', '4', 'h', ?1)", [json!({"workout": {"splits": splits}}).to_string()]).unwrap();
+    let v = einzel::ansicht(&conn, 4, None, jetzt()).unwrap().unwrap();
+    let t = v["tipps"].as_array().unwrap();
+    assert_eq!(t[0]["titel"], "Ruhiger beginnen");
+    assert_eq!(t[1]["titel"], "Widerstand war höher als sonst");
+    assert!(t[1]["text"].as_str().unwrap().contains("sonst meist bei 118"), "{}", t[1]);
 }
 
 #[test]

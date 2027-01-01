@@ -116,6 +116,24 @@ Der Fokus (Muskelgruppe, Geraet) grenzt nur die Auswahl ein. Ablauf von "Aufsteh
 
 Fehlen Daten, gibt es keine Aussage. Die Begriffe in der App (frontend/lexikon.js) sind Erklaerungen, keine Bewertungen. Nichts davon ersetzt aerztlichen Rat.
 
+## Rudertipps je Einheit (Stand 2027-01-01)
+
+Nur aus den Daten dieser Einheit, ohne Aussage zur Technik im einzelnen Zug, denn Kraftkurve und Zuglaenge liefert das Logbook
+nicht (E5). Hoechstens zwei Beobachtungen, dazu der Drag-Faktor und ein Vorschlag. Alle Grenzwerte sind eigene Festlegungen.
+Code: crates/analysis/src/rudertipps.rs.
+
+| Regel | Quelle |
+|---|---|
+| Einteilung ab 8 Minuten: erstes gegen letztes Viertel, ab 2 % Unterschied im Tempo. Gleichmaessig oder am Ende schneller ist gut, "Fly and Die" nicht. Ein Sprung ueber 8 % nur am Anfang oder Ende gilt als Ein- oder Ausrudern, staendige Wechsel als Absicht: dann keine Aussage | [C2-Einteilung], dort fuer Wettkaempfe |
+| Intervalle: erstes gegen letztes, nur wenn alle gleich lang sind und es mindestens drei gibt | [C2-Einteilung] |
+| Zweite Haelfte mit mindestens 1,5 Schlaegen pro Minute mehr, aber nicht schneller: zwei Schlaege herunter und mehr Beinkraft. Steigt das Tempo mit der Schlagzahl nicht, leidet laut Concept2 die Technik | [C2-Schlagzahl] |
+| Schlagzahl im Schnitt ueber 28,5 ab 20 Minuten: ruhiger rudern. Concept2 nennt 24 bis 28 fuer gleichmaessige Einheiten (vorher galt hier 26,5 aus einer einzelnen Einsteigereinheit) | [C2-Schlagzahl] |
+| Schlagzahl schwankt um 4 oder mehr (zehntes bis neunzigstes Prozent der halben Minuten): eine feste Zahl ueben | [C2-Langsam] |
+| Puls ab 20 Minuten: ohne die ersten fuenf Minuten zweite gegen erste Haelfte, ab 5 % hoeher bei nicht hoeherem Tempo | Rechnung |
+| Drag-Faktor gegen den Median der letzten zehn Einheiten (ab drei), ab 10 Unterschied (wie E6). Bei niedrigem Drag waren Schlagzahl und Puls bei gleicher Leistung hoeher (Drag 100 gegen 150, nur 12 Ruderer) | [Kane 2008] |
+| Drag ueber 140 ab 20 Minuten: eine Stufe niedriger probieren. Unter 90: wenig Widerstand, verlangt einen schnellen Beginn des Zugs. Kein bester Wert (E1) | [C2-Damper] |
+| Dasselbe Tempo mit zwei Schlaegen weniger als Uebung, nicht unter 20 | [C2-Langsam] |
+
 ## Regeln des Trainingszustands (Stand 2027-01-01)
 
 Ein Wort aus Training, Leistung und Erholung der letzten Wochen, keine Zahl. Die Zusammensetzung ist eine eigene Festlegung.
@@ -181,6 +199,10 @@ Garmins eigene Werte (Body Battery, Stress, Trainingsbereitschaft) stehen unvera
 - [Saw 2016] https://pmc.ncbi.nlm.nih.gov/articles/PMC4789708
 - [Imbach 2022] https://pmc.ncbi.nlm.nih.gov/articles/PMC8799698
 - [Impellizzeri 2020] https://pmc.ncbi.nlm.nih.gov/articles/PMC7534938/
+- [C2-Einteilung] https://concept2.co.uk/node/117
+- [C2-Schlagzahl] https://www.concept2.com/news/rowing-stroke-rate-explained
+- [C2-Langsam] https://www.concept2.com/blog/low-stroke-rates-rowing-faster-by-going-slower
+- [Kane 2008] https://commons.nmu.edu/hper_publication/1
 - [C2-Einstieg] https://concept2.co.uk/node/109
 - [Frandsen 2025] https://pmc.ncbi.nlm.nih.gov/articles/PMC12421110/
 - [Wang 2023] https://pubmed.ncbi.nlm.nih.gov/37163550/

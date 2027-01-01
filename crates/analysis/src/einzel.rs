@@ -9,7 +9,7 @@ use sportpult_verlauf::{Punkt, Verlauf};
 
 use crate::bestleistungen::LAUF;
 use crate::evaluators::{self, bester_satz, load_activity, wdh_grenze, ts, ActivityRow, BEST_TAGE, FORM_TAGE};
-use crate::{eigen, renntag, tipps, zonen};
+use crate::{eigen, renntag, rudertipps, tipps, zonen};
 
 /// Punkte je Diagramm; mehr sieht man auf dem Bildschirm nicht.
 const BILDPUNKTE: usize = 400;
@@ -65,6 +65,44 @@ fn erg_stuecke(conn: &Connection, id: i64) -> Result<Value, Error> {
         })
         .collect();
     Ok(json!({"intervalle": intervalle.is_some(), "stuecke": stuecke}))
+}
+
+/// Tipps aus Schlagdaten, sonst aus den Teilstuecken, dazu der uebliche Drag-Faktor.
+fn rudertipps(conn: &Connection, a: &ActivityRow, erg: &Value, schlaege: &[Punkt], stuecke: &Value, anzahl: i64, anteil_locker: Option<f64>, ab: &str) -> Result<Vec<tipps::Tipp>, Error> {
+    let liste: &[Value] = stuecke["stuecke"].as_array().map_or(&[], |s| s);
+    let intervalle: Vec<rudertipps::Intervall> = if stuecke["intervalle"] == true {
+        liste.iter().filter_map(|s| Some(rudertipps::Intervall { zeit_s: s["zeit_s"].as_f64()?, distanz_m: s["distanz_m"].as_f64()? })).collect()
+    } else {
+        Vec::new()
+    };
+    let mut aus_stuecken = Vec::new();
+    if schlaege.is_empty() && liste.len() >= 4 {
+        let (mut t, mut m) = (0.0, 0.0);
+        aus_stuecken.push(Punkt { t, m: Some(m), ..Default::default() });
+        for s in liste {
+            t += s["zeit_s"].as_f64().unwrap_or(0.0);
+            m += s["distanz_m"].as_f64().unwrap_or(0.0);
+            aus_stuecken.push(Punkt { t, m: Some(m), takt: s["schlagzahl"].as_f64(), puls: s["puls"].as_f64(), ..Default::default() });
+        }
+    }
+    let davor: Vec<f64> = conn
+        .prepare(
+            "SELECT e.drag_factor FROM erg_detail e JOIN activity a ON a.id = e.activity_id
+             WHERE a.sport_type = 'rowing' AND e.drag_factor > 0 AND a.id != ?1 AND a.start_time < ?2 AND a.start_time >= ?3 ORDER BY a.start_time DESC LIMIT 10",
+        )?
+        .query_map(params![a.id, a.start_time, ab], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    Ok(rudertipps::tipps(&rudertipps::Einheit {
+        anzahl,
+        dauer_s: a.duration_s,
+        split_s: erg["split_s"].as_f64(),
+        schlagzahl: erg["schlagzahl"].as_f64(),
+        drag: erg["drag"].as_f64().filter(|d| *d > 0.0),
+        drag_ueblich: if davor.len() >= 3 { evaluators::median(&davor) } else { None },
+        punkte: if schlaege.is_empty() { &aus_stuecken } else { schlaege },
+        intervalle: &intervalle,
+        anteil_locker,
+    }))
 }
 
 /// Uebungen mit Saetzen, dem letzten Mal und der Entwicklung im letzten Jahr.
@@ -260,11 +298,12 @@ pub fn ansicht(conn: &Connection, id: i64, datei: Option<&Verlauf>, jetzt: DateT
         |r| r.get(0),
     )?;
     let kraft = if a.sport_type == "strength" { uebungen(conn, &a, &ts(start - Duration::days(BEST_TAGE)))? } else { Vec::new() };
+    let stuecke = if rudern { erg_stuecke(conn, id)? } else { Value::Null };
+    let gemessen: f64 = puls.iter().map(|p| p.1).sum();
+    let locker = einteilung.as_ref().filter(|_| gemessen >= 900.0).map(|e| e.locker(&puls) / gemessen);
     let tipps = match a.sport_type.as_str() {
-        "rowing" => tipps::rudern(anzahl_rudern, grund["erg"]["drag"].as_f64(), grund["erg"]["schlagzahl"].as_f64(), a.duration_s),
+        "rowing" => rudertipps(conn, &a, &grund["erg"], &erg, &stuecke, anzahl_rudern, locker, &ts(start - Duration::days(BEST_TAGE)))?,
         "running" => {
-            let gemessen: f64 = puls.iter().map(|p| p.1).sum();
-            let locker = einteilung.as_ref().filter(|_| gemessen >= 900.0).map(|e| e.locker(&puls) / gemessen);
             let hm_km = a.elevation_gain_m.unwrap_or(0.0) / (a.distance_m.unwrap_or(0.0) / 1000.0).max(1.0);
             tipps::laufen(kennwerte.as_ref().and_then(|k| k.drift_pct), locker, hm_km)
         }
@@ -290,7 +329,7 @@ pub fn ansicht(conn: &Connection, id: i64, datei: Option<&Verlauf>, jetzt: DateT
             let ab = e.grenzen(&a.sport_type);
             json!({"sekunden": zonen::verteilen(&puls, &ab), "hfmax": e.hfmax, "namen": e.namen(), "ab": ab})
         }),
-        "erg_stuecke": if rudern { erg_stuecke(conn, id)? } else { Value::Null },
+        "erg_stuecke": stuecke,
         "uebungen": kraft, "aehnliche": aehnliche(conn, &a, start)?,
         "bewertung": bewertung.basis["bewertung"], "kopf": bewertung.basis["kopf"], "zielzeile": bewertung.basis["zielzeile"],
         "tipps": tipps, "eigen": eigen, "rennen": rennen,
