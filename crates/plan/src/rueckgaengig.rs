@@ -9,7 +9,7 @@ use crate::PlanFehler;
 /// Eltern vor Kindern, damit die Verweise beim Einfuegen stimmen.
 const TABELLEN: [&str; 8] = ["goals", "ziel_strecke", "training_plan_text", "planned_workouts", "plan_feedback", "uebung_wunsch", "schwachstelle", "schwachstelle_eintrag"];
 /// Einstellungen, die zu denselben Aenderungen gehoeren.
-const SCHLUESSEL: &str = "'plan_vorschlag', 'plan_auftrag', 'training_profile', 'wiedereinstieg_ab', 'schwachstellen_im_plan'";
+const SCHLUESSEL: &str = "'plan_vorschlag', 'plan_auftrag', 'training_profile', 'wiedereinstieg_ab', 'schwachstellen_im_plan', 'uebung_fokus', 'uebung_der_woche'";
 
 pub fn merken(conn: &Connection) -> Result<(), PlanFehler> {
     for t in TABELLEN {

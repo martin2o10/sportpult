@@ -220,3 +220,36 @@ fn uebung_der_woche_wechselt_und_laesst_sich_einplanen() {
     assert_eq!(einheit(&conn, id).uebungen[1].saetze, Some(2));
     assert!(uebungen::einplanen(&conn, key, heute()).is_err());
 }
+
+#[test]
+fn fokus_lenkt_die_uebung_der_woche() {
+    let conn = leer();
+    let fokus = |b: &str, g: &str| uebungen::Fokus { bereich: b.into(), geraet: g.into() };
+    assert!(uebungen::fokus_setzen(&conn, &fokus("", "kettlebell")).is_err(), "Geraet fehlt im Profil");
+    profil::speichern(&conn, &Trainingsprofil { ausruestung: "Kettlebell, Langhantel".into(), ..Default::default() }).unwrap();
+    assert!(uebungen::fokus_setzen(&conn, &fokus("Waden", "kettlebell")).is_err() && uebungen::fokus_setzen(&conn, &fokus("Bart", "")).is_err());
+
+    let vorher = uebungen::der_woche(&conn, heute()).unwrap()["uebung"]["key"].clone();
+    rueckgaengig::merken(&conn).unwrap();
+    uebungen::fokus_setzen(&conn, &fokus("Hüfte", "kettlebell")).unwrap();
+    let mut letzte = String::new();
+    let mut gesehen = std::collections::BTreeSet::new();
+    for w in 0..8 {
+        let r = uebungen::der_woche(&conn, heute() + chrono::Duration::weeks(w)).unwrap();
+        let key = r["uebung"]["key"].as_str().unwrap().to_string();
+        assert_eq!(r["uebung"]["bereich"], "Hüfte");
+        assert!(r["uebung"]["geraete"].to_string().contains("kettlebell") && key != letzte, "{key}");
+        gesehen.insert(key.clone());
+        letzte = key;
+    }
+    assert_eq!(gesehen.len(), 4, "{gesehen:?}");
+    // Faellt alles davon weg, kommt trotzdem eine Uebung.
+    for k in &gesehen {
+        let name = &uebungen::alle().iter().find(|e| e.key == *k).unwrap().name;
+        mitreden::sperren(&conn, name, true).unwrap();
+    }
+    assert_ne!(uebungen::der_woche(&conn, heute()).unwrap()["uebung"]["bereich"], "");
+    assert!(rueckgaengig::zurueck(&conn).unwrap());
+    let r = uebungen::der_woche(&conn, heute()).unwrap();
+    assert_eq!((&r["uebung"]["key"], &r["fokus"]["bereich"]), (&vorher, &serde_json::json!("")));
+}

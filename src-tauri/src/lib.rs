@@ -1445,6 +1445,7 @@ pub fn run() {
             mitreden::exercise_wish_remove,
             mitreden::exercises_list,
             mitreden::exercise_week,
+            mitreden::exercise_focus,
             mitreden::exercise_plan,
             mitreden::exercise_video,
             mitreden::proposal_change,

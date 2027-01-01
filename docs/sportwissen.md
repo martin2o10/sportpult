@@ -99,6 +99,7 @@ Bewusst noch nicht bewertet, weil der Planbezug fehlt: ob eine Einheit locker, l
 | "Ich habe jetzt Zeit": muede bedeutet ruhig, hart nur ohne harten Tag davor und danach | Konvention, siehe oben |
 
 Die Uebungen (crates/plan/daten/uebungen.json) sind selbst beschriebene, allgemein bekannte Uebungen, keine Therapie.
+Der Fokus (Muskelgruppe, Geraet) grenzt nur die Auswahl ein. Ablauf von "Aufstehen mit Gewicht ueber dem Kopf": [ACE](https://www.acefitness.org/resources/everyone/exercise-library/388/turkish-get-up/), dort als fortgeschritten eingestuft, daher der Hinweis, zuerst ohne Gewicht zu ueben.
 
 ## Regeln der Seite "Analyse", der Tipps und der Wettkampfstrecke (Stand 2026-12-30)
 

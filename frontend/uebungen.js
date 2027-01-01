@@ -21,14 +21,52 @@ async function zeigeWochenUebung(box) {
 
 let uebungenAlle = false;
 
+// --- Fokus ------------------------------------------------------------------------
+
+const MUSKELGRUPPEN = ['Beine', 'Hüfte', 'Waden', 'Rumpf', 'Brust', 'Schultern', 'Rücken', 'Arme'];
+const GERAETE_NAMEN = { 'sz-stange': 'SZ-Stange', kasten: 'Kasten oder Stufe', ohne: 'Ohne Geräte' };
+const geraetName = (g) => GERAETE_NAMEN[g] || g[0].toUpperCase() + g.slice(1);
+
+const imFokus = (u, f) => (!f.bereich || u.bereich === f.bereich)
+  && (!f.geraet || (f.geraet === 'ohne' ? !u.geraete.length : u.geraete.flat().includes(f.geraet)));
+
+/// Zwei Auswahlfelder. Was zusammen keine Uebung ergibt, laesst sich nicht waehlen.
+function zeigeFokus(l) {
+  const f = l.fokus, da = l.uebungen.filter((x) => x.passt && !x.gesperrt).map((x) => x.uebung);
+  const zahlText = (n) => `${n} ${n === 1 ? 'Übung' : 'Übungen'}`;
+  const fuelle = (id, feld, egal, werte, name) => {
+    const s = $(id);
+    s.replaceChildren(el('option', { value: '' }, egal), ...werte.map((w) => {
+      const n = da.filter((u) => imFokus(u, { ...f, [feld]: w })).length;
+      return el('option', { value: w, disabled: !n && f[feld] !== w }, `${name(w)} (${n ? zahlText(n) : 'keine Übung'})`);
+    }));
+    s.value = f[feld];
+    s.onchange = () => tue(null, async () => {
+      const neu = { ...f, [feld]: s.value };
+      try {
+        await aendere(() => invoke('exercise_focus', { focus: neu }), neu.bereich || neu.geraet ? 'Dein Fokus ist gespeichert.' : 'Die Übungen sind wieder gemischt.');
+      } catch (e) { s.value = f[feld]; throw e; }
+    });
+  };
+  fuelle('#fokus-bereich', 'bereich', 'Alle gemischt', MUSKELGRUPPEN, (w) => w);
+  fuelle('#fokus-geraet', 'geraet', 'Alles, was ich habe', [...l.ausruestung, 'ohne'], geraetName);
+  const n = da.filter((u) => imFokus(u, f)).length;
+  $('#fokus-satz').textContent = !f.bereich && !f.geraet ? 'Ohne Fokus sind die Übungen gemischt, und zwei von drei helfen dir beim Laufen.'
+    : n ? `Zu deinem Fokus ${n === 1 ? 'passt eine Übung' : `passen ${n} Übungen`}. ${n === 1 ? 'Sie bleibt, bis du etwas anderes wählst.' : 'Jede Woche kommt eine davon, danach beginnt die Reihe von vorn.'}`
+      : 'Zu deinem Fokus gibt es gerade keine Übung, die du magst. Deshalb sind die Vorschläge gemischt.';
+}
+
 async function ladeUebungen() {
   const [w, l, wuensche] = await Promise.all([invoke('exercise_week'), invoke('exercises_list'), invoke('exercise_wishes')]);
   const u = w.uebung;
   $('#uebung-woche').replaceChildren(el('h2', {}, `Übung der Woche: ${u.name}`), el('p', {}, `${u.warum} Sie geht ${GEWICHT(u)}. Mach ${u.saetze} Sätze mit ${u.wiederholungen}${/Sekunden/.test(u.wiederholungen) ? '' : ' Wiederholungen'}${u.je_seite ? ' je Seite' : ''}.`), ...anleitung(u),
     el('div', { className: 'zeile links' }, w.im_plan ? el('span', { className: 'bestaetigt' }, symbol('haken'), 'Steht in deinem Plan') : einplanen(u)), el('p', { className: 'hinweis' }, 'Jeden Montag kommt eine neue Übung, die zu deiner Ausrüstung passt.'));
-  const zeige = l.uebungen.filter((x) => (uebungenAlle || x.passt) && !x.gesperrt);
-  const fehlen = l.uebungen.filter((x) => !x.passt).length;
-  $('#uebung-liste').replaceChildren(...['Beine', 'Hüfte', 'Waden', 'Rumpf', 'Brust', 'Schultern', 'Rücken', 'Arme'].map((b) => {
+  zeigeFokus(l);
+  const gewaehlt = l.fokus.bereich || l.fokus.geraet;
+  $('#uebung-liste-titel').textContent = gewaehlt ? 'Übungen zu deinem Fokus' : 'Alle Kraftübungen';
+  const zeige = l.uebungen.filter((x) => (uebungenAlle || x.passt) && !x.gesperrt && imFokus(x.uebung, l.fokus));
+  const fehlen = l.uebungen.filter((x) => !x.passt && imFokus(x.uebung, l.fokus)).length;
+  $('#uebung-liste').replaceChildren(...MUSKELGRUPPEN.map((b) => {
     const da = zeige.filter((x) => x.uebung.bereich === b);
     return da.length ? el('section', {}, el('h3', {}, b), ...da.map(({ uebung: x, passt }) => {
       const d = el('details', { className: 'uebung' }, el('summary', {}, el('b', {}, x.name), el('small', {}, ` ${[GEWICHT(x), x.laufen ? 'hilft beim Laufen' : '', passt ? '' : 'Gerät fehlt dir'].filter(Boolean).join(', ')}`)));

@@ -79,6 +79,12 @@ pub fn exercise_week(app: AppHandle) -> R<Value> {
     uebungen::der_woche(&*state_conn(&app)?, heute()).map_err(e2s)
 }
 
+/// Muskelgruppe und Geraet fuer die Uebungsvorschlaege.
+#[tauri::command]
+pub fn exercise_focus(app: AppHandle, focus: uebungen::Fokus) -> R<()> {
+    uebungen::fokus_setzen(&*state_conn(&app)?, &focus).map_err(e2s)
+}
+
 #[tauri::command]
 pub fn exercise_plan(app: AppHandle, key: String) -> R<Value> {
     uebungen::einplanen(&*state_conn(&app)?, &key, heute()).map_err(e2s)

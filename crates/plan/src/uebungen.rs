@@ -162,6 +162,56 @@ pub fn alternativen(name: &str, g: &Geraete, gesperrt: &[String], schon: &[Strin
     v.into_iter().take(3).map(|(_, e)| e).collect()
 }
 
+// --- Fokus ------------------------------------------------------------------------
+
+const FOKUS: &str = "uebung_fokus";
+pub const BEREICHE: [&str; 8] = ["Beine", "Hüfte", "Waden", "Rumpf", "Brust", "Schultern", "Rücken", "Arme"];
+/// Auswahl fuer Uebungen, die ohne Geraete gehen.
+pub const OHNE: &str = "ohne";
+
+/// Worauf die Uebungsvorschlaege zielen. Leer heisst gemischt.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Fokus {
+    pub bereich: String,
+    pub geraet: String,
+}
+
+impl Fokus {
+    fn trifft(&self, e: &Eintrag) -> bool {
+        (self.bereich.is_empty() || e.bereich == self.bereich)
+            && match self.geraet.as_str() {
+                "" => true,
+                OHNE => e.geraete.is_empty(),
+                g => e.geraete.iter().flatten().any(|x| x == g),
+            }
+    }
+}
+
+/// Ein Geraet, das nicht mehr im Profil steht, zaehlt nicht mehr.
+fn fokus(conn: &Connection, g: &Geraete) -> Result<Fokus, PlanFehler> {
+    let json: Option<String> = conn.query_row("SELECT value FROM app_meta WHERE key = ?1", [FOKUS], |r| r.get(0)).optional()?;
+    let mut f: Fokus = json.and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
+    if f.geraet != OHNE && !g.contains(f.geraet.as_str()) {
+        f.geraet.clear();
+    }
+    Ok(f)
+}
+
+pub fn fokus_setzen(conn: &Connection, f: &Fokus) -> Result<(), PlanFehler> {
+    let g = geraete(&profil::laden(conn)?.ausruestung);
+    if !f.bereich.is_empty() && !BEREICHE.contains(&f.bereich.as_str()) {
+        return Err(PlanFehler::Eingabe("Diese Muskelgruppe gibt es nicht.".into()));
+    }
+    if !f.geraet.is_empty() && f.geraet != OHNE && !g.contains(f.geraet.as_str()) {
+        return Err(PlanFehler::Eingabe("Dieses Gerät steht nicht in deinem Profil.".into()));
+    }
+    if !alle().iter().any(|e| passt(e, &g) && f.trifft(e)) {
+        return Err(PlanFehler::Eingabe("Dazu gibt es keine Übung. Wähle eine andere Muskelgruppe oder ein anderes Gerät.".into()));
+    }
+    crate::merken(conn, FOKUS, &serde_json::to_string(f).unwrap_or_default())
+}
+
 // --- Uebung der Woche -----------------------------------------------------------
 
 const WOCHE: &str = "uebung_der_woche";
@@ -180,11 +230,18 @@ fn streuung(key: &str) -> u32 {
 }
 
 /// Dieselbe Uebung die ganze Woche lang, naechste Woche eine neue. Zwei von
-/// drei helfen besonders beim Laufen. Was er schon macht, kommt zuletzt.
+/// drei helfen besonders beim Laufen. Was er schon macht, kommt zuletzt. Ein
+/// neuer Fokus wirkt sofort, sofern die jetzige Uebung nicht dazu passt.
 pub fn der_woche(conn: &Connection, heute: NaiveDate) -> Result<Value, PlanFehler> {
     let g = geraete(&profil::laden(conn)?.ausruestung);
     let gesperrt = mitreden::gesperrte(conn)?;
-    let erlaubt = |e: &&Eintrag| passt(e, &g) && !gesperrt.iter().any(|n| finden(n).is_some_and(|x| x.key == e.key));
+    let frei = |e: &&Eintrag| passt(e, &g) && !gesperrt.iter().any(|n| finden(n).is_some_and(|x| x.key == e.key));
+    let mut fokus = fokus(conn, &g)?;
+    // Mag er nichts davon, gilt wieder die ganze Auswahl.
+    if !alle().iter().any(|e| frei(&e) && fokus.trifft(e)) {
+        fokus = Fokus::default();
+    }
+    let erlaubt = |e: &&Eintrag| frei(e) && fokus.trifft(e);
     let json: Option<String> = conn.query_row("SELECT value FROM app_meta WHERE key = ?1", [WOCHE], |r| r.get(0)).optional()?;
     let mut z: Gezeigt = json.and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
     let mo = montag(heute);
@@ -192,15 +249,21 @@ pub fn der_woche(conn: &Connection, heute: NaiveDate) -> Result<Value, PlanFehle
     let e = match jetzige.filter(|_| z.montag == mo) {
         Some(e) => e,
         None => {
+            // Nach einem Wechsel mitten in der Woche darf die alte wiederkommen.
+            if z.montag == mo && z.frueher.last() == Some(&z.key) {
+                z.frueher.pop();
+            }
             let bekannt = bekannte(conn)?;
             let mut frei: Vec<&Eintrag> = alle().iter().filter(erlaubt).filter(|e| !z.frueher.contains(&e.key)).collect();
             if frei.is_empty() {
-                z.frueher.clear();
+                // Alles gezeigt: von vorn, aber nicht gleich mit der letzten.
+                let durch: BTreeSet<&str> = alle().iter().filter(erlaubt).map(|e| e.key.as_str()).collect();
+                z.frueher.retain(|k| !durch.contains(k.as_str()));
                 frei = alle().iter().filter(erlaubt).collect();
             }
             let laufen = z.frueher.len() % 3 != 2;
             let vorige = alle().iter().find(|e| e.key == z.key).map(|e| e.bereich.clone());
-            frei.sort_by_key(|e| (bekannt.contains(&e.key), e.laufen != laufen, Some(&e.bereich) == vorige.as_ref(), streuung(&e.key)));
+            frei.sort_by_key(|e| (e.key == z.key, bekannt.contains(&e.key), e.laufen != laufen, Some(&e.bereich) == vorige.as_ref(), streuung(&e.key)));
             let e = frei.first().copied().ok_or_else(|| PlanFehler::Eingabe("Keine Übung passt zu deiner Auswahl".into()))?;
             z = Gezeigt { montag: mo, key: e.key.clone(), frueher: z.frueher };
             z.frueher.push(e.key.clone());
@@ -210,7 +273,7 @@ pub fn der_woche(conn: &Connection, heute: NaiveDate) -> Result<Value, PlanFehle
     };
     let (kommend, _) = kalender::zeitraum(conn, heute, heute + chrono::Duration::days(13))?;
     let drin = kommend.iter().any(|k| k.einheit.as_ref().is_some_and(|x| x.uebungen.iter().any(|u| u.name == e.name)));
-    Ok(json!({"uebung": e, "im_plan": drin, "nummer": z.frueher.len(), "von": alle().iter().filter(erlaubt).count()}))
+    Ok(json!({"uebung": e, "im_plan": drin, "nummer": z.frueher.len(), "fokus": fokus, "von": alle().iter().filter(erlaubt).count()}))
 }
 
 /// Was in den letzten Monaten schon vorkam.
@@ -228,6 +291,7 @@ pub fn liste(conn: &Connection) -> Result<Value, PlanFehler> {
     let (g, gesperrt) = (geraete(&text), mitreden::gesperrte(conn)?);
     Ok(json!({
         "ausruestung": g,
+        "fokus": fokus(conn, &g)?,
         "uebungen": alle().iter().map(|e| json!({"uebung": e, "passt": passt(e, &g), "gesperrt": gesperrt.iter().any(|n| finden(n).is_some_and(|x| x.key == e.key))})).collect::<Vec<_>>(),
     }))
 }

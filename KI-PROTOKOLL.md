@@ -212,3 +212,4 @@ Dieses Protokoll ist die zentrale Uebergabe-Stelle fuer alle KI-Sessions, die an
 - Einfachere Bedienung und zehn neue Funktionen (Martins Auftrag vom 01.01.2027), Branch feature/einfacher, Version 0.10.0,
   Migration 0015: vier Bereiche im Menue, Uebungen tauschen, Plan erst als Vorschlag, Rueckgaengig, Schwachstellen, Uebung der
   Woche, "Ich habe jetzt Zeit", Urlaub und Hitze, Benachrichtigungen, PDF und ausgefuellte Blaetter, Jahresrueckblick.
+  Dazu waehlbarer Fokus fuer die Uebungsvorschlaege (Muskelgruppe, Geraet) und fuenf weitere Kettlebell-Uebungen.

@@ -24,7 +24,7 @@ documentation are in German for now.*
   tauschen, jeder neue Plan kommt erst als Vorschlag, und jede Änderung lässt sich zurücknehmen
 - **Auf Papier**: die nächsten vier Wochen als PDF mit Platz für Notizen. Ein Foto des ausgefüllten Blatts kommt mit
   Hilfe der KI zurück in die App
-- **Übung der Woche**: jede Woche eine neue Kraftübung, passend zu deinen Geräten
+- **Übung der Woche**: jede Woche eine neue Kraftübung, passend zu deinen Geräten und auf Wunsch mit Fokus auf eine Muskelgruppe oder ein Gerät
 - **„Ich habe jetzt Zeit“**: eine passende Einheit für 15 bis 90 Minuten
 - **Erinnerungen** unter Windows, höchstens eine am Tag
 - **Auch ohne Uhr**: Trainings selbst eintragen, geplante Einheiten abhaken und sagen, ob es leicht, passend oder zu

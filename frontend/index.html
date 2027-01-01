@@ -130,7 +130,16 @@
         <h1 id="h-ueb">Übungen</h1>
         <div class="karte" id="uebung-woche"></div>
         <div class="karte">
-          <h2>Alle Kraftübungen</h2>
+          <h2>Dein Fokus</h2>
+          <p>Wähle, was du trainieren möchtest. Die Übung der Woche und die Liste richten sich danach.</p>
+          <div class="fokus-wahl">
+            <label>Muskelgruppe <select id="fokus-bereich"></select></label>
+            <label>Ausrüstung <select id="fokus-geraet"></select></label>
+          </div>
+          <p class="hinweis" id="fokus-satz"></p>
+        </div>
+        <div class="karte">
+          <h2 id="uebung-liste-titel">Alle Kraftübungen</h2>
           <label class="schalter" id="uebung-alle-zeile"><input id="uebung-alle" type="checkbox" /> Auch Übungen zeigen, für die mir ein Gerät fehlt</label>
           <div id="uebung-liste"></div>
         </div>

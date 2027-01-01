@@ -248,3 +248,7 @@ dialog > #meldung {
 .besonderes small {
   color: var(--leise);
 }
+
+.fokus-wahl { display: flex; flex-wrap: wrap; gap: 1rem; }
+.fokus-wahl label { flex: 1 1 14rem; }
+.fokus-wahl select { width: 100%; }
